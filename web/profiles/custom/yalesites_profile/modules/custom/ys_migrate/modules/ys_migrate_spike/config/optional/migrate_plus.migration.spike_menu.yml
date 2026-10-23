@@ -38,12 +38,12 @@ process:
   weight: weight
   expanded: expanded
   enabled: { plugin: default_value, default_value: 1 }
-  # Queue ruling (round 3, proposed): a link whose parent wasn't migrated
-  # (hidden or deleted on D7) moves to the top level instead of being lost.
-  _parent_migrated: { plugin: migration_lookup, migration: spike_menu, source: plid, no_stub: true }
+  # A link under a hidden or deleted D7 parent: D7 never showed it, so it
+  # stays out (round 4). Checked in D7's own menu table.
+  _visible: { plugin: spike_menu_parent_visible, source: plid }
   parent:
-    - { plugin: skip_on_empty, source: '@_parent_migrated', method: process }
-    - { plugin: menu_link_parent, source: [plid, '@menu_name'] }
+    plugin: menu_link_parent
+    source: [plid, '@menu_name']
 destination:
   plugin: entity:menu_link_content
   bundle: menu_link_content

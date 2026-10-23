@@ -359,6 +359,7 @@ final class D7Context {
         $html = (string) \Drupal::httpClient()->get($url, ['timeout' => 30, 'headers' => ['User-Agent' => 'YaleSites D7 migration POC (read-only)']])->getBody();
         preg_match_all('/id="(block-[a-z0-9-]+)"/', $html, $m);
         $cache[$url] = array_values(array_unique($m[1]));
+        self::$liveHtml[$nid] = $html;
       }
       catch (\Exception) {
         $cache[$url] = NULL;
@@ -370,6 +371,47 @@ final class D7Context {
   /**
    * The id D7 gives a block's wrapper: block-<module>-<delta>, hyphenated.
    */
+  /**
+   * Live page HTML fetched by liveBlockIds(), by D7 nid.
+   */
+  private static array $liveHtml = [];
+
+  /**
+   * What a D7 views block shows on the live page: video URLs and images.
+   *
+   * Chat board ruling (round 4, reimaginingchurch About): lists of custom D7
+   * types bring their items over as plain video and image blocks.
+   *
+   * @return array
+   *   ['videos' => string[], 'images' => [['src', 'alt']]].
+   */
+  public static function liveBlockMedia(int $nid, string $css_id): array {
+    $html = self::$liveHtml[$nid] ?? NULL;
+    if (!$html) {
+      return ['videos' => [], 'images' => []];
+    }
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?>' . $html);
+    $el = $doc->getElementById($css_id);
+    if (!$el) {
+      return ['videos' => [], 'images' => []];
+    }
+    $chunk = $doc->saveHTML($el);
+    preg_match_all('#(?:youtube\.com/(?:embed/|watch\?v=)|youtu\.be/)([\w-]{11})|vimeo\.com/(?:video/)?(\d+)#', $chunk, $m, PREG_SET_ORDER);
+    $videos = [];
+    foreach ($m as $hit) {
+      $videos[] = !empty($hit[1]) ? "https://www.youtube.com/watch?v={$hit[1]}" : "https://vimeo.com/{$hit[2]}";
+    }
+    $images = [];
+    foreach ($el->getElementsByTagName('img') as $img) {
+      $src = (string) $img->getAttribute('src');
+      if ($src !== '' && !preg_match('#(spacer|icon|logo|\.svg)#i', $src)) {
+        $images[] = ['src' => $src, 'alt' => trim((string) $img->getAttribute('alt'))];
+      }
+    }
+    return ['videos' => array_values(array_unique($videos)), 'images' => $images];
+  }
+
   public static function blockCssId(string $module, string $delta): string {
     return 'block-' . strtolower(preg_replace('/[^a-zA-Z0-9]+/', '-', "$module-$delta"));
   }

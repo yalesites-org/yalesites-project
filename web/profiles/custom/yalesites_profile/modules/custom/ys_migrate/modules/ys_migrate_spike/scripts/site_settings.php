@@ -29,6 +29,7 @@ use Drupal\Core\Database\Database;
 use Drupal\Core\Serialization\Yaml;
 use Drupal\layout_builder\SectionComponent;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 
 $phase = $extra[0] ?? 'pre';
 $host = $extra[1] ?? '';
@@ -566,7 +567,13 @@ if ($phase === 'post') {
     if ($kind && $front) {
       // Board (round 3): D7 visitors only ever saw the list, so the YaleSites
       // homepage is the list alone. The Welcome text is reported, not shown.
-      $block = \Drupal::entityTypeManager()->getStorage('block_content')->create(['type' => $kind, 'info' => 'Homepage list', 'reusable' => FALSE]);
+      // Chat board ruling (round 4): the View block, not Post List.
+      $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+        'type' => 'view',
+        'info' => 'Homepage list',
+        'reusable' => FALSE,
+        'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams($kind)],
+      ]);
       $block->save();
       $kept = [];
       foreach ($front->get('layout_builder__layout')->getSections() as $section) {
@@ -581,7 +588,7 @@ if ($phase === 'post') {
         $list_done = TRUE;
         $kept[] = new Section('layout_onecol', ['label' => 'Content Section'], [
           new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
-            'id' => "inline_block:$kind",
+            'id' => 'inline_block:view',
             'label' => 'Homepage list',
             'provider' => 'layout_builder',
             'label_display' => FALSE,
