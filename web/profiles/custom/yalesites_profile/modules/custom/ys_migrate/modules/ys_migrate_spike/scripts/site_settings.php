@@ -1,0 +1,604 @@
+<?php
+
+/**
+ * @file
+ * SPIKE (POC round 2): D7 site-level settings to YaleSites settings.
+ *
+ * Run by the POC runner around the migration:
+ *   drush scr <module>/scripts/site_settings.php -- pre  <host> <files_path>
+ *   drush scr <module>/scripts/site_settings.php -- post <host> <files_path>
+ *
+ * pre:  site name, slogan, email, global theme (from the D7 accent color),
+ *       social links, Google Analytics, and the D7 front page nid (in state,
+ *       for the converter).
+ * post: front page, header (basic or mega, from the migrated menu depth) and
+ *       footer (mega when the D7 footer has content, mapped onto the mega
+ *       footer's text, link columns and logos).
+ *
+ * Prints one JSON line: what was set, and why, for the run report.
+ *
+ * Michael's rulings (2026-10-23): theme and palette are automated (low risk);
+ * the footer is sensed: content in the D7 footer means a mega footer, mapped
+ * as closely as it can be.
+ */
+
+use Drupal\layout_builder\Section;
+use Drupal\Core\File\FileExists;
+use Drupal\Core\File\FileSystemInterface;
+use Drupal\Core\Database\Database;
+use Drupal\Core\Serialization\Yaml;
+use Drupal\layout_builder\SectionComponent;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
+
+$phase = $extra[0] ?? 'pre';
+$host = $extra[1] ?? '';
+// Front-end signals from the live D7 homepage (poc/d7probe.cjs), base64 JSON.
+$probe = json_decode(base64_decode($extra[3] ?? '') ?: '{}', TRUE) ?: [];
+$d7 = Database::getConnection('default', 'd7_spike');
+$out = ['phase' => $phase, 'set' => [], 'notes' => []];
+
+$var = static function (string $name) use ($d7) {
+  $v = $d7->query('SELECT value FROM {variable} WHERE name = :n', [':n' => $name])->fetchField();
+  return $v === FALSE ? NULL : @unserialize($v, ['allowed_classes' => FALSE]);
+};
+$set = static function (string $config, string $key, $value, string $why = '') use (&$out) {
+  $c = \Drupal::configFactory()->getEditable($config);
+  if ($c->isNew()) {
+    // Start from the module's install defaults: saving one key into a new
+    // config dropped the rest (board: site search vanished from the header).
+    $module = explode('.', $config)[0];
+    $file = \Drupal::service('extension.list.module')->getPath($module) . "/config/install/$config.yml";
+    if (is_file($file)) {
+      $c->setData(Yaml::decode(file_get_contents($file)));
+    }
+  }
+  $c->set($key, $value)->save();
+  $out['set']["$config:$key"] = ['value' => $value, 'why' => $why];
+};
+
+/**
+ * Hex to [h, s, l] (h 0-360, s and l 0-1).
+ */
+$hsl = static function (string $hex): array {
+  $hex = ltrim($hex, '#');
+  [$r, $g, $b] = array_map(static fn($c) => hexdec($c) / 255, str_split(strlen($hex) === 3 ? preg_replace('/(.)/', '$1$1', $hex) : $hex, 2));
+  $max = max($r, $g, $b);
+  $min = min($r, $g, $b);
+  $l = ($max + $min) / 2;
+  $d = $max - $min;
+  if ($d == 0) {
+    return [0, 0, $l];
+  }
+  $s = $l > 0.5 ? $d / (2 - $max - $min) : $d / ($max + $min);
+  $h = match ($max) {
+    $r => fmod(($g - $b) / $d + 6, 6),
+    $g => ($b - $r) / $d + 2,
+    default => ($r - $g) / $d + 4,
+  } * 60;
+  return [$h, $s, $l];
+};
+
+if ($phase === 'pre') {
+  \Drupal::state()->set('ys_migrate_spike.host', $host);
+  \Drupal::state()->delete('ys_migrate_spike.collections');
+  \Drupal::state()->delete('ys_migrate_spike.reusable');
+  // Per-type image float read from a sample live D7 page (poc/d7probe.cjs).
+  \Drupal::state()->set('ys_migrate_spike.lead_float', array_filter($probe['leadFloat'] ?? []));
+  // Per-site overrides Michael approved (poc/overrides.json), passed in by the runner.
+  \Drupal::state()->set('ys_migrate_spike.banner_heading', (string) ($probe['override']['banner_heading'] ?? ''));
+
+  // --- Which D7 types become posts (board: "Reflections" are blog posts).
+  $types = $d7->query('SELECT type, COUNT(*) n FROM {node} WHERE status = 1 GROUP BY type')->fetchAllKeyed();
+  $map = [];
+  foreach ($types as $type => $n) {
+    if (preg_match('/^(news|blog|blogs?_post|reflections?|articles?|stor(y|ies))$/', $type)) {
+      $map[$type] = 'post';
+    }
+  }
+  \Drupal::state()->set('ys_migrate_spike.type_map', $map + ['news' => 'post']);
+  $out['set']['state:type_map'] = ['value' => $map, 'why' => 'D7 types that read as posts'];
+  $handled = array_merge(['page', 'event', 'publications', 'rotating_feature', 'rotating_header_image', 'slideshow'], array_keys($map));
+  foreach ($types as $type => $n) {
+    if (!in_array($type, $handled, TRUE) && !isset($map[$type])) {
+      $out['notes'][] = "D7 content type not migrated: $type ($n published)";
+    }
+  }
+
+  // --- Site search: on when the D7 site had a search box.
+  $searchable = $d7->query("SELECT COUNT(*) FROM {block} WHERE theme = :t AND status = 1 AND module = 'search'", [':t' => (string) $var('theme_default')])->fetchField();
+  $set('ys_core.header_settings', 'search.enable_search_form', $searchable ? 1 : 0,
+    $searchable ? 'D7 had a search box in its theme' : 'D7 had no search box');
+
+  // --- Header and footer look, from the live D7 homepage (front-end signals).
+  $dark = static function (?string $rgb) {
+    if (!$rgb || !preg_match('/(\d+),\s*(\d+),\s*(\d+)/', $rgb, $m)) {
+      return NULL;
+    }
+    [$r, $g, $b] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+    $l = (0.2126 * $r + 0.7152 * $g + 0.0722 * $b) / 255;
+    if ($l > 0.6) {
+      return 'one';
+    }
+    // Dark: blue-leaning gets "Highlight & Yale Blue", otherwise "Action & Dark Gray".
+    return $b > $r + 20 && $b > $g ? 'three' : 'two';
+  };
+  if ($ft = $dark($probe['footerBg'] ?? NULL)) {
+    $set('ys_themes.theme_settings', 'footer_theme', $ft, "D7 footer background {$probe['footerBg']}");
+  }
+  if ($ht = $dark($probe['headerBg'] ?? NULL)) {
+    $set('ys_themes.theme_settings', 'header_theme', $ht, "D7 header background {$probe['headerBg']}");
+  }
+  if (($probe['titleAlign'] ?? '') === 'center') {
+    $set('ys_core.header_settings', 'nav_position', 'center', 'D7 site title is centered');
+  }
+
+  // --- Site information.
+  $name = trim((string) $var('site_name'));
+  if ($name !== '') {
+    $set('system.site', 'name', $name, 'D7 site_name');
+  }
+  $slogan = trim((string) $var('site_slogan'));
+  if ($slogan !== '') {
+    // Core keeps a slogan, but YaleSites' header doesn't show one.
+    $set('system.site', 'slogan', $slogan, 'D7 site_slogan (stored; the YaleSites header does not display it)');
+    $out['notes'][] = "D7 slogan \"$slogan\" is stored but not shown: the YaleSites header has no tagline.";
+  }
+  $mail = trim((string) $var('site_mail'));
+  if ($mail !== '' && $mail !== 'noreply@yale.edu') {
+    $set('system.site', 'mail', $mail, 'D7 site_mail');
+  }
+
+  // --- Front page: the converter hides this page's title (spike ruling).
+  $front = (string) $var('site_frontpage');
+  if (preg_match('#^node/(\d+)$#', $front, $m)) {
+    \Drupal::state()->set('ys_migrate_spike.front_nid', $m[1]);
+    $out['set']['state:front_nid'] = ['value' => $m[1], 'why' => "D7 site_frontpage $front"];
+  }
+  else {
+    \Drupal::state()->delete('ys_migrate_spike.front_nid');
+    $out['notes'][] = "D7 front page is \"$front\" (not a node): set the YaleSites front page by hand.";
+  }
+
+  // --- Global theme from the D7 navigation accent color (automated).
+  // D7 Yale theme accent colors, read from the live yalenew/yale theme CSS.
+  $d7_colors = [
+    'blue_dk' => '#00356b',
+    'blue_med' => '#286dc0',
+    'carbon' => '#222222',
+    'charcoal' => '#3a3a3a',
+    'green' => '#5f712d',
+    'orange' => '#bd5319',
+    'teal' => '#4a9199',
+    'eggplant' => '#7a4159',
+    'olive' => '#a88c29',
+  ];
+  $accent = (string) $var('navigation_accent_color');
+  $theme = 'one';
+  $why = 'no D7 accent color: platform default (Old Blues)';
+  if (isset($d7_colors[$accent])) {
+    [$h, $s] = $hsl($d7_colors[$accent]);
+    if ($s < 0.15) {
+      $why = "D7 accent \"$accent\" is a neutral gray: platform default (Old Blues)";
+    }
+    else {
+      // Nearest hue among each palette's colored slots (one to three; four to
+      // nine are mostly neutrals). Only the general-purpose palettes (one to
+      // five) are candidates: six (AI) and seven (Whitney) belong to specific sites.
+      $best = INF;
+      $palettes = \Drupal::service('ys_themes.color_token_resolver')->getGlobalThemeColors();
+      foreach (['one', 'two', 'three', 'four', 'five'] as $id) {
+        foreach (['slot-one', 'slot-two', 'slot-three'] as $slot) {
+          $hex = $palettes[$id]['colors'][$slot]['hex'] ?? NULL;
+          if (!$hex) {
+            continue;
+          }
+          [$ph, $ps] = $hsl($hex);
+          if ($ps < 0.15) {
+            continue;
+          }
+          $dh = min(abs($h - $ph), 360 - abs($h - $ph));
+          $dist = $dh + 40 * abs($s - $ps);
+          if ($dist < $best) {
+            $best = $dist;
+            $theme = $id;
+            $why = sprintf('D7 accent "%s" (%s) is closest to %s %s (%s)', $accent, $d7_colors[$accent],
+              $palettes[$id]['label'], $palettes[$id]['colors'][$slot]['name'], $hex);
+          }
+        }
+      }
+    }
+  }
+  elseif ($accent !== '') {
+    $why = "D7 accent \"$accent\" is not a known Yale theme color: platform default (Old Blues)";
+  }
+  $set('ys_themes.theme_settings', 'global_theme', $theme, $why);
+  if (isset($d7_colors[$accent])) {
+    // Header accent: the slot of the chosen palette closest to the D7 accent
+    // (board, sharecenter: the D7 nav's blue should carry over).
+    [$h, $s, $l] = $hsl($d7_colors[$accent]);
+    $palettes = \Drupal::service('ys_themes.color_token_resolver')->getGlobalThemeColors();
+    $best = INF;
+    $slot_pick = NULL;
+    foreach (['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'] as $slot) {
+      $hex = $palettes[$theme]['colors']["slot-$slot"]['hex'] ?? NULL;
+      if (!$hex) {
+        continue;
+      }
+      [$ph, $ps, $pl] = $hsl($hex);
+      $dh = $s < 0.15 || $ps < 0.15 ? 180 * abs($s - $ps) : min(abs($h - $ph), 360 - abs($h - $ph));
+      $dist = $dh + 100 * abs($l - $pl);
+      if ($dist < $best) {
+        $best = $dist;
+        $slot_pick = $slot;
+        $slot_why = sprintf('D7 accent "%s" (%s) is closest to %s (%s)', $accent, $d7_colors[$accent], $palettes[$theme]['colors']["slot-$slot"]['name'], $hex);
+      }
+    }
+    if ($slot_pick) {
+      $set('ys_themes.theme_settings', 'header_accent', $slot_pick, $slot_why);
+    }
+  }
+
+  // --- Social links: D7 menu-social-buttons, matched by host.
+  $hosts = [
+    'facebook' => 'facebook.com',
+    'instagram' => 'instagram.com',
+    'x-twitter' => '(twitter|x)\.com',
+    'youtube' => '(youtube\.com|youtu\.be)',
+    'linkedin' => 'linkedin.com',
+    'bluesky' => 'bsky.app',
+    'weibo' => 'weibo',
+  ];
+  $links = $d7->query("SELECT link_path FROM {menu_links} WHERE menu_name = 'menu-social-buttons' AND hidden = 0 AND link_path LIKE 'http%'")->fetchCol();
+  foreach ($links as $url) {
+    $found = FALSE;
+    foreach ($hosts as $key => $re) {
+      if (preg_match("#^https?://([a-z0-9-]+\.)*$re#i", $url)) {
+        // The D7 social menu ships with placeholder links to Yale's own accounts.
+        if (preg_match('#/(yale|yaleuniversity|YaleUniversity)/?$#i', $url)) {
+          $out['notes'][] = "Social link $url is the D7 default (Yale's own account): skipped.";
+        }
+        else {
+          $set('ys_core.social_links', $key, $url, 'D7 social menu');
+        }
+        $found = TRUE;
+        break;
+      }
+    }
+    if (!$found) {
+      $out['notes'][] = "Social link with no YaleSites slot: $url";
+    }
+  }
+
+  // --- Google Analytics: only GA4 (G-) IDs still work; UA- stopped in 2023.
+  foreach (['googleanalytics_account', 'google_analytics_account'] as $v) {
+    $ga = trim((string) $var($v));
+    if (preg_match('/^G-[A-Z0-9]+$/', $ga)) {
+      $set('ys_core.site', 'seo.google_analytics_id', $ga, "D7 $v");
+    }
+    elseif ($ga !== '') {
+      $out['notes'][] = "D7 Google Analytics ID $ga is Universal Analytics (shut down in 2023): not carried over.";
+    }
+  }
+}
+
+if ($phase === 'post') {
+  $db = \Drupal::database();
+  $lookup = static function (string $table, $id) use ($db) {
+    if (!$db->schema()->tableExists($table)) {
+      return NULL;
+    }
+    return $db->query("SELECT destid1 FROM {{$table}} WHERE sourceid1 = :id", [':id' => $id])->fetchField() ?: NULL;
+  };
+  $node_for = static function ($d7_nid) use ($lookup) {
+    foreach (['pages', 'posts', 'events', 'resources'] as $m) {
+      if ($nid = $lookup("migrate_map_spike_$m", $d7_nid)) {
+        return $nid;
+      }
+    }
+    return NULL;
+  };
+
+  // --- Front page.
+  if ($d7_front = \Drupal::state()->get('ys_migrate_spike.front_nid')) {
+    if ($nid = $node_for($d7_front)) {
+      $set('system.site', 'page.front', "/node/$nid", "D7 front page node/$d7_front");
+    }
+    else {
+      $out['notes'][] = "D7 front page node/$d7_front was not migrated (unpublished or an unmigrated type).";
+    }
+  }
+
+  // --- Header: YaleSites' basic nav shows two levels, mega adds a third.
+  $depth = (int) $db->query("SELECT MAX(depth) FROM {menu_tree} WHERE menu_name = 'main' AND enabled = 1")->fetchField();
+  $count = (int) $db->query("SELECT COUNT(*) FROM {menu_tree} WHERE menu_name = 'main' AND enabled = 1")->fetchField();
+  $variation = $depth >= 3 ? 'mega' : 'basic';
+  $set('ys_core.header_settings', 'header_variation', $variation,
+    "migrated main menu: $count links, $depth level(s). Basic nav shows up to 2 levels; mega adds a third");
+
+  // --- Footer: sensed from what the D7 footer actually shows.
+  $theme = (string) $var('theme_default');
+  $blocks = $d7->query("SELECT module, delta, title, region, weight FROM {block} WHERE theme = :t AND status = 1 AND region LIKE 'footer%' ORDER BY region, weight", [':t' => $theme])->fetchAll();
+  // Board (reimaginingchurch): only footer blocks the public sees on the
+  // homepage count; others are role- or page-limited.
+  $front_nid = (int) (\Drupal::state()->get('ys_migrate_spike.front_nid') ?: 0);
+  $footer_regions = array_values(array_unique(array_map(static fn($b) => $b->region, $blocks)));
+  if ($footer_regions) {
+    $visible = array_map(static fn($b) => "{$b->module}:{$b->delta}", D7Context::blocksOn($front_nid, 'page', $footer_regions, TRUE));
+    $blocks = array_values(array_filter($blocks, static fn($b) => in_array("{$b->module}:{$b->delta}", $visible, TRUE)));
+  }
+  $texts = [];
+  $columns = [];
+  $logos = [];
+  $msg = $var('footer_message_msg');
+  $msg_html = is_array($msg) ? trim((string) ($msg['value'] ?? '')) : trim((string) $msg);
+  $placed_message = FALSE;
+  foreach ($blocks as $b) {
+    if ($b->module === 'footer_message') {
+      $placed_message = TRUE;
+      if (trim(strip_tags($msg_html)) !== '') {
+        $texts[] = $msg_html;
+      }
+    }
+    elseif ($b->module === 'menu' && $b->delta === 'menu-social-buttons') {
+      // Social icons: both footers show them (ys_core.social_links, set in pre).
+    }
+    elseif ($b->module === 'block') {
+      $body = (string) $d7->query('SELECT body FROM {block_custom} WHERE bid = :d', [':d' => $b->delta])->fetchField();
+      $title = $b->title !== '<none>' ? trim((string) $b->title) : '';
+      $doc = new \DOMDocument();
+      @$doc->loadHTML('<?xml encoding="utf-8"?><div>' . $body . '</div>');
+      $xp = new \DOMXPath($doc);
+      $anchors = $xp->query('//li/a');
+      $plain = trim(preg_replace('/\s+/', ' ', $doc->textContent));
+      $link_text = '';
+      foreach ($anchors as $a) {
+        $link_text .= $a->textContent;
+      }
+      // A block that is mostly a list of links becomes a link column.
+      if ($anchors->length >= 2 && strlen(trim($link_text)) >= 0.6 * strlen($plain)) {
+        $col = ['heading' => $title, 'links' => []];
+        foreach ($anchors as $a) {
+          $col['links'][] = ['link_url' => $a->getAttribute('href'), 'link_title' => trim($a->textContent)];
+        }
+        $columns[] = $col;
+      }
+      else {
+        foreach ($xp->query('//img') as $img) {
+          $parent = $img->parentNode;
+          $logos[] = [
+            'src' => $img->getAttribute('src'),
+            'alt' => $img->getAttribute('alt'),
+            'url' => $parent->nodeName === 'a' ? $parent->getAttribute('href') : '',
+          ];
+          $parent->nodeName === 'a' ? $parent->parentNode->removeChild($parent) : $parent->removeChild($img);
+        }
+        $html = '';
+        foreach ($doc->getElementsByTagName('div')->item(0)->childNodes as $child) {
+          $html .= $doc->saveHTML($child);
+        }
+        if (trim(strip_tags($html)) !== '') {
+          $texts[] = ($title !== '' ? "<h2>$title</h2>" : '') . trim($html);
+        }
+      }
+    }
+    elseif (in_array($b->module, ['menu', 'menu_block'], TRUE)) {
+      $menu = $b->module === 'menu' ? $b->delta : (string) ($var("menu_block_{$b->delta}_parent") ?: '');
+      $menu = explode(':', $menu)[0];
+      $rows = $d7->query("SELECT link_title, link_path FROM {menu_links} WHERE menu_name = :m AND hidden = 0 AND depth = 1 ORDER BY weight", [':m' => $menu])->fetchAll();
+      if ($rows) {
+        $col = ['heading' => $b->title !== '<none>' ? (string) $b->title : '', 'links' => []];
+        foreach ($rows as $r) {
+          $col['links'][] = ['link_url' => $r->link_path, 'link_title' => $r->link_title];
+        }
+        $columns[] = $col;
+      }
+    }
+    else {
+      $out['notes'][] = "Footer block {$b->module}:{$b->delta} ({$b->region}) has no mega footer slot: rebuild by hand if it matters.";
+    }
+  }
+  if (!$placed_message && trim(strip_tags($msg_html)) !== '') {
+    $out['notes'][] = 'D7 has a footer message that is not placed on the live site: skipped.';
+  }
+
+  // Internal D7 paths become the new node's path; external links stay as-is.
+  $fix_url = static function (string $url) use ($host, $node_for, $lookup): string {
+    $url = preg_replace('#^https?://' . preg_quote($host, '#') . '#i', '', trim($url));
+    if (preg_match('#^/?node/(\d+)#', $url, $m) && ($nid = $node_for($m[1]))) {
+      return "/node/$nid";
+    }
+    if (preg_match('#^/?user/(\d+)#', $url, $m) && ($nid = $lookup('migrate_map_spike_profiles', $m[1]))) {
+      return "/node/$nid";
+    }
+    if (!preg_match('#^(https?:|mailto:|tel:|/|\#)#', $url)) {
+      $url = '/' . $url;
+    }
+    return $url;
+  };
+
+  if ($texts || $columns || $logos) {
+    $set('ys_core.footer_settings', 'footer_variation', 'mega',
+      sprintf('D7 footer has content: %d text block(s), %d link list(s), %d logo(s)', count($texts), count($columns), count($logos)));
+    if ($texts) {
+      $set('ys_core.footer_settings', 'content.text', ['value' => implode("\n", $texts), 'format' => 'basic_html'], 'D7 footer message and text blocks');
+    }
+    foreach (array_slice($columns, 0, 2) as $i => $col) {
+      $n = $i + 1;
+      // D7 login links (user/login, CAS) mean nothing on YaleSites: drop them.
+      $col['links'] = array_values(array_filter($col['links'], static fn($l) => !preg_match('#(^|/)(user(/login)?|cas)(\?|$)#', $l['link_url'])));
+      $links = array_map(static fn($l) => ['link_url' => $fix_url($l['link_url']), 'link_title' => $l['link_title']], $col['links']);
+      $set('ys_core.footer_settings', "links.links_col_{$n}_heading", $col['heading'], 'D7 footer link list title');
+      $set('ys_core.footer_settings', "links.links_col_$n", $links, 'D7 footer link list');
+    }
+    if (count($columns) > 2) {
+      $out['notes'][] = sprintf('D7 footer has %d link lists; the mega footer holds 2. The rest were dropped.', count($columns));
+    }
+    $logo_values = [];
+    foreach ($logos as $logo) {
+      $path = parse_url($logo['src'], PHP_URL_PATH) ?: '';
+      if (!preg_match('#/files/(?:styles/[^/]+/public/)?(.+)$#', $path, $m)) {
+        $out['notes'][] = "Footer logo not in the site's files: {$logo['src']}";
+        continue;
+      }
+      $staged = 'public://d7_source/' . rawurldecode($m[1]);
+      $uri = 'public://d7/' . rawurldecode($m[1]);
+      $fs = \Drupal::service('file_system');
+      if (!file_exists($fs->realpath($staged) ?: $staged)) {
+        $out['notes'][] = "Footer logo file was not staged: {$m[1]}";
+        continue;
+      }
+      $dir = dirname($uri);
+      $fs->prepareDirectory($dir, FileSystemInterface::CREATE_DIRECTORY);
+      $fs->copy($staged, $uri, FileExists::Replace);
+      $file = \Drupal::entityTypeManager()->getStorage('file')->create(['uri' => $uri, 'status' => 1, 'uid' => 1]);
+      $file->save();
+      $media = \Drupal::entityTypeManager()->getStorage('media')->create([
+        'bundle' => 'image',
+        'name' => basename($uri),
+        'status' => 1,
+        'field_media_image' => ['target_id' => $file->id(), 'alt' => $logo['alt'] ?: basename($uri)],
+      ]);
+      $media->save();
+      $logo_values[] = ['logo' => (string) $media->id(), 'logo_url' => $logo['url'] ? $fix_url($logo['url']) : ''];
+    }
+    if ($logo_values) {
+      $set('ys_core.footer_settings', 'content.logos', $logo_values, 'images in D7 footer blocks');
+    }
+  }
+  else {
+    $set('ys_core.footer_settings', 'footer_variation', 'basic', 'D7 footer shows only the default Yale footer and social icons');
+  }
+
+  $nodes = \Drupal::entityTypeManager()->getStorage('node');
+
+  // --- Share buttons on posts, when D7 showed ShareThis (board, konezny).
+  // Placed as a block, or shown on posts by ShareThis's own per-type setting.
+  $share = $d7->query("SELECT COUNT(*) FROM {block} WHERE theme = :t AND status = 1 AND module = 'sharethis'", [':t' => $theme])->fetchField();
+  $share_types = array_filter(array_map('trim', explode(',', (string) $var('sharethis_node_option'))));
+  $share_on = (bool) $d7->query("SELECT status FROM {system} WHERE name = 'sharethis'")->fetchField();
+  $post_types = array_keys(array_filter(\Drupal::state()->get('ys_migrate_spike.type_map', []), static fn($b) => $b === 'post'));
+  $share = $share || ($share_on && array_intersect($share_types, $post_types));
+  if ($share && $db->schema()->tableExists('migrate_map_spike_posts')) {
+    $n = 0;
+    foreach ($db->query('SELECT destid1 FROM {migrate_map_spike_posts} WHERE destid1 IS NOT NULL')->fetchCol() as $nid) {
+      if (($node = $nodes->load($nid)) && $node->hasField('field_show_social_media_sharing')) {
+        $node->set('field_show_social_media_sharing', 1)->save();
+        $n++;
+      }
+    }
+    $out['set']['posts:field_show_social_media_sharing'] = ['value' => $n, 'why' => 'D7 showed ShareThis buttons'];
+  }
+
+  // --- Events: the poster in the body is the teaser image (board, saga).
+  if ($db->schema()->tableExists('migrate_map_spike_events')) {
+    foreach ($db->query('SELECT destid1 FROM {migrate_map_spike_events} WHERE destid1 IS NOT NULL')->fetchCol() as $nid) {
+      $node = $nodes->load($nid);
+      if (!$node || !$node->get('field_teaser_media')->isEmpty()) {
+        continue;
+      }
+      $sections = $node->get('layout_builder__layout')->getSections();
+      foreach ($sections as $section) {
+        foreach ($section->getComponents() as $uuid => $component) {
+          $conf = $component->get('configuration');
+          if (($conf['id'] ?? '') !== 'inline_block:image') {
+            continue;
+          }
+          $block = \Drupal::entityTypeManager()->getStorage('block_content')->loadRevision($conf['block_revision_id']);
+          if ($block && !$block->get('field_media')->isEmpty()) {
+            $node->set('field_teaser_media', $block->get('field_media')->target_id);
+            $section->removeComponent($uuid);
+            $node->set('layout_builder__layout', $sections)->save();
+            $out['notes'][] = "Event \"{$node->label()}\": body image became the teaser image.";
+          }
+          break 3;
+        }
+      }
+    }
+  }
+
+  // --- Content collections from D7 section menus (board round 3, hebrew).
+  $book = \Drupal::service('book.manager');
+  foreach (\Drupal::state()->get('ys_migrate_spike.collections', []) as $root_mlid => $title) {
+    // Flat section menus arrive with their tree already worked out.
+    if (is_array($title)) {
+      [$tree, $title] = [$title['tree'], $title['title']];
+    }
+    else {
+      $tree = D7Context::sectionTree((int) $root_mlid);
+    }
+    $root_new = $tree ? $lookup('migrate_map_spike_pages', $tree[0]['nid']) : NULL;
+    if (!$root_new) {
+      $out['notes'][] = "Section menu \"$title\" has no migrated landing page: no collection made.";
+      continue;
+    }
+    $book->saveBookLink(['nid' => (int) $root_new, 'bid' => (int) $root_new, 'pid' => 0, 'weight' => 0], TRUE);
+    $members = [];
+    foreach (array_slice($tree, 1) as $item) {
+      $nid = $lookup('migrate_map_spike_pages', $item['nid']);
+      $parent = $lookup('migrate_map_spike_pages', $item['parent']);
+      if ($nid && $parent && !$book->loadBookLink((int) $nid, FALSE)) {
+        $book->saveBookLink(['nid' => (int) $nid, 'bid' => (int) $root_new, 'pid' => (int) $parent, 'weight' => $item['weight']], TRUE);
+        $members[] = $nodes->load($nid)?->label();
+      }
+    }
+    $out['set']["collection:$root_mlid"] = ['value' => $members, 'why' => sprintf('D7 section menu "%s": %s is the collection, with %d page(s)', $title, $nodes->load($root_new)?->label(), count($members))];
+  }
+
+  // --- Redirects into nothing: a D7 redirect whose target isn't a YaleSites
+  // page (a D7 view like /reflections) would 404. Board round 3: the
+  // reimaginingchurch homepage redirected to one. They're removed and reported.
+  $validator = \Drupal::service('path.validator');
+  foreach (\Drupal::entityTypeManager()->getStorage('redirect')->loadMultiple() as $redirect) {
+    $uri = (string) $redirect->get('redirect_redirect')->uri;
+    if (str_starts_with($uri, 'internal:/') && !$validator->getUrlIfValidWithoutAccessCheck(substr($uri, 9))) {
+      $out['notes'][] = 'Redirect removed, its target is not on the new site: /' . $redirect->get('redirect_source')->path . " -> " . substr($uri, 9);
+      $redirect->delete();
+    }
+  }
+
+  // --- Homepage that redirected to a list on D7 (board, reimaginingchurch).
+  $landed = trim((string) ($probe['landedPath'] ?? '/'), '/');
+  $front_alias = (string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$front_nid"])->fetchField();
+  if ($landed !== '' && $landed !== $front_alias && $landed !== "node/$front_nid") {
+    $view = $d7->query("SELECT v.name FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE d.display_options LIKE :p", [':p' => '%s:4:"path";s:' . strlen($landed) . ':"' . $landed . '"%'])->fetchField();
+    $kind = $view ? D7Context::listBlockFor((string) $view) : NULL;
+    $front = ($nid = $node_for($front_nid)) ? $nodes->load($nid) : NULL;
+    if ($kind && $front) {
+      // Board (round 3): D7 visitors only ever saw the list, so the YaleSites
+      // homepage is the list alone. The Welcome text is reported, not shown.
+      $block = \Drupal::entityTypeManager()->getStorage('block_content')->create(['type' => $kind, 'info' => 'Homepage list', 'reusable' => FALSE]);
+      $block->save();
+      $kept = [];
+      foreach ($front->get('layout_builder__layout')->getSections() as $section) {
+        $label = (string) ($section->getLayoutSettings()['label'] ?? '');
+        if (in_array($section->getLayoutId(), ['ys_layout_banner', 'ys_layout_page_meta'], TRUE)) {
+          $kept[] = $section;
+          continue;
+        }
+        if (!$kept || !str_starts_with($label, 'Content Section') || isset($list_done)) {
+          continue;
+        }
+        $list_done = TRUE;
+        $kept[] = new Section('layout_onecol', ['label' => 'Content Section'], [
+          new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+            'id' => "inline_block:$kind",
+            'label' => 'Homepage list',
+            'provider' => 'layout_builder',
+            'label_display' => FALSE,
+            'view_mode' => 'full',
+            'block_revision_id' => $block->getRevisionId(),
+            'context_mapping' => [],
+          ]),
+        ], ['layout_builder_lock' => ['lock' => []]]);
+      }
+      $front->set('layout_builder__layout', $kept)->save();
+      $out['set']['homepage:list'] = ['value' => $kind, 'why' => "D7 homepage redirected to /$landed (the $view list): the YaleSites homepage is that list"];
+      $out['notes'][] = "D7 visitors never saw the Welcome page text (/ redirected to /$landed): it was left off the homepage.";
+    }
+    else {
+      $out['notes'][] = "D7 homepage lands on /$landed, not the front page node: check the YaleSites homepage by hand.";
+    }
+  }
+}
+
+print json_encode($out) . "\n";

@@ -1,0 +1,43 @@
+id: spike_events
+label: 'SPIKE events'
+migration_group: ys_spike
+migration_tags: ['Drupal 7', 'spike']
+dependencies: { enforced: { module: [ys_migrate_spike] } }
+source:
+  plugin: d7_node
+  node_type: event
+  constants: { langcode: en, zero: 0, basic_html: basic_html, inperson: inperson }
+process:
+  langcode: constants/langcode
+  title: title
+  status: status
+  created: created
+  changed: changed
+  uid: constants/admin_uid
+  moderation_state:
+    plugin: static_map
+    source: status
+    map: { 0: draft, 1: published }
+  # Aliases come over in spike_aliases; stop pathauto inventing new ones.
+  'path/pathauto': constants/zero
+  'field_teaser_text/value': 'body/0/summary'
+  'field_teaser_text/format': constants/basic_html
+  field_event_date: { plugin: spike_smartdate, source: 'field_event_time/0', timezone: America/New_York }
+  'field_event_location_details/value': { plugin: spike_d7_location, source: 'field_location/0/lid' }
+  'field_event_location_details/format': constants/basic_html
+  # D7 events have no format field; nearly all are in person. Flagged in the run report.
+  field_event_format: constants/inperson
+  field_teaser_media: { plugin: migration_lookup, migration: spike_media, source: 'field_event_image/0/fid', no_stub: true }
+  # Board (round 3): field_contact_name is the contact person, not the event
+  # website, so it joins the text as a contact line (converter, contact: true).
+  layout_builder__layout:
+    plugin: spike_html_to_layout_builder
+    source: 'body/0/value'
+    file_dest_dir: d7
+    bundle: event
+    contact: true
+destination:
+  plugin: entity:node
+  default_bundle: event
+migration_dependencies:
+  required: [spike_media, spike_documents]

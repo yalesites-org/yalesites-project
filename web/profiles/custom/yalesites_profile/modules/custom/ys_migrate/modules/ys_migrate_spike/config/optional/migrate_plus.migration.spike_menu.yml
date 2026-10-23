@@ -12,9 +12,19 @@ process:
   title: link_title
   menu_name: constants/menu
   _parts: { plugin: explode, source: link_path, delimiter: '/' }
-  _new_nid:
-    - { plugin: extract, source: '@_parts', index: [1], default: '' }
-    - { plugin: migration_lookup, migration: spike_pages, no_stub: true }
+  _from_node:
+    - { plugin: static_map, source: '@_parts/0', map: { node: node }, default_value: '' }
+    - { plugin: skip_on_empty, method: process }
+    - { plugin: get, source: '@_parts' }
+    - { plugin: extract, index: [1], default: '' }
+    - { plugin: migration_lookup, migration: [spike_pages, spike_posts, spike_events, spike_resources], no_stub: true }
+  _from_user:
+    - { plugin: static_map, source: '@_parts/0', map: { user: user }, default_value: '' }
+    - { plugin: skip_on_empty, method: process }
+    - { plugin: get, source: '@_parts' }
+    - { plugin: extract, index: [1], default: '' }
+    - { plugin: migration_lookup, migration: spike_profiles, no_stub: true }
+  _new_nid: { plugin: null_coalesce, source: ['@_from_node', '@_from_user'] }
   _node_uri: { plugin: concat, source: [constants/entity_prefix, '@_new_nid'] }
   # Only a link to a migrated page gets the remapped node URI.
   _node_uri_checked:
@@ -28,11 +38,15 @@ process:
   weight: weight
   expanded: expanded
   enabled: { plugin: default_value, default_value: 1 }
+  # Queue ruling (round 3, proposed): a link whose parent wasn't migrated
+  # (hidden or deleted on D7) moves to the top level instead of being lost.
+  _parent_migrated: { plugin: migration_lookup, migration: spike_menu, source: plid, no_stub: true }
   parent:
-    plugin: menu_link_parent
-    source: [plid, '@menu_name']
+    - { plugin: skip_on_empty, source: '@_parent_migrated', method: process }
+    - { plugin: menu_link_parent, source: [plid, '@menu_name'] }
 destination:
   plugin: entity:menu_link_content
   bundle: menu_link_content
 migration_dependencies:
   required: [spike_pages]
+  optional: [spike_posts, spike_events, spike_resources, spike_profiles]

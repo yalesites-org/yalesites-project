@@ -1,6 +1,6 @@
-name: 'YaleSites migrate SPIKE (rotc)'
+name: 'YaleSites migrate SPIKE (D7 POC)'
 type: module
-description: 'THROWAWAY spike: migrate rotc.yale.edu from D7 into a local YaleSites. Not a mechanism decision (YaleSites-Internal#1561).'
+description: 'THROWAWAY spike: migrate small D7 sites into a fresh local YaleSites (POC round 2). Not a mechanism decision (YaleSites-Internal#1561).'
 core_version_requirement: '^10 || ^11'
 package: YaleSites
 dependencies:

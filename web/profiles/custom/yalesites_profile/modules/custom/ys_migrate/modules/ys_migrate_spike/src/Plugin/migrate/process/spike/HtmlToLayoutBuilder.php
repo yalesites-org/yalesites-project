@@ -14,6 +14,7 @@ use Drupal\layout_builder\Section;
 use Drupal\layout_builder\SectionComponent;
 use Drupal\migrate\Attribute\MigrateProcess;
 use Drupal\migrate\MigrateExecutableInterface;
+use Drupal\migrate\MigrateSkipRowException;
 use Drupal\migrate\ProcessPluginBase;
 use Drupal\migrate\Row;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -39,6 +40,10 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  *   plugin: spike_html_to_layout_builder
  *   source: body/0/value
  *   file_dest_dir: d7
+ *   # Optional. Default page. Other bundles keep their default sections and
+ *   # get the content in the one labeled "Content Section".
+ *   bundle: post
+ *   # Optional. Default: the D7 site_frontpage nid the runner stores in state.
  *   front_page_nid: 1
  * @endcode
  */
@@ -79,7 +84,22 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Blocks the column layouts accept (page allow-lists); others are downgraded.
    */
-  private const COLUMN_SAFE = ['text', 'image', 'embed', 'video', 'divider', 'unsupported', 'embed_unsupported'];
+  private const COLUMN_SAFE = ['text', 'image', 'embed', 'video', 'divider', 'unsupported', 'embed_unsupported', 'link_grid'];
+
+  /**
+   * Parts the 70/30 section's content region accepts (page allow-list).
+   */
+  private const TWO_COLUMN_SAFE = ['text', 'image', 'embed', 'video', 'divider', 'unsupported', 'embed_unsupported', 'gallery', 'accordion', 'quote', 'link_grid', 'list'];
+
+  /**
+   * Blocks a 70/30 sidebar accepts (page allow-list); others are reported.
+   */
+  private const SIDEBAR_BLOCKS = ['text', 'image', 'video', 'divider', 'pull_quote', 'link_grid'];
+
+  /**
+   * How every Yale D7 template sample page ("Subpage 1", "Subpage 2") starts.
+   */
+  private const TEMPLATE_SAMPLE = 'This page shows the various text and formatting styles offered through';
 
   public function __construct(
     array $configuration,
@@ -104,16 +124,103 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
   public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property): array {
     $this->executable = $migrate_executable;
-    $parts = self::splitHtml((string) $value, $this->destDir());
+    $html = (string) $value;
+    $bundle = $this->configuration['bundle'] ?? 'page';
+    // Board ruling (POC round 2): the Yale D7 template's sample pages are demo
+    // content, not the site's. 21 of 46 corpus sites still publish them.
+    if ($bundle === 'page' && self::isTemplateSample($html)) {
+      throw new MigrateSkipRowException('D7 template sample page (demo content): skipped');
+    }
+    $front = $this->configuration['front_page_nid'] ?? \Drupal::state()->get('ys_migrate_spike.front_nid', '');
+    $nid = (string) $row->getSourceProperty('nid');
+    $is_front = $nid !== '' && $nid === (string) $front;
+    $type = (string) ($row->getSourceProperty('type') ?: $bundle);
+    // Board rulings (POC round 2): sidebars come over on pages; the homepage
+    // gets its image banner.
+    $sidebar = $nid !== '' ? $this->sidebarFor((int) $nid, $type, $bundle, $is_front) : [];
+    if ($nid !== '') {
+      $html = $this->withContentBlocks($html, (int) $nid, $type, $bundle, $is_front);
+    }
+    if (!empty($this->configuration['contact'])) {
+      $html .= self::contactLine($row->getSourceProperty('field_contact_name')[0] ?? [], (string) ($row->getSourceProperty('field_email')[0]['email'] ?? ''), (string) ($row->getSourceProperty('field_phone')[0]['value'] ?? ''));
+    }
+    $banner = $is_front && $bundle === 'page' ? $this->homepageBanner() : NULL;
+    $header_reusable = [];
+    if ($nid !== '' && $bundle === 'page') {
+      foreach (D7Context::headerImageBlocks((int) $nid, $type, $is_front) as $hb) {
+        if ($is_front && !$banner) {
+          $banner = $this->headerHero($hb);
+        }
+        elseif (!$is_front && ($reusable = $this->reusableImage($hb))) {
+          $header_reusable[] = $reusable;
+        }
+      }
+    }
+
+    $parts = self::splitHtml($html, $this->destDir());
+    // Board (POC round 2, konezny): the D7 news image showed on the page;
+    // YaleSites posts only use the teaser image in listings, so it leads the body.
+    $lead_fid = NULL;
+    if (($this->configuration['lead_image'] ?? '') === 'auto') {
+      // The first image field on the D7 node (news image, reflection image...).
+      foreach ($row->getSource() as $key => $v) {
+        if (str_starts_with((string) $key, 'field_') && is_array($v) && isset($v[0]['fid']) && array_key_exists('alt', $v[0])) {
+          $lead_fid = $v[0]['fid'];
+          break;
+        }
+      }
+    }
+    elseif (!empty($this->configuration['lead_image'])) {
+      $lead_fid = $row->get($this->configuration['lead_image']);
+    }
+    if ($lead_fid && ($media_id = $this->migratedMediaId((string) $lead_fid))) {
+      $media = $this->entityTypeManager->getStorage('media')->load($media_id);
+      // Board (round 3, reimaginingchurch): where D7 floats this type's image
+      // beside the text (read from a sample live page), it's a Wrapped Image.
+      $float = \Drupal::state()->get('ys_migrate_spike.lead_float', [])[$type] ?? NULL;
+      if ($float && ($parts[0]['type'] ?? '') === 'text') {
+        $first = array_shift($parts);
+        array_unshift($parts, ['type' => 'wrapped', 'src' => '', 'alt' => '', 'media' => $media, 'position' => $float, 'html' => $first['html']]);
+      }
+      else {
+        array_unshift($parts, ['type' => 'image', 'src' => '', 'alt' => '', 'media' => $media]);
+      }
+    }
+    // Board (POC round 2, reimaginingchurch): videos in D7 fields (or on a
+    // referenced video node) follow the body as video blocks.
+    $in_body = implode(' ', array_map(static fn($p) => $p['url'] ?? '', $parts));
+    try {
+      foreach ($nid !== '' ? D7Context::videoUrls((int) $nid) : [] as $url) {
+        $id = preg_replace('#^.*(?:v=|youtu\.be/|vimeo\.com/)([\w-]+).*$#', '$1', $url);
+        if ($id !== '' && !str_contains($in_body, $id)) {
+          $parts[] = ['type' => 'video', 'url' => $url];
+        }
+      }
+    }
+    catch (\Exception) {
+    }
+    // Pages only: a profile or event with no body still has its fields (loop, postlab).
+    if (!$parts && !$sidebar && $bundle === 'page' && !D7Context::isRedirected((int) $nid)) {
+      // Board (POC round 2, reimaginingchurch): a blank page needs the owner.
+      $this->report('Empty page: flag it for the site owner to fill in or remove');
+    }
     $content_sections = [];
-    $current = [];
+    // The D7 header image (one reusable block) leads every other page.
+    $current = $header_reusable;
+    // With a sidebar, the first section is 70/30: its content must fit there.
+    $close = static function () use (&$current, &$content_sections, $sidebar): void {
+      $content_sections[] = $sidebar && !$content_sections
+        ? ['layout' => 'ys_layout_two_column', 'regions' => ['content' => $current, 'sidebar' => $sidebar]]
+        : ['layout' => 'layout_onecol', 'regions' => ['content' => $current]];
+      $current = [];
+    };
     foreach ($parts as $part) {
+      $first = $sidebar && !$content_sections ? self::TWO_COLUMN_SAFE : FALSE;
       $cells = $part['type'] === 'columns' ? $part['cells'] : NULL;
       if ($cells && in_array(count($cells), [2, 3], TRUE)) {
         // Pattern ruling: layout tables and div columns become column sections.
-        if ($current) {
-          $content_sections[] = ['layout' => 'layout_onecol', 'regions' => ['content' => $current]];
-          $current = [];
+        if ($current || $first) {
+          $close();
         }
         $names = ['content_primary', 'content_secondary', 'content_tertiary'];
         $regions = [];
@@ -133,27 +240,298 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         // One cell, or more than three: flatten in order.
         foreach ($cells as $cell_parts) {
           foreach ($cell_parts as $cp) {
-            array_push($current, ...$this->blocksFor($cp, FALSE));
+            array_push($current, ...$this->blocksFor($cp, $first));
           }
         }
         continue;
       }
-      array_push($current, ...$this->blocksFor($part, FALSE));
+      array_push($current, ...$this->blocksFor($part, $first));
     }
     if ($current || !$content_sections) {
-      $content_sections[] = ['layout' => 'layout_onecol', 'regions' => ['content' => $current]];
+      $close();
     }
     // Spike ruling: a page that ends on text gets bottom padding (text blocks
     // default to no padding and crowd the footer).
     $last_section = end($content_sections);
-    $last_region = end($last_section['regions']);
+    $last_region = $last_section['regions']['content'] ?? end($last_section['regions']);
     $last = $last_region ? end($last_region) : NULL;
     if ($last && $last->bundle() === 'text') {
       $last->set('field_padding_options', 'no_top');
       $last->save();
     }
-    $is_front = ((string) $row->getSourceProperty('nid')) === (string) ($this->configuration['front_page_nid'] ?? '');
-    return $this->pageSections($content_sections, $is_front);
+    return $bundle === 'page' ? $this->pageSections($content_sections, $is_front, $banner) : $this->bundleSections($bundle, $content_sections);
+  }
+
+  /**
+   * The D7 event contact (link field, email, phone) as one line of text.
+   */
+  public static function contactLine(array $name, string $email, string $phone): string {
+    $bits = [];
+    $title = trim((string) ($name['title'] ?? ''));
+    $url = trim((string) ($name['url'] ?? ''));
+    if ($title !== '' || $url !== '') {
+      $label = htmlspecialchars($title !== '' ? $title : $url, ENT_NOQUOTES);
+      $bits[] = $url !== '' ? '<a href="' . htmlspecialchars($url, ENT_QUOTES) . "\">$label</a>" : $label;
+    }
+    if (trim($email) !== '') {
+      $bits[] = '<a href="mailto:' . htmlspecialchars(trim($email), ENT_QUOTES) . '">' . htmlspecialchars(trim($email), ENT_NOQUOTES) . '</a>';
+    }
+    if (trim($phone) !== '') {
+      $bits[] = htmlspecialchars(trim($phone), ENT_NOQUOTES);
+    }
+    return $bits ? '<p><strong>Contact:</strong> ' . implode(', ', $bits) . '</p>' : '';
+  }
+
+  /**
+   * Whether a D7 body is the Yale template's sample page.
+   */
+  public static function isTemplateSample(string $html): bool {
+    return str_starts_with(trim(html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5)), self::TEMPLATE_SAMPLE);
+  }
+
+  /**
+   * Sidebar blocks for a page, from what D7 shows beside it.
+   *
+   * Custom blocks come over as sidebar blocks (title as a heading). Menus,
+   * views and anything else are reported. Posts, events, profiles and
+   * resources have no sidebar to put them in, so theirs are reported too.
+   *
+   * @return \Drupal\block_content\BlockContentInterface[]
+   *   Sidebar blocks, in D7 order.
+   */
+  private function sidebarFor(int $nid, string $type, string $bundle, bool $is_front): array {
+    try {
+      $placed = D7Context::blocksOn($nid, $type, D7Context::SIDEBAR_REGIONS, $is_front);
+    }
+    catch (\Exception) {
+      return [];
+    }
+    $blocks = [];
+    foreach ($placed as $b) {
+      $label = trim((string) $b->title) !== '' && $b->title !== '<none>' ? (string) $b->title : '';
+      if ($b->module === 'system' && $b->delta === 'user-menu') {
+        continue;
+      }
+      if ($bundle !== 'page') {
+        $this->report("Sidebar block not carried over (a $bundle has no sidebar): {$b->module} " . ($label ?: $b->delta));
+        continue;
+      }
+      if ($b->php) {
+        $this->report("Sidebar block with PHP visibility, check by hand: {$b->module} " . ($label ?: $b->delta));
+      }
+      if (in_array($b->module, ['menu_block', 'menu'], TRUE)) {
+        // A menu_block showing the top level of its own small menu (hebrew's
+        // seminar menu): the whole menu is the section. Its landing page is the
+        // non-wildcard page in the block's visibility that isn't in the menu.
+        $flat = $b->module === 'menu_block' ? D7Context::flatMenuSection((string) $b->delta, (string) ($b->pages ?? '')) : NULL;
+        if ($flat) {
+          $roots = \Drupal::state()->get('ys_migrate_spike.collections', []);
+          $roots['flat:' . $b->delta] = $flat;
+          \Drupal::state()->set('ys_migrate_spike.collections', $roots);
+          continue;
+        }
+        $menu = D7Context::menuLinksOn($nid, $b->module, (string) $b->delta);
+        if ($menu && !empty($menu['root_mlid'])) {
+          // Board (round 3, hebrew Seminar Accommodations): a D7 section menu
+          // is a YaleSites content collection. The site settings step builds the
+          // collection from the D7 menu after the pages exist.
+          $roots = \Drupal::state()->get('ys_migrate_spike.collections', []);
+          $roots[$menu['root_mlid']] = $menu['title'];
+          \Drupal::state()->set('ys_migrate_spike.collections', $roots);
+          continue;
+        }
+        // A whole menu in the sidebar (not a section): rebuild it as links.
+        if ($menu) {
+          $heading = $label !== '' ? $label : $menu['title'];
+          $items = '';
+          foreach ($menu['links'] as $l) {
+            $items .= '<li><a href="' . htmlspecialchars($l['href'], ENT_QUOTES) . '">' . htmlspecialchars($l['title'], ENT_NOQUOTES) . '</a></li>';
+          }
+          $block = $this->textBlock(($heading !== '' ? '<h2>' . htmlspecialchars($heading, ENT_NOQUOTES) . '</h2>' : '') . "<ul>$items</ul>");
+          $block->set('field_padding_options', 'no_top');
+          $block->save();
+          $blocks[] = $block;
+        }
+        continue;
+      }
+      if ($b->module !== 'block') {
+        $what = match ($b->module) {
+          'menu_block', 'menu' => 'menu',
+          'views' => 'view',
+          default => $b->module,
+        };
+        $this->report("Sidebar $what not carried over: " . ($label ?: $b->delta));
+        continue;
+      }
+      $custom = D7Context::customBlock((string) $b->delta);
+      if (!$custom) {
+        continue;
+      }
+      $label = $label ?: '';
+      $html = ($label !== '' ? '<h2>' . htmlspecialchars($label, ENT_NOQUOTES) . '</h2>' : '') . (string) $custom->body;
+      $start = count($blocks);
+      foreach (self::splitHtml($html, $this->destDir()) as $part) {
+        foreach ($this->blocksFor($part, TRUE) as $block) {
+          if (in_array($block->bundle(), self::SIDEBAR_BLOCKS, TRUE)) {
+            $blocks[] = $block;
+          }
+          else {
+            $this->report("Sidebar block part not allowed in a sidebar ({$block->bundle()}), dropped: " . ($label ?: $b->delta));
+          }
+        }
+      }
+      // Space between D7 sidebar blocks: text blocks have no padding by default.
+      $last = count($blocks) > $start ? end($blocks) : NULL;
+      if ($last && $last->bundle() === 'text') {
+        $last->set('field_padding_options', 'no_top');
+        $last->save();
+      }
+    }
+    return $blocks;
+  }
+
+  /**
+   * The body with the D7 custom blocks shown above and below it, on pages.
+   *
+   * Each block's title becomes an h2, so the converter's usual rules apply to
+   * its content (images, floats, quotes, columns).
+   */
+  private function withContentBlocks(string $html, int $nid, string $type, string $bundle, bool $is_front): string {
+    try {
+      $around = D7Context::contentBlocksOn($nid, $type, $is_front);
+    }
+    catch (\Exception) {
+      return $html;
+    }
+    $markers = ['above' => '', 'below' => ''];
+    $live = $bundle === 'page' ? D7Context::liveBlockIds($nid) : NULL;
+    $placed = [];
+    foreach ($around['other'] as $b) {
+      $kind = $b->module === 'views' && $bundle === 'page' ? D7Context::listBlockFor((string) $b->delta) : NULL;
+      // Board (round 3, reimaginingchurch): a list placed on the page but
+      // empty there (D7 showed nothing) doesn't come over.
+      if ($kind && $live !== NULL && !in_array(D7Context::blockCssId('views', (string) $b->delta), $live, TRUE)) {
+        continue;
+      }
+      if ($kind && isset($placed[$kind])) {
+        continue;
+      }
+      if ($kind) {
+        $placed[$kind] = TRUE;
+        $title = trim((string) $b->title);
+        $markers[$b->region === 'content' || in_array($b->region, D7Context::BELOW_REGIONS, TRUE) ? 'below' : 'above']
+          .= '<p>[[spike:' . $kind . ':' . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES)) . ']]</p>';
+        continue;
+      }
+      $this->report("Block beside the body not carried over ({$b->module}): " . (trim((string) $b->title) ?: $b->delta));
+    }
+    $render = function (array $rows) use ($bundle): string {
+      $out = '';
+      foreach ($rows as $b) {
+        $custom = D7Context::customBlock((string) $b->delta);
+        if (!$custom) {
+          continue;
+        }
+        $title = trim((string) $b->title);
+        if ($bundle !== 'page') {
+          $this->report("Block beside the body not carried over (a $bundle): block " . ($title ?: $custom->info));
+          continue;
+        }
+        $out .= ($title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . $custom->body;
+      }
+      return $out;
+    };
+    return $render($around['above']) . $markers['above'] . $html . $render($around['below']) . $markers['below'];
+  }
+
+  /**
+   * The homepage hero from a D7 header image block.
+   *
+   * Board (round 3, sharecenter): an action banner with the image. The text
+   * on the image can't be read by machine, so a per-site override can give the
+   * heading (poc/overrides.json -> state ys_migrate_spike.banner_heading).
+   * Images with baked-in text are an accessibility problem: always reported.
+   */
+  private function headerHero(array $hb): ?BlockContentInterface {
+    $media = $this->mediaForSrc($hb['src'], $hb['alt']);
+    if (!$media) {
+      return NULL;
+    }
+    $heading = (string) \Drupal::state()->get('ys_migrate_spike.banner_heading', '');
+    $this->report('Header image on every D7 page: homepage hero' . ($heading !== '' ? " (heading from override: $heading)" : '') . '; check it for text baked into the image (accessibility)');
+    if ($heading === '') {
+      return $this->block('image_banner', 'Image Banner', ['field_media' => ['target_id' => $media->id()]]);
+    }
+    return $this->block('cta_banner', 'Action Banner', [
+      'field_media' => ['target_id' => $media->id()],
+      'field_heading' => $heading,
+    ]);
+  }
+
+  /**
+   * One reusable image block per D7 header block, shared by every page.
+   */
+  private function reusableImage(array $hb): ?BlockContentInterface {
+    $map = \Drupal::state()->get('ys_migrate_spike.reusable', []);
+    $storage = $this->entityTypeManager->getStorage('block_content');
+    if (!empty($map[$hb['bid']]) && ($existing = $storage->load($map[$hb['bid']]))) {
+      return $existing;
+    }
+    $media = $this->mediaForSrc($hb['src'], $hb['alt']);
+    if (!$media) {
+      return NULL;
+    }
+    $block = $storage->create([
+      'type' => 'image',
+      'info' => 'D7 header: ' . ($hb['info'] ?: 'image'),
+      'reusable' => TRUE,
+      'field_media' => ['target_id' => $media->id()],
+    ]);
+    $block->save();
+    $map[$hb['bid']] = $block->id();
+    \Drupal::state()->set('ys_migrate_spike.reusable', $map);
+    return $block;
+  }
+
+  /**
+   * The homepage image banner, from the D7 rotating feature slides.
+   *
+   * A YaleSites banner holds one image: the first slide (the D7 view's order)
+   * comes over, the rest are reported.
+   */
+  private function homepageBanner(): ?BlockContentInterface {
+    try {
+      $slides = D7Context::homepageSlides();
+    }
+    catch (\Exception) {
+      return NULL;
+    }
+    if (!$slides) {
+      return NULL;
+    }
+    $slide = $slides[0];
+    if (count($slides) > 1) {
+      $this->report(sprintf('Homepage slideshow has %d slides; the YaleSites banner holds one (the first came over)', count($slides)));
+    }
+    $media_id = NULL;
+    $map = 'migrate_map_spike_media';
+    if (\Drupal::database()->schema()->tableExists($map)) {
+      $media_id = \Drupal::database()->query("SELECT destid1 FROM {{$map}} WHERE sourceid1 = :f", [':f' => $slide['fid']])->fetchField();
+    }
+    if (!$media_id) {
+      $this->report('Homepage banner image was not among the migrated media');
+      return NULL;
+    }
+    // D7 slides show the image (and a caption when there is one), not the
+    // node title.
+    $fields = ['field_media' => ['target_id' => $media_id]];
+    $caption = trim(strip_tags((string) ($slide['caption'] ?? '')));
+    if ($caption !== '') {
+      $caption = htmlspecialchars($caption, ENT_NOQUOTES);
+      $text = $slide['link'] ? '<p><a href="' . htmlspecialchars((string) $slide['link'], ENT_QUOTES) . "\">$caption</a></p>" : "<p>$caption</p>";
+      $fields['field_text'] = ['value' => $text, 'format' => 'basic_html'];
+    }
+    return $this->block('image_banner', 'Image Banner', $fields);
   }
 
   /**
@@ -169,6 +547,40 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Notes a context pattern that came over as plain text but has no rule yet.
+   *
+   * Informational (level 4). The POC runner counts these across every run so
+   * the most common ones go to the review board first.
+   */
+  private function note(string $message): void {
+    $this->executable?->saveMessage('Context pattern, needs a rule: ' . $message, 4);
+  }
+
+  /**
+   * Notes the context patterns (converter-design-notes section 2) in a text block.
+   */
+  private function noteContextPatterns(string $html): void {
+    if (stripos($html, '<table') !== FALSE) {
+      $this->note('table kept as a table (data or layout?)');
+    }
+    if (stripos($html, '<blockquote') !== FALSE) {
+      $this->note('blockquote kept as text (quote or indentation?)');
+    }
+    if (preg_match_all('#href="\#[^"]+#i', $html) >= 3) {
+      $this->note('set of 3+ anchor links (jump links or secondary nav?)');
+    }
+    foreach ([] + (preg_match_all('#<ul[^>]*>(.*?)</ul>#is', $html, $m) ? $m[1] : []) as $list) {
+      if (preg_match_all('#<li[^>]*>\s*<a #i', $list) >= 6) {
+        $this->note('list of 6+ links (Link Grid or Quick Links?)');
+        break;
+      }
+    }
+    if (preg_match('#<a [^>]*class="[^"]*\b(btn|button)#i', $html)) {
+      $this->note('button-styled link (Button?)');
+    }
+  }
+
+  /**
    * The destination folder (under public://) migrated files live in.
    */
   private function destDir(): string {
@@ -181,9 +593,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * @return \Drupal\block_content\BlockContentInterface[]
    *   The blocks, in order.
    */
-  private function blocksFor(array $part, bool $in_columns): array {
+  private function blocksFor(array $part, bool|array $in_columns): array {
     $type = $part['type'];
-    if ($in_columns && !in_array($type, self::COLUMN_SAFE, TRUE)) {
+    $safe = $in_columns === TRUE ? self::COLUMN_SAFE : ($in_columns ?: NULL);
+    if ($safe !== NULL && !in_array($type, $safe, TRUE)) {
       // Wrapped images, galleries and accordions only fit one-column sections.
       $part = match ($type) {
         'wrapped' => ['type' => 'flat_wrapped'] + $part,
@@ -196,12 +609,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $blocks = [];
     switch ($type) {
       case 'text':
-        $this->ensureDocuments($part['html']);
-        $blocks[] = $this->textBlock($part['html']);
+        $blocks[] = $this->textBlock($this->ensureDocuments($part['html']));
         break;
 
       case 'image':
-        if ($media = $this->mediaForSrc($part['src'], $part['alt'])) {
+        if ($media = ($part['media'] ?? NULL) ?: $this->mediaForSrc($part['src'], $part['alt'])) {
           $fields = ['field_media' => ['target_id' => $media->id()]];
           if (!empty($part['caption'])) {
             $fields['field_text'] = [
@@ -218,13 +630,20 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         else {
           $this->report("Image not found among migrated media: {$part['src']}");
+          // Queue ruling (round 3): an image from another site that couldn't be
+          // copied keeps a text link to the original.
+          if (preg_match('#^https?://#i', $part['src'])) {
+            $label = $part['alt'] !== '' ? $part['alt'] : (string) parse_url($part['src'], PHP_URL_HOST);
+            $blocks[] = $this->textBlock('<p><a href="' . htmlspecialchars(html_entity_decode($part['src']), ENT_QUOTES) . '">Image: '
+              . htmlspecialchars($label, ENT_NOQUOTES) . '</a></p>');
+          }
         }
         break;
 
       case 'wrapped':
         // Spike + pattern rulings: floated images become Wrapped Image. The
         // block has no size dial, so small images can't be kept small (noted).
-        if ($media = $this->mediaForSrc($part['src'], $part['alt'])) {
+        if ($media = ($part['media'] ?? NULL) ?: $this->mediaForSrc($part['src'], $part['alt'])) {
           $blocks[] = $this->block('wrapped_image', 'Wrapped Image', [
             'field_media' => ['target_id' => $media->id()],
             'field_text' => ['value' => $part['html'], 'format' => 'basic_html'],
@@ -238,6 +657,28 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             $blocks[] = $this->textBlock($part['html']);
           }
         }
+        break;
+
+      case 'link_grid':
+        $items = [];
+        foreach ($part['links'] as $l) {
+          $items[] = ['uri' => self::linkUri($l['url']), 'title' => $l['title']];
+        }
+        $list = $this->paragraph('link_list', ['field_links' => $items, 'field_list_heading' => '']);
+        $blocks[] = $this->block('link_grid', 'Link Grid', ['field_link_lists' => [$list]]);
+        break;
+
+      case 'list':
+        $blocks[] = $this->block($part['bundle'], $part['bundle'] === 'post_list' ? 'Post List' : 'Event List',
+          $part['heading'] !== '' ? ['field_heading' => $part['heading']] : []);
+        break;
+
+      case 'quote':
+        $fields = ['field_text' => ['value' => '<p>' . htmlspecialchars($part['text'], ENT_NOQUOTES) . '</p>', 'format' => 'heading_html']];
+        if ($part['cite'] !== '') {
+          $fields['field_caption'] = ['value' => '<p>' . htmlspecialchars($part['cite'], ENT_NOQUOTES) . '</p>', 'format' => 'heading_html'];
+        }
+        $blocks[] = $this->block('pull_quote', 'Pull Quote', $fields);
         break;
 
       case 'flat_wrapped':
@@ -322,6 +763,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         break;
 
       case 'unsupported':
+        if (in_array($part['tag'], ['video', 'audio'], TRUE)) {
+          // Queue ruling: the owner re-hosts self-hosted video on YouTube or
+          // Vimeo. Board (round 3): leave a visible note where it was, so the
+          // gap shows on the page instead of only in the report.
+          $file = basename(preg_replace('/^self-hosted file /', '', $part['detail'])) ?: 'video file';
+          $this->report("Dropped <{$part['tag']}>: {$part['detail']}");
+          $blocks[] = $this->textBlock('<p><strong>Video to re-host:</strong> ' . htmlspecialchars(rawurldecode($file), ENT_NOQUOTES)
+            . '. This video was stored on the old site; upload it to YouTube or Vimeo to show it here.</p>');
+          break;
+        }
         // Pattern ruling: scripts, Flash and objects are dropped and reported.
         $this->report("Dropped <{$part['tag']}>: {$part['detail']}");
         break;
@@ -347,6 +798,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $root = $doc->getElementById('spike-root') ?? $doc->documentElement;
 
     self::shiftH1($doc, $root);
+    self::divParagraphs($doc, $root);
+    self::listItemParagraphs($root);
     self::boldParagraphsToHeadings($doc, $root);
     self::definitionLists($doc, $root);
 
@@ -407,7 +860,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       if ($wrap !== NULL) {
         // Spike ruling: text after a wrapped image keeps wrapping until the
         // next heading or non-text piece.
-        if ($piece['type'] === 'text' && !preg_match('/^\s*<h[2-6]/', $piece['html'])) {
+        // POC round 2 (board, hebrew Subpage 1): an image floated just before a
+        // heading wraps that heading and its text, instead of wrapping nothing.
+        if ($piece['type'] === 'text' && (!preg_match('/^\s*<h[2-6]/', $piece['html']) || trim(strip_tags($wrap['html'])) === '')) {
           $wrap['html'] .= $piece['html'];
           continue;
         }
@@ -457,10 +912,23 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return [['type' => 'divider']];
     }
     if ($tag === 'img') {
+      // Pasted image data D7's filter broke never showed on D7: skip quietly.
+      if (preg_match('#^image/[a-z]+;base64,#i', trim((string) $node->getAttribute('src')))) {
+        return [];
+      }
       return [self::imagePiece($node)];
     }
     if ($tag === 'iframe') {
       return [self::iframePiece($node)];
+    }
+    // POC round 2 (board, hebrew): self-hosted HTML5 video. YaleSites' video
+    // block only plays YouTube and Vimeo, so this needs a ruling; report the file.
+    if (in_array($tag, ['video', 'audio'], TRUE)) {
+      $src = $node->getAttribute('src');
+      foreach ($node->getElementsByTagName('source') as $source) {
+        $src = $src ?: $source->getAttribute('src');
+      }
+      return [['type' => 'unsupported', 'tag' => $tag, 'detail' => 'self-hosted file ' . preg_replace('/#.*$/', '', (string) $src)]];
     }
     if (in_array($tag, self::UNSUPPORTED_TAGS, TRUE)) {
       return [[
@@ -489,6 +957,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       ],
       ];
     }
+    // Queue ruling (POC round 2): D7 news/events lists placed by the body
+    // become Post List / Event List blocks (marker from withContentBlocks).
+    if ($tag === 'p' && preg_match('/^\[\[spike:(post_list|event_list):(.*)\]\]$/s', trim($node->textContent), $m)) {
+      return [['type' => 'list', 'bundle' => $m[1], 'heading' => trim($m[2])]];
+    }
+    // Board ruling (POC round 2, hebrew Subpage 2): a blockquote that reads as
+    // a quote becomes a Pull Quote. Long or structured ones stay as text.
+    if ($tag === 'blockquote' && ($quote = self::quotePiece($node))) {
+      return [$quote];
+    }
     // Pattern ruling: image with a caption -> Image block with its caption.
     if ($caption = self::captionPiece($node)) {
       return [$caption];
@@ -503,11 +981,28 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       ];
     }
 
+    // Board (POC round 2): link lists of 6+ items become a Link Grid.
+    if (in_array($tag, ['ul', 'ol'], TRUE) && ($grid = self::linkGridPiece($node))) {
+      return [$grid];
+    }
     $children = self::walkChildren($node, $dest_dir);
+    $own_anchor = trim((string) $node->getAttribute('id'));
+    if ($own_anchor !== '' && preg_match('/^[A-Za-z][\w:.-]*$/', $own_anchor) && !preg_match('/^(a|h[2-6])$/', $tag)) {
+      // An id on another element: keep it as an empty anchor before its content.
+      array_unshift($children, ['type' => 'text', 'html' => '<a id="' . htmlspecialchars($own_anchor, ENT_QUOTES) . '"></a>']);
+    }
     if (!in_array($tag, self::KEEP_TAGS, TRUE)) {
       return $children;
     }
     $attrs = '';
+    // Queue ruling (POC round 2): jump links keep working, so anchor targets
+    // keep their ids (basic_html allows id on <a> and h2-h6).
+    $anchor = trim((string) ($node->getAttribute('id') ?: ($tag === 'a' ? $node->getAttribute('name') : '')));
+    $anchor = preg_match('/^[A-Za-z][\w:.-]*$/', $anchor) ? $anchor : '';
+    if ($anchor !== '' && ($tag === 'a' || preg_match('/^h[2-6]$/', $tag))) {
+      $attrs .= ' id="' . htmlspecialchars($anchor, ENT_QUOTES) . '"';
+      $anchor = '';
+    }
     if ($tag === 'a' && $node->hasAttribute('href')) {
       $attrs = ' href="' . htmlspecialchars(self::documentHref((string) $node->getAttribute('href'), $dest_dir), ENT_QUOTES) . '"';
     }
@@ -574,6 +1069,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     ];
     if ($float = self::floatOf($img)) {
       $piece['float'] = $float;
+    }
+    // Board (POC round 2, rotc): the Yale D7 theme shows an image's title as
+    // its caption, so it comes over as the caption.
+    $title = trim(preg_replace('/\s+/u', ' ', (string) $img->getAttribute('title')));
+    if ($title !== '' && $title !== $piece['alt']) {
+      $piece['caption'] = $title;
     }
     return $piece;
   }
@@ -723,6 +1224,84 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * A list of 6+ items that are each just a link, as a Link Grid piece.
+   */
+  public static function linkGridPiece(\DOMElement $list): ?array {
+    $links = [];
+    foreach ($list->childNodes as $li) {
+      if (!$li instanceof \DOMElement) {
+        continue;
+      }
+      if (strtolower($li->tagName) !== 'li') {
+        return NULL;
+      }
+      $as = $li->getElementsByTagName('a');
+      $text = trim(preg_replace('/\s+/u', ' ', $li->textContent), " \u{00a0}");
+      if ($as->length !== 1 || trim(preg_replace('/\s+/u', ' ', $as->item(0)->textContent), " \u{00a0}") !== $text || $text === '') {
+        return NULL;
+      }
+      $links[] = ['title' => $text, 'url' => (string) $as->item(0)->getAttribute('href')];
+    }
+    return count($links) >= 6 ? ['type' => 'link_grid', 'links' => $links] : NULL;
+  }
+
+  /**
+   * A D7 href as a link field URI.
+   */
+  public static function linkUri(string $href): string {
+    $href = trim(html_entity_decode($href));
+    if (preg_match('#^(https?:|mailto:|tel:)#i', $href)) {
+      return $href;
+    }
+    if (str_starts_with($href, '#')) {
+      return 'internal:/' . $href;
+    }
+    return 'internal:/' . ltrim($href, '/');
+  }
+
+  /**
+   * A blockquote as a pull quote, or NULL when it's really a section/indent.
+   *
+   * Signals: no headings, lists, tables or images inside, and short (a pull
+   * quote is a sentence or two). A trailing dash line, <cite> or <footer> is
+   * the attribution.
+   */
+  public static function quotePiece(\DOMElement $bq): ?array {
+    // Work on a copy: taking the attribution out must not touch the original.
+    $bq = $bq->cloneNode(TRUE);
+    foreach (['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'table', 'img', 'iframe'] as $t) {
+      if ($bq->getElementsByTagName($t)->length) {
+        return NULL;
+      }
+    }
+    $cite = '';
+    foreach (['cite', 'footer'] as $t) {
+      $el = $bq->getElementsByTagName($t)->item(0);
+      if ($el) {
+        $cite = trim(preg_replace('/\s+/u', ' ', $el->textContent));
+        $el->parentNode->removeChild($el);
+        break;
+      }
+    }
+    $paras = [];
+    foreach ($bq->childNodes as $c) {
+      $t = trim(preg_replace('/\s+/u', ' ', $c->textContent), " \t\n\r\0\x0B\u{00a0}");
+      if ($t !== '') {
+        $paras[] = $t;
+      }
+    }
+    if ($cite === '' && count($paras) > 1 && preg_match('/^[\x{2014}\x{2013}-]\s*(.+)$/u', end($paras), $m)) {
+      $cite = $m[1];
+      array_pop($paras);
+    }
+    $text = implode(' ', $paras);
+    if ($text === '' || mb_strlen($text) > 600) {
+      return NULL;
+    }
+    return ['type' => 'quote', 'text' => $text, 'cite' => $cite];
+  }
+
+  /**
    * The only element child of an <a> when it's an image (possibly wrapped).
    */
   private static function soleImage(\DOMElement $a): ?\DOMElement {
@@ -776,6 +1355,56 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * A paragraph that's only one <strong>/<b>, short, with content after it.
    */
+
+  /**
+   * A <div> holding only inline content is a paragraph.
+   *
+   * Board (POC round 2, saga FAQ): paragraphs written as <div>s, with
+   * <div>&nbsp;</div> spacers, ran together once the divs were unwrapped.
+   */
+  private static function divParagraphs(\DOMDocument $doc, \DOMElement $root): void {
+    $block = ['p', 'div', 'ul', 'ol', 'dl', 'table', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'iframe', 'section', 'figure', 'hr', 'form', 'video'];
+    $divs = iterator_to_array($root->getElementsByTagName('div'));
+    foreach (array_reverse($divs) as $div) {
+      if ($div === $root || self::columnChildren($div)) {
+        continue;
+      }
+      foreach ($div->childNodes as $c) {
+        if ($c instanceof \DOMElement && in_array(strtolower($c->tagName), $block, TRUE)) {
+          continue 2;
+        }
+      }
+      self::rename($doc, $div, 'p');
+    }
+  }
+
+  /**
+   * <li><p>text</p></li> is just <li>text</li>.
+   *
+   * Board (POC round 2, sharecenter): lists of single-paragraph items looked
+   * double spaced.
+   */
+  private static function listItemParagraphs(\DOMElement $root): void {
+    foreach (iterator_to_array($root->getElementsByTagName('li')) as $li) {
+      $els = array_values(array_filter(iterator_to_array($li->childNodes), static fn($n) => $n instanceof \DOMElement));
+      $text = '';
+      foreach ($li->childNodes as $n) {
+        if ($n instanceof \DOMText) {
+          $text .= $n->wholeText;
+        }
+      }
+      if (count($els) === 1 && strtolower($els[0]->tagName) === 'p' && trim($text, " \t\n\r\0\x0B\u{00a0}") === '') {
+        while ($els[0]->firstChild) {
+          $li->insertBefore($els[0]->firstChild, $els[0]);
+        }
+        $li->removeChild($els[0]);
+      }
+    }
+  }
+
+  /**
+   *
+   */
   private static function isBoldOnly(\DOMElement $p): bool {
     $elements = [];
     foreach ($p->childNodes as $n) {
@@ -787,6 +1416,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     if (count($elements) !== 1 || !in_array(strtolower($elements[0]->tagName), ['strong', 'b'], TRUE)) {
+      return FALSE;
+    }
+    // Board (POC round 2, stem-perl): a bold link or URL on its own line is a
+    // link, not a heading.
+    if ($elements[0]->getElementsByTagName('a')->length || preg_match('#^\s*(https?://|www\.)#i', $p->textContent)) {
       return FALSE;
     }
     $len = mb_strlen(trim($p->textContent));
@@ -869,7 +1503,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (in_array($align, ['left', 'right'], TRUE)) {
       return $align;
     }
-    if (preg_match('/\b(?:image-|img-|align-|float-|pull-)?(left|right)\b/', strtolower((string) $img->getAttribute('class')), $m)) {
+    // POC round 2: the Yale D7 templates float with class="floatright".
+    if (preg_match('/\b(?:image-|img-|align-|float-?|pull-)?(left|right)\b/', strtolower((string) $img->getAttribute('class')), $m)) {
       return $m[1];
     }
     return NULL;
@@ -935,6 +1570,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * Creates a text block.
    */
   private function textBlock(string $html): BlockContentInterface {
+    $this->noteContextPatterns($html);
     return $this->block('text', 'Text', ['field_text' => ['value' => $html, 'format' => 'basic_html']]);
   }
 
@@ -1015,6 +1651,31 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * The image media for an <img src>, migrated or made from an upload.
    */
   private function mediaForSrc(string $src, string $alt): ?object {
+    // POC round 2 (saga): editors pasted images inline as data: URIs. Save
+    // each one as a file so it comes over like any other image. When D7's
+    // filter stripped the "data:", the image never showed on D7 (board: saga's
+    // sidebar poster came over twice), so those are dropped, not revived.
+    if (preg_match('#^image/(png|jpe?g|gif|webp);base64,#i', trim($src))) {
+      return NULL;
+    }
+    if (preg_match('#^data:image/(png|jpe?g|gif|webp);base64,(.+)$#is', trim($src), $m)) {
+      $bytes = base64_decode(preg_replace('/\s+/', '', $m[2]), TRUE);
+      if ($bytes === FALSE) {
+        return NULL;
+      }
+      $ext = $m[1] === 'jpeg' ? 'jpg' : strtolower($m[1]);
+      $staged = 'public://d7_source/inline/' . md5($bytes) . ".$ext";
+      $dir = dirname($staged);
+      \Drupal::service('file_system')->prepareDirectory($dir, FileSystemInterface::CREATE_DIRECTORY);
+      file_put_contents($staged, $bytes);
+      $src = '/sites/default/files/inline/' . basename($staged);
+    }
+    // Queue ruling (POC round 2): images hosted on other sites are copied in.
+    $host = (string) \Drupal::state()->get('ys_migrate_spike.host', '');
+    $src_host = strtolower((string) parse_url($src, PHP_URL_HOST));
+    if ($src_host !== '' && $host !== '' && preg_replace('/^www\./', '', $src_host) !== preg_replace('/^www\./', '', strtolower($host))) {
+      return $this->externalImage($src, $alt);
+    }
     $uri = self::srcToUri($src, $this->destDir());
     if (!$uri) {
       return NULL;
@@ -1035,18 +1696,68 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * The media a D7 file id became, via the media migration's map.
+   */
+  private function migratedMediaId(string $fid): ?string {
+    $map = 'migrate_map_spike_media';
+    if (!\Drupal::database()->schema()->tableExists($map)) {
+      return NULL;
+    }
+    return \Drupal::database()->query("SELECT destid1 FROM {{$map}} WHERE sourceid1 = :f", [':f' => $fid])->fetchField() ?: NULL;
+  }
+
+  /**
+   * Copies an image from another site into media (GET only), once per URL.
+   */
+  private function externalImage(string $src, string $alt): ?object {
+    $staged_dir = 'public://d7_source/external';
+    $key = md5($src);
+    $existing = glob(\Drupal::service('file_system')->realpath('public://d7/external') . "/$key.*") ?: [];
+    if ($existing) {
+      $files = $this->entityTypeManager->getStorage('file')->loadByProperties(['uri' => 'public://d7/external/' . basename($existing[0])]);
+      if ($file = reset($files)) {
+        $found = $this->entityTypeManager->getStorage('media')->loadByProperties(['field_media_image.target_id' => $file->id()]);
+        return reset($found) ?: NULL;
+      }
+    }
+    try {
+      $res = \Drupal::httpClient()->get(html_entity_decode($src), ['timeout' => 30, 'headers' => ['User-Agent' => 'YaleSites D7 migration POC (read-only)']]);
+    }
+    catch (\Exception $e) {
+      $this->report("Image hosted elsewhere could not be copied: $src");
+      return NULL;
+    }
+    $type = strtolower($res->getHeaderLine('Content-Type'));
+    $ext = match (TRUE) {
+      str_contains($type, 'png') => 'png',
+      str_contains($type, 'gif') => 'gif',
+      str_contains($type, 'webp') => 'webp',
+      str_contains($type, 'jpeg'), str_contains($type, 'jpg') => 'jpg',
+      default => NULL,
+    };
+    if (!$ext) {
+      $this->report("Image hosted elsewhere is not an image ($type): $src");
+      return NULL;
+    }
+    \Drupal::service('file_system')->prepareDirectory($staged_dir, FileSystemInterface::CREATE_DIRECTORY);
+    file_put_contents("$staged_dir/$key.$ext", (string) $res->getBody());
+    return $this->mediaFromStaged($this->destDir() === 'd7' ? "public://d7/external/$key.$ext" : 'public://' . $this->destDir() . "/external/$key.$ext", 'image', 'field_media_image', $alt);
+  }
+
+  /**
    * Makes sure every migrated document a text block links to exists.
    *
    * Pattern ruling: documents migrate as Document media, and the link points
    * at the file URL (that's what shows the download icon).
    */
-  private function ensureDocuments(string $html): void {
+  private function ensureDocuments(string $html): string {
     $dest = preg_quote($this->destDir(), '#');
     if (!preg_match_all('#href="/sites/default/files/' . $dest . '/([^"]+\.(?:' . self::DOC_EXT . '))"#i', $html, $m)) {
-      return;
+      return $html;
     }
     foreach (array_unique($m[1]) as $rel) {
-      $uri = 'public://' . $this->destDir() . '/' . html_entity_decode($rel);
+      // POC round 2 (hebrew): hrefs keep their %20s; staged files don't.
+      $uri = 'public://' . $this->destDir() . '/' . rawurldecode(html_entity_decode($rel));
       $files = $this->entityTypeManager->getStorage('file')->loadByProperties(['uri' => $uri]);
       $file = reset($files);
       if ($file) {
@@ -1062,9 +1773,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         continue;
       }
       if (!$this->mediaFromStaged($uri, 'document', 'field_media_file', '')) {
+        // Queue ruling (POC round 2): keep the text, remove the dead link.
         $this->report("Linked document not found in the D7 files: $rel");
+        $html = preg_replace('#<a [^>]*href="/sites/default/files/' . $dest . '/' . preg_quote($rel, '#') . '"[^>]*>(.*?)</a>#is', '$1', $html);
       }
     }
+    return $html;
   }
 
   /**
@@ -1106,15 +1820,20 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * @return \Drupal\layout_builder\Section[]
    *   Banner, Title and Metadata, then the content sections.
    */
-  private function pageSections(array $content_sections, bool $is_front = FALSE): array {
+  private function pageSections(array $content_sections, bool $is_front = FALSE, ?BlockContentInterface $banner = NULL): array {
+    $banner_components = [
+      new SectionComponent($this->uuid->generate(), 'content', [
+        'id' => 'extra_field_block:node:page:content_moderation_control',
+        'label_display' => '0',
+        'context_mapping' => ['entity' => 'layout_builder.entity'],
+      ]),
+    ];
+    if ($banner) {
+      $banner_components[] = $this->inlineComponent('content', $banner);
+    }
     $sections = [
-      new Section('ys_layout_banner', ['label' => 'Banner Section'], [
-        new SectionComponent($this->uuid->generate(), 'content', [
-          'id' => 'extra_field_block:node:page:content_moderation_control',
-          'label_display' => '0',
-          'context_mapping' => ['entity' => 'layout_builder.entity'],
-        ]),
-      ], ['layout_builder_lock' => ['lock' => [2 => 2, 5 => 5, 6 => 6, 7 => 7, 8 => 8]]]),
+      new Section('ys_layout_banner', ['label' => 'Banner Section'], $banner_components,
+        ['layout_builder_lock' => ['lock' => [2 => 2, 5 => 5, 6 => 6, 7 => 7, 8 => 8]]]),
       new Section('ys_layout_page_meta', ['label' => 'Title and Metadata'], [
         new SectionComponent($this->uuid->generate(), 'page_meta', [
           'id' => 'page_meta_block',
@@ -1133,21 +1852,94 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $components = [];
       foreach ($cs['regions'] as $region => $blocks) {
         foreach ($blocks as $block) {
-          $components[] = new SectionComponent($this->uuid->generate(), $region, [
-            'id' => 'inline_block:' . $block->bundle(),
-            'label' => $block->label(),
-            'provider' => 'layout_builder',
-            'label_display' => FALSE,
-            'view_mode' => 'full',
-            'block_revision_id' => $block->getRevisionId(),
-            'context_mapping' => [],
-          ]);
+          $components[] = $this->inlineComponent($region, $block);
         }
       }
-      $label = $cs['layout'] === 'layout_onecol' ? ($i === 0 ? 'Content Section' : 'Content Section ' . ($i + 1)) : 'Columns';
+      $label = in_array($cs['layout'], ['layout_onecol', 'ys_layout_two_column'], TRUE) ? ($i === 0 ? 'Content Section' : 'Content Section ' . ($i + 1)) : 'Columns';
       $sections[] = new Section($cs['layout'], ['label' => $label], $components, ['layout_builder_lock' => ['lock' => []]]);
     }
     return $sections;
+  }
+
+  /**
+   * A non-page bundle's default sections, with the content placed in them.
+   *
+   * POC round 2: posts, events, profiles and resources keep their default
+   * Layout Builder sections (meta block, contact sidebar, related content).
+   * The first one-column content section fills the region "content" of the
+   * default section labeled "Content Section"; any further sections follow it.
+   */
+  private function bundleSections(string $bundle, array $content_sections): array {
+    $display = $this->entityTypeManager->getStorage('entity_view_display')->load("node.$bundle.default");
+    $out = [];
+    $placed = FALSE;
+    foreach ($display ? $display->getThirdPartySetting('layout_builder', 'sections', []) : [] as $default) {
+      $default = is_array($default) ? $default : $default->toArray();
+      $components = [];
+      foreach ($default['components'] as $c) {
+        $components[] = new SectionComponent($this->uuid->generate(), $c['region'], $c['configuration'], $c['additional'] ?? []);
+      }
+      $label = (string) ($default['layout_settings']['label'] ?? '');
+      if (!$placed && str_starts_with($label, 'Content Section')) {
+        $placed = TRUE;
+        $first = $content_sections && $content_sections[0]['layout'] === 'layout_onecol' ? array_shift($content_sections) : NULL;
+        foreach ($first ? $first['regions']['content'] : [] as $block) {
+          $components[] = $this->inlineComponent('content', $block);
+        }
+        $out[] = new Section($default['layout_id'], $default['layout_settings'], $components, $default['third_party_settings'] ?? []);
+        foreach ($content_sections as $cs) {
+          $out[] = $this->contentSection($cs, 'Content Section ' . (count($out) + 1));
+        }
+        continue;
+      }
+      $out[] = new Section($default['layout_id'], $default['layout_settings'], $components, $default['third_party_settings'] ?? []);
+    }
+    if (!$placed) {
+      foreach ($content_sections as $cs) {
+        $out[] = $this->contentSection($cs, 'Content Section');
+      }
+    }
+    return $out;
+  }
+
+  /**
+   * One content section of inline blocks.
+   */
+  private function contentSection(array $cs, string $label): Section {
+    $components = [];
+    foreach ($cs['regions'] as $region => $blocks) {
+      foreach ($blocks as $block) {
+        $components[] = $this->inlineComponent($region, $block);
+      }
+    }
+    return new Section($cs['layout'], ['label' => $cs['layout'] === 'layout_onecol' ? $label : 'Columns'], $components, ['layout_builder_lock' => ['lock' => []]]);
+  }
+
+  /**
+   * An inline block component for a block made by the converter.
+   */
+  private function inlineComponent(string $region, BlockContentInterface $block): SectionComponent {
+    if ($block->isReusable()) {
+      return new SectionComponent($this->uuid->generate(), $region, [
+        'id' => 'block_content:' . $block->uuid(),
+        'label' => $block->label(),
+        'provider' => 'block_content',
+        'label_display' => FALSE,
+        'status' => TRUE,
+        'info' => '',
+        'view_mode' => 'full',
+        'context_mapping' => [],
+      ]);
+    }
+    return new SectionComponent($this->uuid->generate(), $region, [
+      'id' => 'inline_block:' . $block->bundle(),
+      'label' => $block->label(),
+      'provider' => 'layout_builder',
+      'label_display' => FALSE,
+      'view_mode' => 'full',
+      'block_revision_id' => $block->getRevisionId(),
+      'context_mapping' => [],
+    ]);
   }
 
 }

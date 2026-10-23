@@ -1,0 +1,52 @@
+id: spike_profiles
+label: 'SPIKE people (D7 users with a people type) to profiles'
+migration_group: ys_spike
+migration_tags: ['Drupal 7', 'spike']
+dependencies: { enforced: { module: [ys_migrate_spike] } }
+source:
+  plugin: d7_user
+  constants: { langcode: en, zero: 0, basic_html: basic_html, space: ' ' }
+process:
+  # D7 accounts with no people type are editors, not directory entries.
+  _type:
+    plugin: skip_on_empty
+    source: 'field_people_type/0/value'
+    method: row
+    message: 'No people type: an editor account, not a directory entry'
+  _active: { plugin: skip_on_value, source: status, value: 0, method: row, message: 'Blocked account: a former member' }
+  langcode: constants/langcode
+  _full_name:
+    plugin: concat
+    source: ['field_firstname/0/value', constants/space, 'field_lastname/0/value']
+  title: { plugin: callback, callable: trim, source: '@_full_name' }
+  status: status
+  created: created
+  changed: created
+  uid: constants/admin_uid
+  moderation_state:
+    plugin: static_map
+    source: status
+    map: { 0: draft, 1: published }
+  'path/pathauto': constants/zero
+  field_first_name: 'field_firstname/0/value'
+  field_last_name: 'field_lastname/0/value'
+  field_position: 'field_title/0/value'
+  field_department: 'field_department/0/value'
+  field_email: 'field_email/0/email'
+  field_telephone: 'field_phone/0/value'
+  'field_address/value': 'field_address/0/value'
+  'field_address/format': constants/basic_html
+  field_media: { plugin: migration_lookup, migration: spike_media, source: picture, no_stub: true }
+  field_affiliation:
+    - { plugin: callback, callable: ucfirst, source: 'field_people_type/0/value' }
+    - { plugin: entity_generate, entity_type: taxonomy_term, bundle_key: vid, bundle: affiliation, value_key: name }
+  layout_builder__layout:
+    plugin: spike_html_to_layout_builder
+    source: 'field_bio/0/value'
+    file_dest_dir: d7
+    bundle: profile
+destination:
+  plugin: entity:node
+  default_bundle: profile
+migration_dependencies:
+  required: [spike_media, spike_documents]

@@ -1,0 +1,55 @@
+id: spike_resources
+label: 'SPIKE publications to resources'
+migration_group: ys_spike
+migration_tags: ['Drupal 7', 'spike']
+dependencies: { enforced: { module: [ys_migrate_spike] } }
+source:
+  plugin: d7_node
+  node_type: publications
+  constants: { langcode: en, zero: 0, basic_html: basic_html, jan1: '-01-01' }
+process:
+  langcode: constants/langcode
+  title: title
+  status: status
+  created: created
+  changed: changed
+  uid: constants/admin_uid
+  moderation_state:
+    plugin: static_map
+    source: status
+    map: { 0: draft, 1: published }
+  # Aliases come over in spike_aliases; stop pathauto inventing new ones.
+  'path/pathauto': constants/zero
+  'field_teaser_text/value': 'body/0/summary'
+  'field_teaser_text/format': constants/basic_html
+  _year:
+    - { plugin: skip_on_empty, source: 'field_year_of_publication/0/value', method: process }
+    - { plugin: substr, start: 0, length: 4 }
+  field_publish_date:
+    - { plugin: skip_on_empty, source: '@_year', method: process }
+    - { plugin: concat, source: ['@_year', constants/jan1] }
+  field_journal_publication_name: 'field_name_of_the_journal/0/value'
+  field_journal_publication_issue: 'field_issue/0/value'
+  'field_citation/value':
+    plugin: spike_citation
+    source:
+      - 'field_authors/0/value'
+      - '@_year'
+      - 'field_name_of_the_journal/0/value'
+      - 'field_volume/0/value'
+      - 'field_issue/0/value'
+      - 'field_pages/0/value'
+      - 'field_doi_link/0/url'
+  'field_citation/format': constants/basic_html
+  field_media: { plugin: migration_lookup, migration: spike_documents, source: 'field_upload_pdf/0/fid', no_stub: true }
+  field_teaser_media: { plugin: migration_lookup, migration: spike_media, source: 'field_publication_image/0/fid', no_stub: true }
+  layout_builder__layout:
+    plugin: spike_html_to_layout_builder
+    source: 'body/0/value'
+    file_dest_dir: d7
+    bundle: resource
+destination:
+  plugin: entity:node
+  default_bundle: resource
+migration_dependencies:
+  required: [spike_media, spike_documents]

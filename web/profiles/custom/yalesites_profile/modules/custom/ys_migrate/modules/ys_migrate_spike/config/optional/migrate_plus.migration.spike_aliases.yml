@@ -8,16 +8,26 @@ source:
   constants: { slash: '/', node_prefix: '/node/', langcode: en }
 process:
   _parts: { plugin: explode, source: source, delimiter: '/' }
-  _is_node:
+  _is_entity:
     plugin: skip_on_value
     source: '@_parts/0'
     not_equals: true
-    value: node
+    value: [node, user]
     method: row
-  _nid:
-    - { plugin: extract, source: '@_parts', index: [1] }
-    - { plugin: migration_lookup, migration: spike_pages, no_stub: true }
-    - { plugin: skip_on_empty, method: row }
+  _from_node:
+    - { plugin: static_map, source: '@_parts/0', map: { node: node }, default_value: '' }
+    - { plugin: skip_on_empty, method: process }
+    - { plugin: get, source: '@_parts' }
+    - { plugin: extract, index: [1], default: '' }
+    - { plugin: migration_lookup, migration: [spike_pages, spike_posts, spike_events, spike_resources], no_stub: true }
+  _from_user:
+    - { plugin: static_map, source: '@_parts/0', map: { user: user }, default_value: '' }
+    - { plugin: skip_on_empty, method: process }
+    - { plugin: get, source: '@_parts' }
+    - { plugin: extract, index: [1], default: '' }
+    - { plugin: migration_lookup, migration: spike_profiles, no_stub: true }
+  _new_nid: { plugin: null_coalesce, source: ['@_from_node', '@_from_user'] }
+  _nid: { plugin: skip_on_empty, source: '@_new_nid', method: row }
   path: { plugin: concat, source: [constants/node_prefix, '@_nid'] }
   alias: { plugin: concat, source: [constants/slash, alias] }
   langcode: constants/langcode
@@ -25,3 +35,4 @@ destination:
   plugin: entity:path_alias
 migration_dependencies:
   required: [spike_pages]
+  optional: [spike_posts, spike_events, spike_resources, spike_profiles]
