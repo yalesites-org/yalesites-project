@@ -1326,7 +1326,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         'terms_exclude' => NULL,
         'event_time_period' => $event ? 'future' : NULL,
       ],
-      'field_options' => [],
+      // The editor default for a new View block: teaser images on (round 5:
+      // the D7 list showed thumbnails).
+      'field_options' => ['show_thumbnail' => 'show_thumbnail'],
       'event_field_options' => [],
       'post_field_options' => [],
       'exposed_filter_options' => [],
