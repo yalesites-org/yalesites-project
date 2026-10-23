@@ -1,0 +1,25 @@
+id: spike_media
+label: 'SPIKE image media'
+migration_group: ys_spike
+migration_tags: ['Drupal 7', 'spike']
+dependencies: { enforced: { module: [ys_migrate_spike] } }
+source:
+  plugin: d7_file
+  scheme: public
+process:
+  _image:
+    plugin: skip_on_value
+    source: filemime
+    not_equals: true
+    value: ['image/jpeg', 'image/png', 'image/webp']
+    method: row
+  name: filename
+  status: { plugin: default_value, default_value: 1 }
+  uid: constants/admin_uid
+  'field_media_image/target_id': { plugin: migration_lookup, migration: spike_files, source: fid, no_stub: true }
+  'field_media_image/alt': filename
+destination:
+  plugin: entity:media
+  default_bundle: image
+migration_dependencies:
+  required: [spike_files]

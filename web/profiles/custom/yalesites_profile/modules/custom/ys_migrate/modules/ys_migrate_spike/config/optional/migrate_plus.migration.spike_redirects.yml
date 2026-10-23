@@ -1,0 +1,58 @@
+id: spike_redirects
+label: 'SPIKE redirects'
+migration_group: ys_spike
+migration_tags: ['Drupal 7', 'spike']
+dependencies: { enforced: { module: [ys_migrate_spike] } }
+source:
+  plugin: d7_path_redirect
+  constants: { node_prefix: 'internal:/node/' }
+process:
+  uid: constants/admin_uid
+  # Sources like node/13 are OLD node IDs; locally that ID is some other page.
+  # Remap node/N to the new node, keep any other path as-is.
+  _src_parts: { plugin: explode, source: source, delimiter: '/' }
+  _src_new_nid:
+    - { plugin: extract, source: '@_src_parts', index: [1], default: '' }
+    - { plugin: migration_lookup, migration: spike_pages, no_stub: true }
+  _src_is_node:
+    plugin: static_map
+    source: '@_src_parts/0'
+    map: { node: node }
+    default_value: ''
+  _src_node_path:
+    - { plugin: skip_on_empty, source: '@_src_new_nid', method: process }
+    - { plugin: get, source: ['@_src_is_node', '@_src_new_nid'] }
+    - { plugin: concat, delimiter: '/' }
+  'redirect_source/path':
+    plugin: null_coalesce
+    source: ['@_src_node_path', source]
+  'redirect_source/query': { plugin: d7_redirect_source_query, source: source_options }
+  # D7 redirect targets point at old node IDs: remap node/N to the new node.
+  _parts: { plugin: explode, source: redirect, delimiter: '/' }
+  # Targets with nothing to point at (D7 user/people pages, taxonomy, views) are skipped,
+  # so they never land on whatever local entity happens to share the old ID.
+  _skip_unmapped:
+    plugin: skip_on_value
+    source: '@_parts/0'
+    value: [user, taxonomy, people, news, calendar, galleries]
+    method: row
+    message: 'Redirect target has no migrated destination'
+  _new_nid:
+    - { plugin: extract, source: '@_parts', index: [1], default: '' }
+    - { plugin: migration_lookup, migration: spike_pages, no_stub: true }
+  _node_uri: { plugin: concat, source: [constants/node_prefix, '@_new_nid'] }
+  # Only a link to a migrated page gets the remapped node URI.
+  _node_uri_checked:
+    - { plugin: skip_on_empty, source: '@_new_nid', method: process }
+    - { plugin: get, source: '@_node_uri' }
+  _other_uri: { plugin: d7_path_redirect, source: [redirect, redirect_options] }
+  'redirect_redirect/uri':
+    plugin: null_coalesce
+    source: ['@_node_uri_checked', '@_other_uri']
+  language: { plugin: default_value, default_value: und }
+  enabled: status
+  status_code: status_code
+destination:
+  plugin: entity:redirect
+migration_dependencies:
+  required: [spike_pages]

@@ -1,0 +1,38 @@
+id: spike_menu
+label: 'SPIKE main menu'
+migration_group: ys_spike
+migration_tags: ['Drupal 7', 'spike']
+dependencies: { enforced: { module: [ys_migrate_spike] } }
+source:
+  plugin: menu_link
+  menu_name: [main-menu]
+  constants: { menu: main, entity_prefix: 'entity:node/', front: 'internal:/' }
+process:
+  _hidden: { plugin: skip_on_value, source: hidden, value: 1, method: row }
+  title: link_title
+  menu_name: constants/menu
+  _parts: { plugin: explode, source: link_path, delimiter: '/' }
+  _new_nid:
+    - { plugin: extract, source: '@_parts', index: [1], default: '' }
+    - { plugin: migration_lookup, migration: spike_pages, no_stub: true }
+  _node_uri: { plugin: concat, source: [constants/entity_prefix, '@_new_nid'] }
+  # Only a link to a migrated page gets the remapped node URI.
+  _node_uri_checked:
+    - { plugin: skip_on_empty, source: '@_new_nid', method: process }
+    - { plugin: get, source: '@_node_uri' }
+  # Old node paths fail route validation; they only matter when no page matched.
+  _other_uri: { plugin: link_uri, source: link_path, validate_route: false }
+  'link/uri':
+    plugin: null_coalesce
+    source: ['@_node_uri_checked', '@_other_uri']
+  weight: weight
+  expanded: expanded
+  enabled: { plugin: default_value, default_value: 1 }
+  parent:
+    plugin: menu_link_parent
+    source: [plid, '@menu_name']
+destination:
+  plugin: entity:menu_link_content
+  bundle: menu_link_content
+migration_dependencies:
+  required: [spike_pages]

@@ -1,0 +1,10 @@
+name: 'YaleSites migrate SPIKE (rotc)'
+type: module
+description: 'THROWAWAY spike: migrate rotc.yale.edu from D7 into a local YaleSites. Not a mechanism decision (YaleSites-Internal#1561).'
+core_version_requirement: '^10 || ^11'
+package: YaleSites
+dependencies:
+  - ys_migrate:ys_migrate
+  - migrate_plus
+  - migrate_tools
+  - redirect
