@@ -2,7 +2,7 @@
 #   $databases['d7_spike']['default'] = [ 'database' => 'd7_spike', 'username' => 'root',
 #     'password' => '', 'host' => 'database', 'port' => '3306', 'driver' => 'mysql', 'prefix' => '' ];
 id: ys_spike
-label: 'SPIKE: rotc.yale.edu D7 migration'
+label: 'SPIKE: D7 POC migrations'
 description: 'Throwaway spike, not a mechanism decision.'
 source_type: 'Drupal 7'
 shared_configuration:

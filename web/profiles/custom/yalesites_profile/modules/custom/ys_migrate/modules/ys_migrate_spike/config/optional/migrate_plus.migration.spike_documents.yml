@@ -1,0 +1,31 @@
+id: spike_documents
+label: 'SPIKE document media'
+migration_group: ys_spike
+migration_tags: ['Drupal 7', 'spike']
+dependencies: { enforced: { module: [ys_migrate_spike] } }
+source:
+  plugin: d7_file
+  scheme: public
+process:
+  _document:
+    plugin: skip_on_value
+    source: filemime
+    not_equals: true
+    value:
+      - application/pdf
+      - application/msword
+      - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+      - application/vnd.ms-excel
+      - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+      - application/vnd.ms-powerpoint
+      - application/vnd.openxmlformats-officedocument.presentationml.presentation
+    method: row
+  name: filename
+  status: { plugin: default_value, default_value: 1 }
+  uid: constants/admin_uid
+  'field_media_file/target_id': { plugin: migration_lookup, migration: spike_files, source: fid, no_stub: true }
+destination:
+  plugin: entity:media
+  default_bundle: document
+migration_dependencies:
+  required: [spike_files]

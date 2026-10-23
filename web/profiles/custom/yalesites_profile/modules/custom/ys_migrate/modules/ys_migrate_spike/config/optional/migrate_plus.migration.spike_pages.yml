@@ -10,28 +10,31 @@ source:
     langcode: en
     nav_position: in_content
     zero: 0
+    basic_html: basic_html
 process:
   langcode: constants/langcode
   title: title
-  status: status
+  status:
+    plugin: spike_template_status
+    source: [status, 'body/0/value']
   created: created
   changed: changed
   uid: constants/admin_uid
   moderation_state:
     plugin: static_map
-    source: status
+    source: '@status'
     map: { 0: draft, 1: published }
   field_collection_nav_position: constants/nav_position
+  'field_teaser_text/value': 'body/0/summary'
+  'field_teaser_text/format': constants/basic_html
   # Aliases come over in spike_aliases; stop pathauto inventing new ones.
   'path/pathauto': constants/zero
   layout_builder__layout:
     plugin: spike_html_to_layout_builder
     source: 'body/0/value'
     file_dest_dir: d7
-    # D7 site_frontpage (node/1). Its title was hidden on D7.
-    front_page_nid: 1
 destination:
   plugin: entity:node
   default_bundle: page
 migration_dependencies:
-  required: [spike_media]
+  required: [spike_media, spike_documents]
