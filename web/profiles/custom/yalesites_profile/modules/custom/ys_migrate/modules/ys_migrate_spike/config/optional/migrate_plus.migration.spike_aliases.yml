@@ -1,0 +1,27 @@
+id: spike_aliases
+label: 'SPIKE URL aliases'
+migration_group: ys_spike
+migration_tags: ['Drupal 7', 'spike']
+dependencies: { enforced: { module: [ys_migrate_spike] } }
+source:
+  plugin: d7_url_alias
+  constants: { slash: '/', node_prefix: '/node/', langcode: en }
+process:
+  _parts: { plugin: explode, source: source, delimiter: '/' }
+  _is_node:
+    plugin: skip_on_value
+    source: '@_parts/0'
+    not_equals: true
+    value: node
+    method: row
+  _nid:
+    - { plugin: extract, source: '@_parts', index: [1] }
+    - { plugin: migration_lookup, migration: spike_pages, no_stub: true }
+    - { plugin: skip_on_empty, method: row }
+  path: { plugin: concat, source: [constants/node_prefix, '@_nid'] }
+  alias: { plugin: concat, source: [constants/slash, alias] }
+  langcode: constants/langcode
+destination:
+  plugin: entity:path_alias
+migration_dependencies:
+  required: [spike_pages]

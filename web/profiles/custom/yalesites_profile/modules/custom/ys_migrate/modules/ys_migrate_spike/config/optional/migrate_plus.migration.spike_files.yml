@@ -1,0 +1,20 @@
+id: spike_files
+label: 'SPIKE files'
+migration_group: ys_spike
+migration_tags: ['Drupal 7', 'spike']
+dependencies: { enforced: { module: [ys_migrate_spike] } }
+source:
+  plugin: d7_file
+  scheme: public
+process:
+  uid: constants/admin_uid
+  filename: filename
+  _source_uri: { plugin: str_replace, source: uri, search: 'public://', replace: 'public://d7_source/' }
+  _dest_uri: { plugin: str_replace, source: uri, search: 'public://', replace: 'public://d7/' }
+  uri: { plugin: file_copy, source: ['@_source_uri', '@_dest_uri'], move: false, file_exists: replace }
+  filemime: filemime
+  status: status
+  created: timestamp
+  changed: timestamp
+destination:
+  plugin: entity:file

@@ -1,0 +1,308 @@
+<?php
+
+namespace Drupal\Tests\ys_migrate_spike\Unit;
+
+use Drupal\Tests\UnitTestCase;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
+
+/**
+ * Unit tests for the HTML splitting in spike_html_to_layout_builder.
+ *
+ * Each case is a "this HTML -> these parts" fixture. When a reviewed pattern
+ * gets a ruling, it should land here as a new case.
+ *
+ * @coversDefaultClass \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder
+ * @group ys_migrate_spike
+ */
+class HtmlToLayoutBuilderTest extends UnitTestCase {
+
+  /**
+   * Text, image, text keeps document order as three parts.
+   *
+   * @covers ::splitHtml
+   */
+  public function testTextImageTextKeepsOrder(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>Before</p><p><img src="/sites/default/files/a.jpg" alt="Cadets"></p><p>After</p>');
+    $this->assertSame(['text', 'image', 'text'], array_column($parts, 'type'));
+    $this->assertSame('<p>Before</p>', $parts[0]['html']);
+    $this->assertSame('Cadets', $parts[1]['alt']);
+    $this->assertSame('<p>After</p>', $parts[2]['html']);
+  }
+
+  /**
+   * An image in the middle of a paragraph splits the paragraph around it.
+   *
+   * @covers ::splitHtml
+   */
+  public function testImageInsideParagraphSplitsIt(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>Left <img src="/sites/default/files/b.png"> right</p>');
+    $this->assertSame(['text', 'image', 'text'], array_column($parts, 'type'));
+    $this->assertSame('<p>Left </p>', $parts[0]['html']);
+    $this->assertSame('<p> right</p>', $parts[2]['html']);
+  }
+
+  /**
+   * Divs, spans with styles and fonts are unwrapped; inline styles dropped.
+   *
+   * @covers ::splitHtml
+   */
+  public function testWrappersAndStylesAreDropped(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<div class="x"><p style="color:red">Hi <font face="Arial">there</font></p></div>');
+    $this->assertSame([['type' => 'text', 'html' => '<p>Hi there</p>']], $parts);
+  }
+
+  /**
+   * Links keep href; empty paragraphs vanish.
+   *
+   * @covers ::splitHtml
+   */
+  public function testLinksKeptEmptyParagraphsDropped(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>&nbsp;</p><p><a href="/about" target="_blank" class="btn">About</a></p><p></p>');
+    $this->assertSame([['type' => 'text', 'html' => '<p><a href="/about">About</a></p>']], $parts);
+  }
+
+  /**
+   * Pattern ruling: unsupported iframe hosts are flagged for the embed audit.
+   *
+   * @covers ::splitHtml
+   */
+  public function testUnsupportedIframeIsFlagged(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>Watch:</p><iframe src="https://yale.hosted.panopto.com/Embed.aspx?id=1"></iframe>');
+    $this->assertSame(['text', 'embed_unsupported'], array_column($parts, 'type'));
+    $this->assertSame('yale.hosted.panopto.com', $parts[1]['host']);
+  }
+
+  /**
+   * Pattern ruling: iframes from supported hosts become Embed parts.
+   *
+   * @covers ::splitHtml
+   */
+  public function testSupportedIframeBecomesEmbed(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<iframe src="https://www.google.com/maps/embed?pb=1"></iframe>');
+    $this->assertSame('embed', $parts[0]['type']);
+    $this->assertStringContainsString('google.com/maps/embed', $parts[0]['code']);
+  }
+
+  /**
+   * Pattern ruling: scripts and objects are dropped and reported.
+   *
+   * @covers ::splitHtml
+   */
+  public function testScriptIsUnsupported(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>Hi</p><script src="https://widgets.example.com/w.js"></script>');
+    $this->assertSame(['text', 'unsupported'], array_column($parts, 'type'));
+    $this->assertSame('script', $parts[1]['tag']);
+  }
+
+  /**
+   * Pattern ruling: <hr> becomes a Divider.
+   *
+   * @covers ::splitHtml
+   */
+  public function testHrBecomesDivider(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>One</p><hr /><p>Two</p>');
+    $this->assertSame(['text', 'divider', 'text'], array_column($parts, 'type'));
+  }
+
+  /**
+   * Pattern ruling: bold-only paragraphs become headings.
+   *
+   * One level below the last real heading (h2 when there is none).
+   *
+   * @covers ::splitHtml
+   */
+  public function testBoldParagraphsBecomeHeadings(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p><strong>Overview</strong></p><p>Intro.</p><h2>Programs</h2><p><b>Summer</b></p><p>Details.</p>');
+    $this->assertSame('<h2>Overview</h2><p>Intro.</p><h2>Programs</h2><h3>Summer</h3><p>Details.</p>', $parts[0]['html']);
+  }
+
+  /**
+   * Pattern ruling: an h1 in the body becomes h2 and lower headings shift.
+   *
+   * @covers ::splitHtml
+   */
+  public function testH1Shifts(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<h1>Top</h1><h2>Sub</h2><p>x</p>');
+    $this->assertSame('<h2>Top</h2><h3>Sub</h3><p>x</p>', $parts[0]['html']);
+  }
+
+  /**
+   * Pattern ruling: definition lists become bold terms with their text.
+   *
+   * @covers ::splitHtml
+   */
+  public function testDefinitionListBecomesBoldTerms(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<dl><dt>Term</dt><dd>Meaning of it.</dd></dl>');
+    $this->assertSame('<p><strong>Term</strong></p><p>Meaning of it.</p>', $parts[0]['html']);
+  }
+
+  /**
+   * Pattern ruling: [accordion] shortcodes become an Accordion (item per h3).
+   *
+   * @covers ::splitHtml
+   */
+  public function testAccordionShortcode(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>Before</p><p>[accordion collapsed]</p><h3>First</h3><p>One.</p><h3>Second</h3><p>Two.</p><p>[/accordion]</p><p>After</p>');
+    $this->assertSame(['text', 'accordion', 'text'], array_column($parts, 'type'));
+    $this->assertSame([
+      ['heading' => 'First', 'html' => '<p>One.</p>'],
+      ['heading' => 'Second', 'html' => '<p>Two.</p>'],
+    ], $parts[1]['items']);
+  }
+
+  /**
+   * Pattern ruling: a layout table becomes a column section (cell per column).
+   *
+   * @covers ::splitHtml
+   */
+  public function testLayoutTableBecomesColumns(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<table><tr><td><p>Left text</p></td><td><img src="/sites/default/files/a.jpg"></td></tr></table>');
+    $this->assertSame('columns', $parts[0]['type']);
+    $this->assertCount(2, $parts[0]['cells']);
+    $this->assertSame('text', $parts[0]['cells'][0][0]['type']);
+    $this->assertSame('image', $parts[0]['cells'][1][0]['type']);
+  }
+
+  /**
+   * A data table (header row, several rows) stays a table in the text.
+   *
+   * @covers ::splitHtml
+   */
+  public function testDataTableStaysText(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<table><tr><th>Name</th><th>Room</th></tr><tr><td>A</td><td>1</td></tr><tr><td>B</td><td>2</td></tr></table>');
+    $this->assertSame('text', $parts[0]['type']);
+    $this->assertStringStartsWith('<table>', $parts[0]['html']);
+  }
+
+  /**
+   * Pattern ruling: div columns become a column section.
+   *
+   * @covers ::splitHtml
+   */
+  public function testDivColumns(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<div class="row"><div class="col-md-6"><p>A</p></div><div class="col-md-6"><p>B</p></div></div>');
+    $this->assertSame('columns', $parts[0]['type']);
+    $this->assertSame('<p>A</p>', $parts[0]['cells'][0][0]['html']);
+    $this->assertSame('<p>B</p>', $parts[0]['cells'][1][0]['html']);
+  }
+
+  /**
+   * Pattern ruling: three or more images with little text become a Gallery.
+   *
+   * @covers ::splitHtml
+   */
+  public function testGallery(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p><img src="/sites/default/files/1.jpg"> <img src="/sites/default/files/2.jpg"> <img src="/sites/default/files/3.jpg" alt="c"></p>');
+    $this->assertSame('gallery', $parts[0]['type']);
+    $this->assertCount(3, $parts[0]['images']);
+    $this->assertSame('c', $parts[0]['images'][2]['alt']);
+  }
+
+  /**
+   * Pattern ruling: an image with a caption keeps the caption.
+   *
+   * @covers ::splitHtml
+   */
+  public function testCaptions(): void {
+    $p = HtmlToLayoutBuilder::splitHtml('<p><img src="/sites/default/files/a.jpg" alt="Hall"><br>Battell Chapel, 1876</p>');
+    $this->assertSame([
+      'type' => 'image',
+      'src' => '/sites/default/files/a.jpg',
+      'alt' => 'Hall',
+      'caption' => 'Battell Chapel, 1876',
+    ], $p[0]);
+    $f = HtmlToLayoutBuilder::splitHtml('<figure><img src="/sites/default/files/b.jpg"><figcaption>The quad</figcaption></figure>');
+    $this->assertSame('The quad', $f[0]['caption']);
+  }
+
+  /**
+   * Pattern ruling: a linked image becomes an image with its link.
+   *
+   * @covers ::splitHtml
+   */
+  public function testLinkedImage(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p><a href="https://example.org/book" title="Workbook"><img src="/sites/default/files/b.png"></a></p>');
+    $this->assertSame('image', $parts[0]['type']);
+    $this->assertSame('https://example.org/book', $parts[0]['link']);
+    $this->assertSame('Workbook', $parts[0]['link_text']);
+  }
+
+  /**
+   * Pattern ruling: document links point at the migrated file (download icon).
+   *
+   * @covers ::documentHref
+   */
+  public function testDocumentLinksRewritten(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p><a href="/sites/default/files/forms/apply.pdf">Apply</a> or <a href="/about">read more</a></p>');
+    $this->assertSame('<p><a href="/sites/default/files/d7/forms/apply.pdf">Apply</a> or <a href="/about">read more</a></p>', $parts[0]['html']);
+    $this->assertSame('/sites/default/files/d7/x.docx', HtmlToLayoutBuilder::documentHref('https://old.yale.edu/sites/default/files/x.docx', 'd7'));
+  }
+
+  /**
+   * YouTube and Vimeo iframes become video parts with oEmbed watch URLs.
+   *
+   * @covers ::splitHtml
+   * @covers ::videoUrl
+   */
+  public function testVideoIframesBecomeVideoParts(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p><iframe src="https://player.vimeo.com/video/24241787?title=0"></iframe></p><iframe src="//www.youtube.com/embed/dQw4w9WgXcQ"></iframe>');
+    $this->assertSame([
+      ['type' => 'video', 'url' => 'https://vimeo.com/24241787'],
+      ['type' => 'video', 'url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'],
+    ], $parts);
+  }
+
+  /**
+   * Reviewed (rotc Contacts): D7 "<br />" + newline must not double up.
+   *
+   * Basic_html runs filter_autop, which turns newlines into <br>.
+   *
+   * @covers ::splitHtml
+   */
+  public function testNewlinesAfterBreaksAreCollapsed(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml("<p><strong>Naval ROTC</strong><br />\nYale University<br />\n55 Whitney Avenue</p>\n");
+    $expected = '<p><strong>Naval ROTC</strong><br> Yale University<br> 55 Whitney Avenue</p>';
+    $this->assertSame([['type' => 'text', 'html' => $expected]], $parts);
+  }
+
+  /**
+   * Reviewed (rotc History): a floated image becomes a Wrapped Image block.
+   *
+   * The paragraph it sits in and the paragraphs after it wrap around the
+   * image, up to the next heading.
+   *
+   * @covers ::splitHtml
+   */
+  public function testFloatedImageBecomesWrappedImage(): void {
+    $html = '<h3>A Record of Honor</h3><p>Founding of the Republic and<img alt="" src="/sites/default/files/images/OnDuty.jpg" style="width: 192px; float: right;" /> continues to this day.</p><p>Since Hale.</p><h3>Next</h3><p>Later.</p>';
+    $parts = HtmlToLayoutBuilder::splitHtml($html);
+    $this->assertSame(['text', 'wrapped', 'text'], array_column($parts, 'type'));
+    $this->assertSame('<h3>A Record of Honor</h3>', $parts[0]['html']);
+    $this->assertSame('right', $parts[1]['position']);
+    $this->assertSame('/sites/default/files/images/OnDuty.jpg', $parts[1]['src']);
+    $this->assertSame('<p>Founding of the Republic and continues to this day.</p><p>Since Hale.</p>', $parts[1]['html']);
+    $this->assertSame('<h3>Next</h3><p>Later.</p>', $parts[2]['html']);
+  }
+
+  /**
+   * An image that isn't floated still becomes its own image block.
+   *
+   * @covers ::splitHtml
+   */
+  public function testUnfloatedImageStaysAnImage(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p><img src="/sites/default/files/a.jpg" style="width:100px"></p>');
+    $this->assertSame([['type' => 'image', 'src' => '/sites/default/files/a.jpg', 'alt' => '']], $parts);
+  }
+
+  /**
+   * Image URLs, including style derivatives, map to the migrated file URI.
+   *
+   * @covers ::srcToUri
+   */
+  public function testSrcToUri(): void {
+    $this->assertSame('public://d7/pics/a b.jpg', HtmlToLayoutBuilder::srcToUri('https://rotc.yale.edu/sites/default/files/pics/a%20b.jpg', 'd7'));
+    $this->assertSame('public://d7/x.png', HtmlToLayoutBuilder::srcToUri('/sites/default/files/styles/large/public/x.png?itok=abc', 'd7'));
+    $this->assertNull(HtmlToLayoutBuilder::srcToUri('https://example.com/elsewhere.png', 'd7'));
+  }
+
+}
