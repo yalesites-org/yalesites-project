@@ -20,7 +20,8 @@ process:
     map: { 0: draft, 1: published }
   # Aliases come over in spike_aliases; stop pathauto inventing new ones.
   'path/pathauto': constants/zero
-  'field_teaser_text/value': 'body/0/summary'
+  # Round 5: D7's summary, or the start of the body like D7 listings showed.
+  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['body/0/summary', 'body/0/value'] }
   'field_teaser_text/format': constants/basic_html
   field_event_date: { plugin: spike_smartdate, source: 'field_event_time/0', timezone: America/New_York }
   'field_event_location_details/value': { plugin: spike_d7_location, source: 'field_location/0/lid' }

@@ -7,6 +7,7 @@ use Drupal\migrate\Row;
 use Drupal\Tests\UnitTestCase;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\Citation;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\SmartDate;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TeaserText;
 
 /**
  * Unit tests for the POC round 2 process plugins (events and publications).
@@ -52,6 +53,16 @@ class RoundTwoPluginsTest extends UnitTestCase {
       $this->transform($plugin, ['Smith J, Doe K', '2019', 'Cell', '12', '3', '45-67', 'https://doi.org/1']));
     $this->assertSame('<p>(2020).</p>', $this->transform($plugin, ['', '2020', '', '', '', '', '']));
     $this->assertNull($this->transform($plugin, ['', '', '', '', '', '', '']));
+  }
+
+  /**
+   * Round 5: no D7 summary, so the teaser is the start of the body.
+   */
+  public function testTeaserFromBody(): void {
+    $this->assertSame('<p>Use this one.</p>', $this->transform(new TeaserText([], 'spike_teaser_text', []), ['<p>Use this one.</p>', '<p>Body.</p>']));
+    $body = '<p>&nbsp;</p><p>St. Martin\'s, St. Monica\'s, St. Stephen\'s. In their distinctive way each church has been found holy.</p>';
+    $this->assertSame("<p>St. Martin&#039;s, St. Monica&#039;s, St. Stephen&#039;s. In their distinctive way each church has been found holy.</p>",
+      $this->transform(new TeaserText([], 'spike_teaser_text', []), ['', $body]));
   }
 
 }

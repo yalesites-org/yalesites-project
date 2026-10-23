@@ -25,7 +25,8 @@ process:
     source: '@status'
     map: { 0: draft, 1: published }
   field_collection_nav_position: constants/nav_position
-  'field_teaser_text/value': 'body/0/summary'
+  # Round 5: D7's summary, or the start of the body like D7 listings showed.
+  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['body/0/summary', 'body/0/value'] }
   'field_teaser_text/format': constants/basic_html
   # Aliases come over in spike_aliases; stop pathauto inventing new ones.
   'path/pathauto': constants/zero
