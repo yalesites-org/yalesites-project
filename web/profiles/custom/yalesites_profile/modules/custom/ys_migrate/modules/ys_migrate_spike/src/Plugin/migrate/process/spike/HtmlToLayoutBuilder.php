@@ -148,11 +148,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $header_reusable = [];
     if ($nid !== '' && $bundle === 'page') {
       foreach (D7Context::headerImageBlocks((int) $nid, $type, $is_front) as $hb) {
-        if ($is_front && !$banner) {
+        // Chat board (round 4, sharecenter): the D7 header image spans the
+        // page above the title. Only the Banner Section is full width, and it
+        // can't hold reusable blocks, so every page gets its own image banner.
+        if (!$banner) {
           $banner = $this->headerHero($hb);
-        }
-        elseif (!$is_front && ($reusable = $this->reusableImage($hb))) {
-          $header_reusable[] = $reusable;
         }
       }
     }
@@ -204,18 +204,20 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // Board (POC round 2, reimaginingchurch): a blank page needs the owner.
       $this->report('Empty page: flag it for the site owner to fill in or remove');
     }
-    $content_sections = [];
-    // The D7 header image (one reusable block) leads every other page.
-    $current = $header_reusable;
+    // Chat board ruling (round 4): the D7 header image sits full width in its
+    // own one-column section, then the content (and its 70/30 sidebar).
+    $content_sections = $header_reusable ? [['layout' => 'layout_onecol', 'regions' => ['content' => $header_reusable], 'header' => TRUE]] : [];
+    $current = [];
     // With a sidebar, the first section is 70/30: its content must fit there.
     $close = static function () use (&$current, &$content_sections, $sidebar): void {
-      $content_sections[] = $sidebar && !$content_sections
+      $has_content = array_filter($content_sections, static fn($cs) => empty($cs['header']));
+      $content_sections[] = $sidebar && !$has_content
         ? ['layout' => 'ys_layout_two_column', 'regions' => ['content' => $current, 'sidebar' => $sidebar]]
         : ['layout' => 'layout_onecol', 'regions' => ['content' => $current]];
       $current = [];
     };
     foreach ($parts as $part) {
-      $first = $sidebar && !$content_sections ? self::TWO_COLUMN_SAFE : FALSE;
+      $first = $sidebar && !array_filter($content_sections, static fn($cs) => empty($cs['header'])) ? self::TWO_COLUMN_SAFE : FALSE;
       $cells = $part['type'] === 'columns' ? $part['cells'] : NULL;
       if ($cells && in_array(count($cells), [2, 3], TRUE)) {
         // Pattern ruling: layout tables and div columns become column sections.
@@ -247,7 +249,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       array_push($current, ...$this->blocksFor($part, $first));
     }
-    if ($current || !$content_sections) {
+    if ($current || !array_filter($content_sections, static fn($cs) => empty($cs['header']))) {
       $close();
     }
     // Spike ruling: a page that ends on text gets bottom padding (text blocks
@@ -423,6 +425,27 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           .= '<p>[[spike:' . $kind . ':' . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES)) . ']]</p>';
         continue;
       }
+      // Chat board ruling (round 4): a D7 list of a custom type that the live
+      // page shows brings its items over as plain video and image blocks.
+      if ($b->module === 'views' && $bundle === 'page' && $live !== NULL && in_array($css = D7Context::blockCssId('views', (string) $b->delta), $live, TRUE)) {
+        $items = D7Context::liveBlockMedia($nid, $css);
+        if ($items['videos'] || $items['images']) {
+          $title = trim((string) $b->title);
+          $chunk = $title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '';
+          foreach ($items['videos'] as $v) {
+            $chunk .= '<p><iframe src="' . htmlspecialchars($v, ENT_QUOTES) . '"></iframe></p>';
+          }
+          // Several images (a D7 slideshow) become one Gallery (3+), not a stack.
+          $imgs = '';
+          foreach (array_slice($items['images'], 0, 12) as $img) {
+            $imgs .= '<img src="' . htmlspecialchars($img['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($img['alt'], ENT_QUOTES) . '">';
+          }
+          $chunk .= $imgs !== '' ? "<div>$imgs</div>" : '';
+          $markers[in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below'] .= $chunk;
+          $this->report("D7 list of a custom type came over as its videos and images: " . ($title ?: $b->delta));
+          continue;
+        }
+      }
       $this->report("Block beside the body not carried over ({$b->module}): " . (trim((string) $b->title) ?: $b->delta));
     }
     $render = function (array $rows) use ($bundle): string {
@@ -457,8 +480,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (!$media) {
       return NULL;
     }
-    $heading = (string) \Drupal::state()->get('ys_migrate_spike.banner_heading', '');
-    $this->report('Header image on every D7 page: homepage hero' . ($heading !== '' ? " (heading from override: $heading)" : '') . '; check it for text baked into the image (accessibility)');
+    // Chat board ruling (round 4): image banner only, no overlaid heading
+    // (the words are baked into the D7 image; the owner swaps in a clean one).
+    $heading = '';
+    $this->report('D7 header image: page banner; check it for text baked into the image (accessibility)');
     if ($heading === '') {
       return $this->block('image_banner', 'Image Banner', ['field_media' => ['target_id' => $media->id()]]);
     }
@@ -659,6 +684,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         break;
 
+      case 'merged':
+        if ($media = $this->mergedImage($part['images'])) {
+          $blocks[] = $this->block('image', 'Image', ['field_media' => ['target_id' => $media->id()]]);
+        }
+        else {
+          foreach ($part['images'] as $img) {
+            array_push($blocks, ...$this->blocksFor(['type' => 'image'] + $img, $in_columns));
+          }
+        }
+        break;
+
       case 'link_grid':
         $items = [];
         foreach ($part['links'] as $l) {
@@ -669,8 +705,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         break;
 
       case 'list':
-        $blocks[] = $this->block($part['bundle'], $part['bundle'] === 'post_list' ? 'Post List' : 'Event List',
-          $part['heading'] !== '' ? ['field_heading' => $part['heading']] : []);
+        // Chat board ruling (round 4): lists use the View block, preferred
+        // over other dynamic blocks (except Resource View and the calendar).
+        $blocks[] = $this->block('view', 'View', ['field_view_params' => ['params' => self::viewParams($part['bundle'])]]
+          + ($part['heading'] !== '' ? ['field_heading' => $part['heading']] : []));
         break;
 
       case 'quote':
@@ -941,6 +979,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($tag === 'br') {
       return [['type' => 'text', 'html' => '<br>']];
     }
+    // Chat board ruling (round 4, stem-perl): two images side by side with no
+    // text, fitting the page width, are one picture on D7: merge them.
+    if (in_array($tag, ['p', 'div'], TRUE) && ($merged = self::mergedPiece($node))) {
+      return [$merged];
+    }
     // Pattern ruling: several images together (3+, little text) -> Gallery.
     if (in_array($tag, ['p', 'div', 'td', 'figure'], TRUE) && ($gallery = self::galleryPiece($node))) {
       return [$gallery];
@@ -1099,6 +1142,31 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * A gallery piece if the element holds 3+ images and little text.
    */
+  /**
+   * Exactly two images side by side, no text, together at most page width.
+   */
+  public static function mergedPiece(\DOMElement $el): ?array {
+    $imgs = iterator_to_array($el->getElementsByTagName('img'));
+    if (count($imgs) !== 2 || trim(html_entity_decode($el->textContent), " \t\n\r\0\x0B\u{00a0}") !== '') {
+      return NULL;
+    }
+    $width = 0;
+    foreach ($imgs as $img) {
+      if (self::floatOf($img)) {
+        return NULL;
+      }
+      $w = (int) $img->getAttribute('width') ?: (preg_match('/width\s*:\s*(\d+)px/i', (string) $img->getAttribute('style'), $m) ? (int) $m[1] : 0);
+      if (!$w) {
+        return NULL;
+      }
+      $width += $w;
+    }
+    if ($width > 980) {
+      return NULL;
+    }
+    return ['type' => 'merged', 'images' => array_map(static fn($i) => ['src' => (string) $i->getAttribute('src'), 'alt' => trim((string) $i->getAttribute('alt'))], $imgs)];
+  }
+
   private static function galleryPiece(\DOMElement $el): ?array {
     $imgs = iterator_to_array($el->getElementsByTagName('img'));
     if (count($imgs) < 3 || mb_strlen(trim($el->textContent)) >= 80) {
@@ -1243,6 +1311,37 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $links[] = ['title' => $text, 'url' => (string) $as->item(0)->getAttribute('href')];
     }
     return count($links) >= 6 ? ['type' => 'link_grid', 'links' => $links] : NULL;
+  }
+
+  /**
+   * View block (views_basic) params for a D7 list: post_list or event_list.
+   */
+  public static function viewParams(string $kind): string {
+    $event = $kind === 'event_list';
+    return json_encode([
+      'view_mode' => 'list_item',
+      'filters' => [
+        'types' => [$event ? 'event' : 'post'],
+        'terms_include' => NULL,
+        'terms_exclude' => NULL,
+        'event_time_period' => $event ? 'future' : NULL,
+      ],
+      'field_options' => [],
+      'event_field_options' => [],
+      'post_field_options' => [],
+      'exposed_filter_options' => [],
+      'category_filter_label' => NULL,
+      'category_included_terms' => NULL,
+      'custom_vocab_included_terms' => NULL,
+      'operator' => '+',
+      'sort_by' => $event ? 'field_event_date:DESC' : 'field_publish_date:DESC',
+      'display' => 'pager',
+      'limit' => 10,
+      'offset' => 0,
+      'show_current_entity' => 0,
+      'pinned_to_top' => 0,
+      'pin_label' => NULL,
+    ]);
   }
 
   /**
@@ -1394,6 +1493,14 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
       }
       if (count($els) === 1 && strtolower($els[0]->tagName) === 'p' && trim($text, " \t\n\r\0\x0B\u{00a0}") === '') {
+        // Drop the whitespace around the <p> first: libxml merges a moved text
+        // node into an adjacent one and PHP then shows it twice (round 5,
+        // sharecenter: "[undergraduate students] [undergraduate students]").
+        foreach (iterator_to_array($li->childNodes) as $n) {
+          if ($n instanceof \DOMText) {
+            $li->removeChild($n);
+          }
+        }
         while ($els[0]->firstChild) {
           $li->insertBefore($els[0]->firstChild, $els[0]);
         }
@@ -1704,6 +1811,41 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return NULL;
     }
     return \Drupal::database()->query("SELECT destid1 FROM {{$map}} WHERE sourceid1 = :f", [':f' => $fid])->fetchField() ?: NULL;
+  }
+
+  /**
+   * Two migrated images joined side by side (same height) as one new image.
+   */
+  private function mergedImage(array $images): ?object {
+    $fs = \Drupal::service('file_system');
+    $gd = [];
+    $alts = [];
+    foreach ($images as $img) {
+      $media = $this->mediaForSrc($img['src'], $img['alt']);
+      $file = $media && !$media->get('field_media_image')->isEmpty() ? $media->get('field_media_image')->entity : NULL;
+      $data = $file ? @file_get_contents($fs->realpath($file->getFileUri())) : FALSE;
+      $im = $data !== FALSE && $data !== NULL ? @imagecreatefromstring($data) : FALSE;
+      if (!$im) {
+        return NULL;
+      }
+      $gd[] = $im;
+      $alts[] = $img['alt'];
+    }
+    $h = min(array_map('imagesy', $gd));
+    $parts = array_map(static fn($im) => imagescale($im, (int) round(imagesx($im) * $h / imagesy($im)), $h), $gd);
+    $out = imagecreatetruecolor(array_sum(array_map('imagesx', $parts)), $h);
+    $x = 0;
+    foreach ($parts as $im) {
+      imagecopy($out, $im, $x, 0, 0, 0, imagesx($im), $h);
+      $x += imagesx($im);
+    }
+    $key = md5(implode('|', array_column($images, 'src')));
+    $dir = 'public://d7_source/merged';
+    $fs->prepareDirectory($dir, FileSystemInterface::CREATE_DIRECTORY);
+    imagejpeg($out, $fs->realpath($dir) . "/$key.jpg", 88);
+    $alt = trim(implode(' and ', array_filter($alts)));
+    $this->report('Two side-by-side images merged into one: ' . implode(' + ', array_map('basename', array_column($images, 'src'))));
+    return $this->mediaFromStaged('public://' . $this->destDir() . "/merged/$key.jpg", 'image', 'field_media_image', $alt ?: 'Combined image');
   }
 
   /**

@@ -113,4 +113,34 @@ class BoardRoundThreeTest extends UnitTestCase {
     $this->assertSame('', HtmlToLayoutBuilder::contactLine([], '', ''));
   }
 
+  /**
+   * Round 4 (stem-perl): two images side by side, no text, become one.
+   */
+  public function testTwoSideBySideImagesMerge(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p><img src="/sites/default/files/a.png" style="width:200px"><img src="/sites/default/files/b.jpg" style="width:308px"></p>');
+    $this->assertSame('merged', $parts[0]['type']);
+    $this->assertCount(2, $parts[0]['images']);
+    // Too wide together, or with text: not one picture.
+    $this->assertNotSame('merged', HtmlToLayoutBuilder::splitHtml('<p><img src="/a.png" style="width:600px"><img src="/b.png" style="width:600px"></p>')[0]['type'] ?? '');
+  }
+
+  /**
+   * Round 4: lists use the View block with posts or events.
+   */
+  public function testViewParams(): void {
+    $post = json_decode(HtmlToLayoutBuilder::viewParams('post_list'), TRUE);
+    $this->assertSame(['post'], $post['filters']['types']);
+    $this->assertSame('field_publish_date:DESC', $post['sort_by']);
+    $event = json_decode(HtmlToLayoutBuilder::viewParams('event_list'), TRUE);
+    $this->assertSame('future', $event['filters']['event_time_period']);
+  }
+
+  /**
+   * Round 5 (sharecenter): text after a link in <li><p> isn't doubled.
+   */
+  public function testListItemTextNotDoubled(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml("<ul>\n<li>\n<p><a href=\"/y\">Two</a>&nbsp;[ug]</p>\n</li>\n</ul>");
+    $this->assertSame(1, substr_count($parts[0]['html'], '[ug]'));
+  }
+
 }

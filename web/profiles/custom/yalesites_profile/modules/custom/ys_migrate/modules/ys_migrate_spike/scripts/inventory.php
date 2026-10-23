@@ -35,6 +35,10 @@ foreach ($maps as $m => $key) {
           if (str_starts_with($id, 'inline_block:')) {
             $blocks[] = substr($id, 13);
           }
+          elseif (str_starts_with($id, 'block_content:')) {
+            // Reusable blocks (round 4: the D7 header image on every page).
+            $blocks[] = 'reusable';
+          }
         }
       }
     }
