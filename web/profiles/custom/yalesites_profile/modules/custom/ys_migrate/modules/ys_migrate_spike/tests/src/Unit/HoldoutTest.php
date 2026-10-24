@@ -8,6 +8,8 @@ use Drupal\migrate\Row;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Location;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\LinkUri;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ListLabel;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\MenuParentVisible;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\SmartDate;
 
@@ -204,6 +206,26 @@ class HoldoutTest extends UnitTestCase {
     $parts = HtmlToLayoutBuilder::splitHtml('<style>.tooltip { color: red; }</style><p>Example (1a)</p>');
     $this->assertStringNotContainsString('tooltip', $parts[0]['html']);
     $this->assertStringContainsString('Example (1a)', $parts[0]['html']);
+  }
+
+
+  /**
+   * Mlk: a D7 list field shows its label, not the stored key.
+   */
+  public function testListLabel(): void {
+    $this->assertSame('Free', ListLabel::label('free', ['free' => 'Free', 'paid' => 'Ticketed']));
+    $this->assertSame('other', ListLabel::label('other', ['free' => 'Free']));
+  }
+
+
+  /**
+   * Mlk: D7 event links without a scheme get https://.
+   */
+  public function testLinkUri(): void {
+    $this->assertSame('https://church.yale.edu', LinkUri::uri('church.yale.edu'));
+    $this->assertSame('https://x.yale.edu/a', LinkUri::uri('https://x.yale.edu/a'));
+    $this->assertSame('/events', LinkUri::uri('/events'));
+    $this->assertSame('mailto:a@yale.edu', LinkUri::uri('mailto:a@yale.edu'));
   }
 
 }
