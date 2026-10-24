@@ -141,6 +141,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($nid !== '') {
       $html = $this->withContentBlocks($html, (int) $nid, $type, $bundle, $is_front);
     }
+    // Round 6 (chat): a D7 page that lists people or citations becomes
+    // Profiles or Resources plus list blocks; lines that don't parse stay as
+    // text and are reported. The plan comes from poc/detect_lists.py.
+    if ($bundle === 'page' && $nid !== '' && ($plan = self::listPlan()[$nid] ?? NULL)) {
+      $html = $this->listPage($plan);
+    }
     if (!empty($this->configuration['contact'])) {
       $html .= self::contactLine($row->getSourceProperty('field_contact_name')[0] ?? [], (string) ($row->getSourceProperty('field_email')[0]['email'] ?? ''), (string) ($row->getSourceProperty('field_phone')[0]['value'] ?? ''));
     }
@@ -262,6 +268,110 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $last->save();
     }
     return $bundle === 'page' ? $this->pageSections($content_sections, $is_front, $banner) : $this->bundleSections($bundle, $content_sections);
+  }
+
+  /**
+   * The list plan the runner wrote for this site (public://d7_source/list_plan.json).
+   */
+  public static function listPlan(): array {
+    static $plan = NULL;
+    if ($plan === NULL) {
+      $path = \Drupal::service('file_system')->realpath('public://d7_source/list_plan.json');
+      $plan = $path && is_file($path) ? (json_decode((string) file_get_contents($path), TRUE) ?: []) : [];
+    }
+    return $plan;
+  }
+
+  /**
+   * Creates the Profiles or Resources of a list page; returns its new body HTML.
+   */
+  private function listPage(array $plan): string {
+    $nodes = $this->entityTypeManager->getStorage('node');
+    $markers = '';
+    if ($plan['kind'] === 'people') {
+      $terms = [];
+      foreach ($plan['entries'] as $e) {
+        $aff = $e['affiliation'] ?? 'Current';
+        $terms[$aff] ??= $this->term('affiliation', $aff);
+        $parts = preg_split('/\s+/', trim($e['name']));
+        $last = array_pop($parts);
+        $fields = [
+          'type' => 'profile',
+          'title' => $e['name'],
+          'field_first_name' => implode(' ', $parts),
+          'field_last_name' => $last,
+          'field_position' => (string) ($e['title'] ?? ''),
+          'field_email' => $e['email'] ?? NULL,
+          'field_telephone' => $e['phone'] ?? NULL,
+          'field_affiliation' => [['target_id' => $terms[$aff]]],
+          'status' => 1,
+          'moderation_state' => 'published',
+          'uid' => 1,
+        ];
+        if (!empty($e['photo']) && ($media = $this->mediaForSrc($e['photo'], $e['name']))) {
+          $fields['field_media'] = ['target_id' => $media->id()];
+        }
+        $node = $nodes->create($fields);
+        $bio = !empty($e['bio']) ? [['layout' => 'layout_onecol', 'regions' => ['content' => [$this->textBlock($e['bio'])]]]] : [];
+        $node->set('layout_builder__layout', $this->bundleSections('profile', $bio));
+        $node->save();
+      }
+      foreach (['Current' => 'Current', 'Alumni' => 'Alumni'] as $aff => $heading) {
+        if (isset($terms[$aff])) {
+          // Cards when most people in the group have a photo; otherwise a list
+          // (round 6: the alumni had none, and empty cards looked broken).
+          $group = array_filter($plan['entries'], static fn($e) => ($e['affiliation'] ?? 'Current') === $aff);
+          $photos = count(array_filter($group, static fn($e) => !empty($e['photo'])));
+          $mode = $photos >= 0.5 * count($group) ? 'card' : 'list_item';
+          $markers .= '<p>[[spike:profiles:' . $terms[$aff] . ':' . $mode . '|' . (count($terms) > 1 ? $heading : '') . ']]</p>';
+        }
+      }
+      $this->report(sprintf('People list page: %d profiles created (%s)', count($plan['entries']), implode(', ', array_keys($terms))));
+    }
+    else {
+      foreach ($plan['entries'] as $e) {
+        $link = $e['doi'] ?? $e['link'] ?? '';
+        if ($link !== '' && !preg_match('#^https?://#', $link)) {
+          $link = 'https://doi.org/' . preg_replace('#^doi:\s*#i', '', $link);
+        }
+        $fields = [
+          'type' => 'resource',
+          'title' => mb_substr($e['title'] !== '' ? $e['title'] : strip_tags($e['html']), 0, 250),
+          'field_publish_date' => $e['year'] . '-01-01',
+          'field_journal_publication_name' => $e['venue'] ?? NULL,
+          'field_citation' => ['value' => '<p>' . $e['html'] . '</p>', 'format' => 'basic_html'],
+          'status' => 1,
+          'moderation_state' => 'published',
+          'uid' => 1,
+        ];
+        if ($link !== '') {
+          $fields['field_external_source'] = ['uri' => $link];
+        }
+        $node = $nodes->create($fields);
+        $node->set('layout_builder__layout', $this->bundleSections('resource', []));
+        $node->save();
+      }
+      $markers = '<p>[[spike:resources:|]]</p>';
+      $this->report(sprintf('Citation list page: %d resources created', count($plan['entries'])));
+    }
+    foreach ($plan['misses'] as $miss) {
+      $this->report('List line not parsed, kept as text: ' . $miss);
+    }
+    // Text before the list stays first; lines that didn't parse follow the list.
+    return ($plan['intro_html'] ?? '') . $markers . ($plan['rest_html'] ?? '');
+  }
+
+  /**
+   * A taxonomy term id by name, created when missing.
+   */
+  private function term(string $vid, string $name): int {
+    $storage = $this->entityTypeManager->getStorage('taxonomy_term');
+    $found = $storage->loadByProperties(['vid' => $vid, 'name' => $name]);
+    $term = reset($found) ?: $storage->create(['vid' => $vid, 'name' => $name]);
+    if ($term->isNew()) {
+      $term->save();
+    }
+    return (int) $term->id();
   }
 
   /**
@@ -705,10 +815,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         break;
 
       case 'list':
+        $heading = $part['heading'] !== '' ? ['field_heading' => $part['heading']] : [];
+        if ($part['bundle'] === 'resources') {
+          // Round 6: citations are Resources; Resource View, condensed (Michael:
+          // Resource View is the exception to "prefer the View block").
+          $blocks[] = $this->block('resource_view', 'Resource View', ['field_view_resource_params' => ['params' => self::resourceViewParams()]] + $heading);
+          break;
+        }
         // Chat board ruling (round 4): lists use the View block, preferred
         // over other dynamic blocks (except Resource View and the calendar).
-        $blocks[] = $this->block('view', 'View', ['field_view_params' => ['params' => self::viewParams($part['bundle'])]]
-          + ($part['heading'] !== '' ? ['field_heading' => $part['heading']] : []));
+        [$tid, $mode] = array_pad(explode(':', $part['filter'] ?? ''), 2, '');
+        $blocks[] = $this->block('view', 'View', ['field_view_params' => ['params' => self::viewParams($part['bundle'], $tid, $mode)]] + $heading);
         break;
 
       case 'quote':
@@ -1002,8 +1119,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     // Queue ruling (POC round 2): D7 news/events lists placed by the body
     // become Post List / Event List blocks (marker from withContentBlocks).
-    if ($tag === 'p' && preg_match('/^\[\[spike:(post_list|event_list):(.*)\]\]$/s', trim($node->textContent), $m)) {
-      return [['type' => 'list', 'bundle' => $m[1], 'heading' => trim($m[2])]];
+    if ($tag === 'p' && preg_match('/^\[\[spike:(post_list|event_list|profiles|resources):(.*)\]\]$/s', trim($node->textContent), $m)) {
+      // Round 6: profiles|<affiliation tid>|<heading>, resources||<heading>.
+      [$filter, $heading] = str_contains($m[2], '|') ? array_pad(explode('|', $m[2], 2), 2, '') : ['', $m[2]];
+      return [['type' => 'list', 'bundle' => $m[1], 'heading' => trim($heading), 'filter' => trim($filter)]];
     }
     // Board ruling (POC round 2, hebrew Subpage 2): a blockquote that reads as
     // a quote becomes a Pull Quote. Long or structured ones stay as text.
@@ -1316,19 +1435,23 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * View block (views_basic) params for a D7 list: post_list or event_list.
    */
-  public static function viewParams(string $kind): string {
+  public static function viewParams(string $kind, string $filter = '', string $mode = ''): string {
     $event = $kind === 'event_list';
+    $people = $kind === 'profiles';
     return json_encode([
-      'view_mode' => 'list_item',
+      'view_mode' => $mode !== '' ? $mode : ($people ? 'card' : 'list_item'),
       'filters' => [
-        'types' => [$event ? 'event' : 'post'],
-        'terms_include' => NULL,
+        'types' => [$event ? 'event' : ($people ? 'profile' : 'post')],
+        // Round 6: a directory list is the profiles with one affiliation term.
+        'terms_include' => $filter !== '' ? [(int) $filter] : NULL,
         'terms_exclude' => NULL,
         'event_time_period' => $event ? 'future' : NULL,
       ],
       // The editor default for a new View block: teaser images on (round 5:
       // the D7 list showed thumbnails).
-      'field_options' => ['show_thumbnail' => 'show_thumbnail'],
+      // Teaser images on, except a people list without photos (round 6: the
+      // alumni list showed an empty image slot beside every name).
+      'field_options' => $people && $mode === 'list_item' ? [] : ['show_thumbnail' => 'show_thumbnail'],
       'event_field_options' => [],
       'post_field_options' => [],
       'exposed_filter_options' => [],
@@ -1336,9 +1459,33 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       'category_included_terms' => NULL,
       'custom_vocab_included_terms' => NULL,
       'operator' => '+',
-      'sort_by' => $event ? 'field_event_date:DESC' : 'field_publish_date:DESC',
-      'display' => 'pager',
+      'sort_by' => $people ? 'field_last_name:ASC' : ($event ? 'field_event_date:DESC' : 'field_publish_date:DESC'),
+      'display' => $people ? 'all' : 'pager',
       'limit' => 10,
+      'offset' => 0,
+      'show_current_entity' => 0,
+      'pinned_to_top' => 0,
+      'pin_label' => NULL,
+    ]);
+  }
+
+  /**
+   * Resource View block params: all resources, condensed, newest first.
+   */
+  public static function resourceViewParams(): string {
+    return json_encode([
+      'view_mode' => 'condensed',
+      'filters' => ['types' => ['resource'], 'terms_include' => NULL, 'terms_exclude' => NULL],
+      'field_options' => [],
+      'exposed_filter_options' => [],
+      'search_fields' => [],
+      'category_filter_label' => NULL,
+      'category_included_terms' => NULL,
+      'custom_vocab_included_terms' => NULL,
+      'operator' => '+',
+      'sort_by' => 'field_publish_date:DESC',
+      'display' => 'all',
+      'limit' => 0,
       'offset' => 0,
       'show_current_entity' => 0,
       'pinned_to_top' => 0,
