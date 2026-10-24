@@ -22,24 +22,47 @@ use Drupal\migrate\Row;
  * field_authors: { plugin: spike_resource_authors, source: '@_authors', part: affiliated }
  * @endcode
  */
-#[MigrateProcess(id: 'spike_resource_authors')]
+#[MigrateProcess(id: 'spike_resource_authors', handle_multiples: TRUE)]
 class ResourceAuthors extends ProcessPluginBase {
 
   /**
    * {@inheritdoc}
    */
   public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property) {
-    $split = static::forText((string) $value);
+    $lines = static::lines($value);
+    if (($this->configuration['part'] ?? '') === 'text') {
+      return implode(', ', $lines);
+    }
+    $split = static::forText($lines);
     return ($this->configuration['part'] ?? 'nonaffiliated') === 'affiliated'
       ? array_map(static fn($nid) => ['target_id' => $nid], $split['affiliated'])
       : $split['nonaffiliated'];
   }
 
   /**
+   * The author text lines in a D7 value: a string, or field items of any depth.
+   */
+  public static function lines($value): array {
+    if (is_array($value)) {
+      $out = [];
+      foreach (isset($value['value']) ? [$value['value']] : $value as $v) {
+        array_push($out, ...static::lines($v));
+      }
+      return $out;
+    }
+    $value = trim((string) $value);
+    return $value === '' ? [] : [$value];
+  }
+
+  /**
    * An author line split against the migrated profiles.
    */
-  public static function forText(string $text): array {
-    return static::assign(static::names($text), static::profiles());
+  public static function forText(string|array $text): array {
+    $names = [];
+    foreach ((array) $text as $line) {
+      array_push($names, ...static::names((string) $line));
+    }
+    return static::assign($names, static::profiles());
   }
 
   /**

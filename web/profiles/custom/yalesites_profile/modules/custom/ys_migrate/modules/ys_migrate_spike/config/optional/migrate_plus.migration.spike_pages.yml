@@ -4,10 +4,10 @@ migration_group: ys_spike
 migration_tags: ['Drupal 7', 'spike']
 dependencies: { enforced: { module: [ys_migrate_spike] } }
 source:
-  plugin: d7_node
-  # Round 10 (changlab): a slideshow node can be the D7 homepage; only that
-  # one comes over (spike_front_only below).
-  node_type: [page, slideshow]
+  # Round 10 (changlab) and day round 12 (greenchemistry): D7 pages plus the
+  # node D7 uses as its homepage, whatever its type (spike_front_only keeps
+  # only that one of its type).
+  plugin: spike_pages
   constants:
     langcode: en
     nav_position: in_content
