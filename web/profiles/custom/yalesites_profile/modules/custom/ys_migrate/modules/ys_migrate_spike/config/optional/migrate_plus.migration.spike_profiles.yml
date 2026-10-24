@@ -40,7 +40,12 @@ process:
   field_telephone: 'field_phone/0/value'
   'field_address/value': 'field_address/0/value'
   'field_address/format': constants/basic_html
-  field_media: { plugin: migration_lookup, migration: spike_media, source: picture, no_stub: true }
+  # Round 10 (millerlab): the Yale D7 template keeps people photos in
+  # field_people_image; the core account picture is the fallback.
+  _photo:
+    - { plugin: null_coalesce, source: ['field_people_image/0/fid', picture] }
+    - { plugin: skip_on_empty, method: process }
+  field_media: { plugin: migration_lookup, migration: spike_media, source: '@_photo', no_stub: true }
   field_affiliation:
     - { plugin: callback, callable: ucfirst, source: 'field_people_type/0/value' }
     - { plugin: entity_generate, entity_type: taxonomy_term, bundle_key: vid, bundle: affiliation, value_key: name }

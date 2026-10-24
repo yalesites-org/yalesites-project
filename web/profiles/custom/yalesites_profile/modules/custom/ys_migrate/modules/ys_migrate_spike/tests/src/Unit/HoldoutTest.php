@@ -8,6 +8,7 @@ use Drupal\migrate\Row;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Location;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\FieldShown;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\FrontOnly;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\LinkUri;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ListLabel;
@@ -258,6 +259,68 @@ class HoldoutTest extends UnitTestCase {
     $this->assertSame(['title' => 'Ana Crnkovic', 'first' => 'Ana', 'last' => 'Crnkovic'], PersonName::parts('ac123', 'Ana', 'Crnkovic'));
     // Fields that say something else stay; the title is what D7 showed.
     $this->assertSame(['title' => 'Bob Smith', 'first' => 'Robert', 'last' => 'Smith'], PersonName::parts('Bob Smith', 'Robert', 'Smith'));
+  }
+
+  /**
+   * Theopenlabs: an SVG can't be image media (the page failed to render).
+   */
+  public function testImageMediaType(): void {
+    $this->assertFalse(HtmlToLayoutBuilder::imageMediaType('public://d7/images/SACNAS.svg'));
+    $this->assertFalse(HtmlToLayoutBuilder::imageMediaType('public://d7/scan.bmp'));
+    $this->assertTrue(HtmlToLayoutBuilder::imageMediaType('public://d7/group photo.JPG'));
+    $this->assertTrue(HtmlToLayoutBuilder::imageMediaType('public://d7/a.webp'));
+    $this->assertTrue(HtmlToLayoutBuilder::imageMediaType('public://d7/images/Unknown', 'image/jpeg'));
+    $this->assertFalse(HtmlToLayoutBuilder::imageMediaType('public://d7/logo.png', 'image/svg+xml'));
+  }
+
+  /**
+   * Iedl: a D7 list's rows keep their titles (podcast episodes, video clips).
+   */
+  public function testListRowTitles(): void {
+    $doc = new \DOMDocument();
+    $doc->loadHTML('<div><div class="views-row"><img src="/a.jpg"><h3>Episode 10</h3><p>Childcare as Infrastructure, with guests and a long description that goes on well past a title length for sure.</p></div><div class="views-row odd"><img src="/b.jpg"><span>What is the origin of the Austin Cultural Trust?</span></div></div>');
+    $rows = $doc->getElementsByTagName('div');
+    $this->assertSame('Episode 10', D7Context::rowTitle($rows->item(1)));
+    $this->assertSame('What is the origin of the Austin Cultural Trust?', D7Context::rowTitle($rows->item(2)));
+    $parts = HtmlToLayoutBuilder::splitHtml('<div><img src="/a.jpg" alt="" data-spike-title="Episode 10"><img src="/b.jpg" alt=""><img src="/c.jpg" alt=""></div>');
+    $this->assertSame('gallery', $parts[0]['type']);
+    $this->assertSame('Episode 10', $parts[0]['images'][0]['title']);
+  }
+
+  /**
+   * Millerlab: an <img> pointing at an editor's desktop never showed on D7.
+   */
+  public function testShownImages(): void {
+    $html = '<p><img alt="" src="/sites/default/files/images/Group_07_26_final%203.jpeg" /><img alt="" src="/Users/cfv2/Desktop/Group Jan2020.jpg" /></p>';
+    $imgs = D7Context::shownImages($html);
+    $this->assertCount(1, $imgs);
+    $this->assertSame('/sites/default/files/images/Group_07_26_final%203.jpeg', $imgs[0][1]);
+    $this->assertCount(0, D7Context::shownImages('<img src="file:///C:/x.jpg"><img src="C:\\Docs\\a.png">'));
+  }
+
+  /**
+   * Changlab: the slideshow node D7's homepage lands on is the only one kept.
+   */
+  public function testFrontOnly(): void {
+    $this->assertTrue(FrontOnly::keep('page', '5', ''));
+    $this->assertTrue(FrontOnly::keep('slideshow', '18', '18'));
+    $this->assertFalse(FrontOnly::keep('slideshow', '19', '18'));
+    $this->assertFalse(FrontOnly::keep('slideshow', '18', ''));
+  }
+
+  /**
+   * Changlab: a 100+ block news archive splits across sections, in order.
+   */
+  public function testSizedChunks(): void {
+    $components = array_map(static fn($i) => ['n' => $i, 'pad' => str_repeat('x', 900)], range(1, 120));
+    $chunks = HtmlToLayoutBuilder::sizedChunks($components);
+    $this->assertGreaterThan(1, count($chunks));
+    $this->assertSame($components, array_merge(...$chunks));
+    foreach ($chunks as $chunk) {
+      $this->assertLessThanOrEqual(48000, strlen(serialize($chunk)) - 100 * count($chunk));
+    }
+    $this->assertCount(1, HtmlToLayoutBuilder::sizedChunks(array_slice($components, 0, 5)));
+    $this->assertSame([[]], HtmlToLayoutBuilder::sizedChunks([]));
   }
 
 }

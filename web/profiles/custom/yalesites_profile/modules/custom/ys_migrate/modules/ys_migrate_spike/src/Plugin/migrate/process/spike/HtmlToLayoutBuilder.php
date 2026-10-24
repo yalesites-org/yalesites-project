@@ -581,12 +581,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $title = trim((string) $b->title);
           $chunk = $title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '';
           foreach ($items['videos'] as $v) {
-            $chunk .= '<p><iframe src="' . htmlspecialchars($v, ENT_QUOTES) . '"></iframe></p>';
+            $vt = $items['titles'][$v] ?? '';
+            $chunk .= ($vt !== '' ? '<h3>' . htmlspecialchars($vt, ENT_NOQUOTES) . '</h3>' : '') . '<p><iframe src="' . htmlspecialchars($v, ENT_QUOTES) . '"></iframe></p>';
           }
           // Several images (a D7 slideshow) become one Gallery (3+), not a stack.
           $imgs = '';
           foreach (array_slice($items['images'], 0, 12) as $img) {
-            $imgs .= '<img src="' . htmlspecialchars($img['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($img['alt'], ENT_QUOTES) . '">';
+            $imgs .= '<img src="' . htmlspecialchars($img['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($img['alt'], ENT_QUOTES) . '" data-spike-title="' . htmlspecialchars($img['title'] ?? '', ENT_QUOTES) . '">';
           }
           $chunk .= $imgs !== '' ? "<div>$imgs</div>" : '';
           $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][] = [$b->pos ?? PHP_INT_MAX, $chunk];
@@ -895,7 +896,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $items = [];
         foreach ($part['images'] as $img) {
           if ($media = $this->mediaForSrc($img['src'], $img['alt'])) {
-            $items[] = $this->paragraph('gallery_item', ['field_media' => ['target_id' => $media->id()]]);
+            $items[] = $this->paragraph('gallery_item', ['field_media' => ['target_id' => $media->id()]] + (($img['title'] ?? '') !== '' ? ['field_heading' => $img['title']] : []));
           }
           else {
             $this->report("Gallery image not found among migrated media: {$img['src']}");
@@ -1360,6 +1361,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       static fn(\DOMElement $i) => [
         'src' => (string) $i->getAttribute('src'),
         'alt' => trim((string) $i->getAttribute('alt')),
+        'title' => trim((string) $i->getAttribute('data-spike-title')),
       ], $imgs),
     ];
   }
@@ -2130,6 +2132,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Whether a file can be YaleSites image media (raster types image styles take).
+   *
+   * The file's own type decides when known (an upload named "Unknown" is a
+   * JPEG); else the extension.
+   */
+  public static function imageMediaType(string $uri, string $mime = ''): bool {
+    if ($mime !== '' && $mime !== 'application/octet-stream') {
+      return in_array($mime, ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], TRUE);
+    }
+    return (bool) preg_match('#\.(png|jpe?g|gif|webp)$#i', parse_url($uri, PHP_URL_PATH) ?: $uri);
+  }
+
+  /**
    * Creates file + media from the staged D7 files.
    *
    * Covers editor uploads D7 never tracked in file_managed, and documents
@@ -2139,6 +2154,14 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $staged = str_replace('public://' . $this->destDir() . '/', 'public://d7_source/', $uri);
     $file_system = \Drupal::service('file_system');
     if (!file_exists($file_system->realpath($staged) ?: $staged)) {
+      return NULL;
+    }
+    // Round 10 (theopenlabs): an SVG logo made image media, and rendering it
+    // through a responsive image style threw, so the whole About page failed.
+    $real = $file_system->realpath($staged) ?: $staged;
+    $mime = function_exists('mime_content_type') ? (string) @mime_content_type($real) : '';
+    if ($bundle === 'image' && !self::imageMediaType($uri, $mime)) {
+      $this->report('Image type YaleSites image media cannot show, kept as a link: ' . basename($uri));
       return NULL;
     }
     $dir = dirname($uri);
@@ -2200,16 +2223,48 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       ], ['layout_builder_lock' => ['lock' => [2 => 2, 3 => 3, 4 => 4, 5 => 5, 6 => 6, 8 => 8]]]),
     ];
     foreach ($content_sections as $i => $cs) {
+      $label = in_array($cs['layout'], ['layout_onecol', 'ys_layout_two_column'], TRUE) ? ($i === 0 ? 'Content Section' : 'Content Section ' . ($i + 1)) : 'Columns';
       $components = [];
       foreach ($cs['regions'] as $region => $blocks) {
         foreach ($blocks as $block) {
           $components[] = $this->inlineComponent($region, $block);
         }
       }
-      $label = in_array($cs['layout'], ['layout_onecol', 'ys_layout_two_column'], TRUE) ? ($i === 0 ? 'Content Section' : 'Content Section ' . ($i + 1)) : 'Columns';
-      $sections[] = new Section($cs['layout'], ['label' => $label], $components, ['layout_builder_lock' => ['lock' => []]]);
+      foreach (self::sizedChunks($components) as $n => $chunk) {
+        $sections[] = new Section($cs['layout'], ['label' => $n ? "$label (continued)" : $label], $chunk, ['layout_builder_lock' => ['lock' => []]]);
+      }
     }
     return $sections;
+  }
+
+  /**
+   * Components split so each section fits its database column.
+   *
+   * Round 10 (changlab, theopenlabs): news archive pages with 100+ blocks
+   * overflowed the 64 KB layout section column and the page was lost. Later
+   * chunks continue in a section with the same layout.
+   *
+   * @param array $components
+   *   The section's components, in order.
+   * @param int $max_bytes
+   *   The serialized size to stay under.
+   *
+   * @return array[]
+   *   One list of components per section.
+   */
+  public static function sizedChunks(array $components, int $max_bytes = 48000): array {
+    $chunks = [[]];
+    $size = 0;
+    foreach ($components as $c) {
+      $bytes = strlen(serialize($c));
+      if ($size + $bytes > $max_bytes && end($chunks)) {
+        $chunks[] = [];
+        $size = 0;
+      }
+      $chunks[array_key_last($chunks)][] = $c;
+      $size += $bytes;
+    }
+    return $chunks;
   }
 
   /**

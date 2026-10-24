@@ -245,7 +245,21 @@ final class D7Context {
       return FALSE;
     }
     $text = trim(html_entity_decode(strip_tags((string) $custom->body)), " \t\n\r\0\x0B\u{00a0}");
-    return $text === '' && preg_match_all('/<img\b/i', (string) $custom->body) === 1;
+    return $text === '' && count(self::shownImages((string) $custom->body)) === 1;
+  }
+
+  /**
+   * The <img> tags in D7 HTML a browser can load, as [tag, src] pairs.
+   *
+   * Round 10 (millerlab): the homepage header block also held an <img>
+   * pointing at an editor's desktop (/Users/.../Desktop), which never showed.
+   */
+  public static function shownImages(string $html): array {
+    preg_match_all('/<img\b[^>]*\bsrc="([^"]+)"[^>]*>/i', $html, $m, PREG_SET_ORDER);
+    return array_values(array_filter(
+      array_map(static fn($hit) => [$hit[0], html_entity_decode($hit[1])], $m),
+      static fn($img) => !preg_match('#^(file:|[a-z]:\\\\|/(Users|home|private|var/folders)/)#i', $img[1]),
+    ));
   }
 
   /**
@@ -374,6 +388,17 @@ final class D7Context {
    */
   public static function homepageSlides(int $nid = 0, string $type = 'page'): array {
     $db = self::db();
+    // Round 10 (changlab): a slideshow node that is the homepage leads with
+    // its own first image.
+    if ($nid && $type === 'slideshow' && $db->schema()->tableExists('field_data_field_slideshow_image')) {
+      $own = $db->query("SELECT n.title, f.field_slideshow_image_fid AS fid, fm.uri, f.field_slideshow_image_title AS caption, NULL AS link FROM {node} n
+        JOIN {field_data_field_slideshow_image} f ON f.entity_id = n.nid AND f.entity_type = 'node'
+        LEFT JOIN {file_managed} fm ON fm.fid = f.field_slideshow_image_fid
+        WHERE n.nid = :n ORDER BY f.delta", [':n' => $nid])->fetchAll(\PDO::FETCH_ASSOC);
+      if ($own) {
+        return $own;
+      }
+    }
     $theme = (string) self::variable('theme_default');
     if ($nid) {
       $regions = $db->query('SELECT DISTINCT region FROM {block} WHERE theme = :t AND status = 1', [':t' => $theme])->fetchCol();
@@ -686,20 +711,57 @@ final class D7Context {
     if (!$el) {
       return ['videos' => [], 'images' => []];
     }
-    $chunk = $doc->saveHTML($el);
-    preg_match_all('#(?:youtube\.com/(?:embed/|watch\?v=)|youtu\.be/)([\w-]{11})|vimeo\.com/(?:video/)?(\d+)#', $chunk, $m, PREG_SET_ORDER);
+    // Round 10 (iedl, hindulife): each list row's title comes along (the
+    // podcast episodes and video clips came over as bare thumbnails).
+    $rows = [];
+    foreach ($el->getElementsByTagName('*') as $node) {
+      if (preg_match('/(^|\s)views-row(\s|$)/', (string) $node->getAttribute('class'))) {
+        $rows[] = $node;
+      }
+    }
     $videos = [];
-    foreach ($m as $hit) {
-      $videos[] = !empty($hit[1]) ? "https://www.youtube.com/watch?v={$hit[1]}" : "https://vimeo.com/{$hit[2]}";
+    $titles = [];
+    foreach ($rows ?: [$el] as $row) {
+      $title = $rows ? self::rowTitle($row) : '';
+      preg_match_all('#(?:youtube\.com/(?:embed/|watch\?v=)|youtu\.be/)([\w-]{11})|vimeo\.com/(?:video/)?(\d+)#', $doc->saveHTML($row), $m, PREG_SET_ORDER);
+      foreach ($m as $hit) {
+        $url = !empty($hit[1]) ? "https://www.youtube.com/watch?v={$hit[1]}" : "https://vimeo.com/{$hit[2]}";
+        if (!in_array($url, $videos, TRUE)) {
+          $videos[] = $url;
+          $titles[$url] = $title;
+        }
+      }
     }
     $images = [];
     foreach ($el->getElementsByTagName('img') as $img) {
       $src = (string) $img->getAttribute('src');
       if ($src !== '' && !preg_match('#(spacer|icon|logo|\.svg)#i', $src)) {
-        $images[] = ['src' => $src, 'alt' => trim((string) $img->getAttribute('alt'))];
+        $row = $img->parentNode;
+        while ($row instanceof \DOMElement && !in_array($row, $rows, TRUE)) {
+          $row = $row->parentNode;
+        }
+        $row = $row instanceof \DOMElement ? $row : NULL;
+        $images[] = ['src' => $src, 'alt' => trim((string) $img->getAttribute('alt')), 'title' => $row ? self::rowTitle($row) : ''];
       }
     }
-    return ['videos' => array_values(array_unique($videos)), 'images' => $images];
+    return ['videos' => $videos, 'images' => $images, 'titles' => $titles];
+  }
+
+  /**
+   * A D7 list row's title: its heading or title field, or short row text.
+   */
+  public static function rowTitle(\DOMElement $row): string {
+    $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', $t), " \u{00a0}");
+    foreach ($row->getElementsByTagName('*') as $node) {
+      $tag = strtolower($node->tagName);
+      if (in_array($tag, ['h2', 'h3', 'h4', 'h5'], TRUE) || preg_match('/views-field-title\b/', (string) $node->getAttribute('class'))) {
+        if (($t = $clean($node->textContent)) !== '') {
+          return mb_substr($t, 0, 250);
+        }
+      }
+    }
+    $t = $clean($row->textContent);
+    return mb_strlen($t) <= 120 ? $t : '';
   }
 
   public static function blockCssId(string $module, string $delta): string {
@@ -726,9 +788,10 @@ final class D7Context {
       $text = trim(html_entity_decode(strip_tags((string) $custom->body)), " \t\n\r\0\x0B\u{00a0}");
       // Round 1 (englishinstitute): a partner logo in the header is not a
       // banner. Only an image wide enough to span the D7 page counts.
-      if ($text === '' && preg_match_all('/<img\b[^>]*\bsrc="([^"]+)"[^>]*>/i', (string) $custom->body, $m) === 1 && self::stagedImageIsBanner(html_entity_decode($m[1][0]))) {
-        preg_match('/\balt="([^"]*)"/i', $m[0][0], $alt);
-        $out[] = ['bid' => (string) $b->delta, 'src' => html_entity_decode($m[1][0]), 'alt' => $alt[1] ?? '', 'info' => (string) $custom->info];
+      $imgs = self::shownImages((string) $custom->body);
+      if ($text === '' && count($imgs) === 1 && self::stagedImageIsBanner($imgs[0][1])) {
+        preg_match('/\balt="([^"]*)"/i', $imgs[0][0], $alt);
+        $out[] = ['bid' => (string) $b->delta, 'src' => $imgs[0][1], 'alt' => $alt[1] ?? '', 'info' => (string) $custom->info];
       }
     }
     return $out;

@@ -5,13 +5,16 @@ migration_tags: ['Drupal 7', 'spike']
 dependencies: { enforced: { module: [ys_migrate_spike] } }
 source:
   plugin: d7_node
-  node_type: page
+  # Round 10 (changlab): a slideshow node can be the D7 homepage; only that
+  # one comes over (spike_front_only below).
+  node_type: [page, slideshow]
   constants:
     langcode: en
     nav_position: in_content
     zero: 0
     basic_html: basic_html
 process:
+  _front_only: { plugin: spike_front_only, source: [type, nid] }
   langcode: constants/langcode
   # Round 4 (ygdp): D7 titles can hold markup ("<i>alls</i>"); D7 drew it,
   # YaleSites titles are plain text.
