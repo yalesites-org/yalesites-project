@@ -89,6 +89,9 @@ if ($phase === 'pre') {
   \Drupal::configFactory()->getEditable('system.logging')->set('error_level', 'hide')->save();
   // Per-type image float read from a sample live D7 page (poc/d7probe.cjs).
   \Drupal::state()->set('ys_migrate_spike.lead_float', array_filter($probe['leadFloat'] ?? []));
+  // Round 4 (urbanization): per type, whether the full D7 page shows the image
+  // field at all (FALSE when D7 hides it).
+  \Drupal::state()->set('ys_migrate_spike.lead_shown', $probe['leadShown'] ?? []);
   // Per-site overrides Michael approved (poc/overrides.json), passed in by the runner.
   \Drupal::state()->set('ys_migrate_spike.banner_heading', (string) ($probe['override']['banner_heading'] ?? ''));
 
