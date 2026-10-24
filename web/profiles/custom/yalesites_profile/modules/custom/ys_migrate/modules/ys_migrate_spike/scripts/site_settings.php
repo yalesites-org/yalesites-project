@@ -364,13 +364,55 @@ if ($phase === 'post') {
   \Drupal::entityTypeManager()->getStorage('media')->resetCache();
 
   // --- Front page.
+  $front_set = FALSE;
   if ($d7_front = \Drupal::state()->get('ys_migrate_spike.front_nid')) {
     if ($nid = $node_for($d7_front)) {
       $set('system.site', 'page.front', "/node/$nid", "D7 front page node/$d7_front");
+      $front_set = TRUE;
     }
     else {
       $out['notes'][] = "D7 front page node/$d7_front was not migrated (unpublished or an unmigrated type).";
     }
+  }
+  // Round 6 (commonplace): when that node didn't come over, the page D7's /
+  // actually lands on does, if it's a migrated page.
+  $landed_path = trim((string) ($probe['landedPath'] ?? '/'), '/');
+  if (!$front_set && $landed_path !== '') {
+    $src = preg_match('#^node/\d+$#', $landed_path) ? $landed_path
+      : (string) $d7->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $landed_path])->fetchField();
+    if (preg_match('#^node/(\d+)$#', $src, $m) && ($nid = $node_for($m[1]))) {
+      $set('system.site', 'page.front', "/node/$nid", "D7 / lands on /$landed_path");
+      $front_set = TRUE;
+    }
+  }
+  // Round 7 and 8 (egyptology, mvlab): D7's default front page ("node") is a
+  // list of the newest promoted content. Like a homepage that lands on a list
+  // (board round 3), the YaleSites homepage is a page holding a View block.
+  if (!$front_set && (string) $var('site_frontpage') === 'node') {
+    $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+      'type' => 'view',
+      'info' => 'Homepage list',
+      'reusable' => FALSE,
+      'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams('post_list')],
+    ]);
+    $block->save();
+    $home = \Drupal::entityTypeManager()->getStorage('node')->create(['type' => 'page', 'title' => (string) ($var('site_name') ?: 'Home'), 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
+    $home->set('layout_builder__layout', [
+      new Section('layout_onecol', ['label' => 'Content Section'], [
+        new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+          'id' => 'inline_block:view',
+          'label' => 'Homepage list',
+          'provider' => 'layout_builder',
+          'label_display' => FALSE,
+          'view_mode' => 'full',
+          'block_revision_id' => $block->getRevisionId(),
+          'context_mapping' => [],
+        ]),
+      ], ['layout_builder_lock' => ['lock' => []]]),
+    ]);
+    $home->save();
+    $set('system.site', 'page.front', '/node/' . $home->id(), 'D7 front page "node": the newest content, as a View block');
+    $out['notes'][] = 'D7 front page was its default list of newest content: the YaleSites homepage is a new page with a View block of posts.';
   }
 
   // --- Header: YaleSites' basic nav shows two levels, mega adds a third.
