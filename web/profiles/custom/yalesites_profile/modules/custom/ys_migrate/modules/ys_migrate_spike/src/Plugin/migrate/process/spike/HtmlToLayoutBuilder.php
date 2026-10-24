@@ -154,6 +154,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($nid !== '') {
       $html = $this->withContentBlocks($html, (int) $nid, $type, $bundle, $is_front);
     }
+    // Day round 16 (legacy.yalesites): insert_block / insert_view tokens.
+    $html = $this->inlineBlockTokens($html);
     // Round 6 (chat): a D7 page that lists people or citations becomes
     // Profiles or Resources plus list blocks; lines that don't parse stay as
     // text and are reported. The plan comes from poc/detect_lists.py.
@@ -926,6 +928,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           continue;
         }
       }
+      // Day round 16 (andovernewton): a fieldblock shows a field of this node.
+      if ($b->module === 'fieldblock' && $bundle === 'page' && ($chunk = D7Context::fieldblockHtml($nid, (string) $b->delta, trim((string) $b->title))) !== '') {
+        $more = D7Context::moreLink($nid, D7Context::blockCssId('fieldblock', (string) $b->delta));
+        $chunk .= $more ? '<p><a href="' . htmlspecialchars($more['href'], ENT_QUOTES) . '">' . htmlspecialchars($more['text'], ENT_NOQUOTES) . '</a></p>' : '';
+        $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][] = [$b->pos ?? PHP_INT_MAX, $chunk];
+        continue;
+      }
       $this->report("Block beside the body not carried over ({$b->module}): " . (trim((string) $b->title) ?: $b->delta));
     }
     $render = function (array $rows, array $extra) use ($bundle, $is_front): string {
@@ -963,6 +972,36 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return implode('', array_column($keyed, 2));
     };
     return $render($around['above'], $markers['above']) . $html . $render($around['below'], $markers['below']);
+  }
+
+  /**
+   * D7 insert_block and insert_view tokens, the way D7 filled them in.
+   *
+   * [block:views=name-display] and [view:name=display] become the list they
+   * show (a list marker) when it is a known kind; [block:block=N] becomes the
+   * custom block's HTML. Anything else is dropped and reported, never left
+   * as raw text on the page.
+   */
+  private function inlineBlockTokens(string $html): string {
+    return preg_replace_callback('/(?:<p>\s*)?\[(block|view):([a-z0-9_]+)(?:=([a-z0-9_\-]+))?(?:=[^\]]*)?\](?:\s*<\/p>)?/i', function (array $m): string {
+      [$all, $kind, $a, $b] = array_pad($m, 4, '');
+      try {
+        if (strtolower($kind) === 'view' || strtolower($a) === 'views') {
+          $delta = strtolower($kind) === 'view' ? $a . '-' . ($b ?: 'default') : $b;
+          $list = D7Context::listKindFor($delta);
+          if ($list) {
+            return '<p>[[spike:' . $list . ':' . ($list === 'event_list' ? '@' . D7Context::eventPeriod($delta) . '|' : '|') . ']]</p>';
+          }
+        }
+        elseif (strtolower($a) === 'block' && $b !== '' && ($custom = D7Context::customBlock($b))) {
+          return (string) $custom->body;
+        }
+      }
+      catch (\Exception) {
+      }
+      $this->report('D7 inline block token not carried over: ' . trim(strip_tags($all)));
+      return '';
+    }, $html) ?? $html;
   }
 
   /**
@@ -1461,19 +1500,26 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $child = $children[$i];
       // Pattern ruling: [accordion] ... [/accordion] shortcodes become an
       // Accordion block, one item per <h3>.
-      if ($child instanceof \DOMElement && preg_match('/^\[accordion[^\]]*\]$/i', trim($child->textContent))) {
+      // Day round 16 (nursing): the tag can be a bare text node between divs.
+      if (($child instanceof \DOMElement || $child instanceof \DOMText) && preg_match('/^\[accordion[^\]]*\]$/i', trim($child->textContent))) {
         $items = [];
         for ($i++; $i < count($children); $i++) {
           $node = $children[$i];
-          if ($node instanceof \DOMElement && preg_match('/^\[\/accordion\]$/i', trim($node->textContent))) {
+          if (($node instanceof \DOMElement || $node instanceof \DOMText) && preg_match('/^\[\/accordion\]$/i', trim($node->textContent))) {
             break;
           }
           if ($node instanceof \DOMElement && in_array(strtolower($node->tagName), ['h2', 'h3', 'h4'], TRUE)) {
-            $items[] = ['heading' => trim(preg_replace('/\s+/u', ' ', $node->textContent)), 'html' => ''];
+            $items[] = ['heading' => trim(preg_replace('/\s+/u', ' ', $node->textContent), " \u{00a0}"), 'html' => ''];
             continue;
           }
           if (!$items) {
-            $items[] = ['heading' => 'More', 'html' => ''];
+            // Day round 16 (legacy.yalesites): content before the first
+            // heading stays above the accordion. No invented "More" item
+            // (no-new-content rule); blank space is dropped.
+            if (trim($node->textContent, " \t\n\r\0\x0B\u{00a0}") !== '' || ($node instanceof \DOMElement && $node->getElementsByTagName('img')->length + $node->getElementsByTagName('iframe')->length)) {
+              array_push($pieces, ...self::walk($node, $dest_dir));
+            }
+            continue;
           }
           foreach (self::walk($node, $dest_dir) as $p) {
             if ($p['type'] === 'text') {
@@ -1610,7 +1656,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($tag === 'div' && $node->hasAttribute('data-spike-cards')) {
       $cards = [];
       foreach ($node->childNodes as $child) {
-        if ($child instanceof \DOMElement && ($card = self::cardPiece($child))) {
+        if ($child instanceof \DOMElement && ($card = self::cardPiece($child, $node->getAttribute('data-spike-cards') === 'long' ? 800 : 300))) {
           $cards[] = $card;
         }
       }
@@ -1814,7 +1860,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * The link label ("LINK" on Title IX) was never shown; the whole card was
    * the link. A generic label becomes "Learn more".
    */
-  public static function cardPiece(\DOMElement $el): ?array {
+  public static function cardPiece(\DOMElement $el, int $max = 300): ?array {
     $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', html_entity_decode($t)), " \u{00a0}");
     $heading = NULL;
     foreach (['h2', 'h3', 'h4'] as $h) {
@@ -1855,7 +1901,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $rest = str_replace($n->textContent, '', $rest);
     }
     $text = $clean($rest);
-    if ($heading_text === '' || mb_strlen($text) > 300) {
+    if ($heading_text === '' || mb_strlen($text) > $max) {
       return NULL;
     }
     return [

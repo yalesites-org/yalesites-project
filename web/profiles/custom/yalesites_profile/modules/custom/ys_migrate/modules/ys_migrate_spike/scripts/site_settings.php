@@ -510,6 +510,20 @@ if ($phase === 'post') {
   if ($footer_regions) {
     $visible = array_map(static fn($b) => "{$b->module}:{$b->delta}", D7Context::blocksOn($front_nid, 'page', $footer_regions, TRUE));
     $blocks = array_values(array_filter($blocks, static fn($b) => in_array("{$b->module}:{$b->delta}", $visible, TRUE)));
+    // Day round 16 (andovernewton): a theme can leave a footer region out of
+    // its page template, so a block placed there never shows ("footer
+    // first"). When the live homepage is known, drop blocks in regions it
+    // doesn't draw at all.
+    $live_html = $front_nid && D7Context::liveBlockIds($front_nid) !== NULL ? D7Context::liveHtml($front_nid) : '';
+    if ($live_html !== '' && str_contains($live_html, 'region-')) {
+      $blocks = array_values(array_filter($blocks, static function ($b) use ($live_html, &$out): bool {
+        $drawn = str_contains($live_html, 'region-' . str_replace('_', '-', (string) $b->region));
+        if (!$drawn) {
+          $out['notes'][] = "Footer block {$b->module}:{$b->delta} sits in region {$b->region}, which the D7 theme doesn't draw: left out.";
+        }
+        return $drawn;
+      }));
+    }
   }
   $texts = [];
   $columns = [];

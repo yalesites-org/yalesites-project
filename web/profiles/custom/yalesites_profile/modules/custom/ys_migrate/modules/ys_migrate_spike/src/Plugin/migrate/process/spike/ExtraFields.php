@@ -56,7 +56,7 @@ class ExtraFields extends ProcessPluginBase {
       if (in_array($i->field_name, $skip, TRUE) || !FieldShown::shown($data)) {
         continue;
       }
-      if ($i->type !== 'taxonomy_term_reference' && !in_array($i->type, self::TEXT_TYPES, TRUE)) {
+      if (!in_array($i->type, ['taxonomy_term_reference', 'entityreference'], TRUE) && !in_array($i->type, self::TEXT_TYPES, TRUE)) {
         continue;
       }
       $fields[] = [
@@ -104,6 +104,20 @@ class ExtraFields extends ProcessPluginBase {
         WHERE d.entity_type = 'node' AND d.entity_id = :n AND d.deleted = 0 ORDER BY d.delta", [':n' => $nid])->fetchCol();
       return array_values(array_filter(array_map(static fn($t) => trim(preg_replace('/[\s\x{00a0}]+/u', ' ', (string) $t)), $names)));
     }
+    if ($f['type'] === 'entityreference') {
+      // Day round 16 (environmentalfellows): "Contributing Fellow" names a
+      // person node; D7 showed its title.
+      $data = @unserialize((string) $db->query('SELECT data FROM {field_config} WHERE field_name = :f', [':f' => $n])->fetchField(), ['allowed_classes' => FALSE]) ?: [];
+      $target = (string) ($data['settings']['target_type'] ?? 'node');
+      $ids = $db->query("SELECT {$n}_target_id FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol();
+      if (!$ids || !in_array($target, ['node', 'user'], TRUE)) {
+        return [];
+      }
+      $labels = $target === 'node'
+        ? $db->query('SELECT nid, title FROM {node} WHERE nid IN (:ids[]) AND status = 1', [':ids[]' => $ids])->fetchAllKeyed()
+        : $db->query('SELECT uid, name FROM {users} WHERE uid IN (:ids[])', [':ids[]' => $ids])->fetchAllKeyed();
+      return array_values(array_filter(array_map(static fn($id) => isset($labels[$id]) ? htmlspecialchars((string) $labels[$id], ENT_NOQUOTES) : '', $ids)));
+    }
     if ($f['type'] === 'link_field') {
       $rows = $db->query("SELECT {$n}_url AS url, {$n}_title AS title FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchAll();
       return array_values(array_filter(array_map(static function ($r) {
@@ -140,7 +154,9 @@ class ExtraFields extends ProcessPluginBase {
    * An author or byline field goes at the top of the post.
    */
   public static function isByline(array $f): bool {
-    return (bool) preg_match('/author|byline|writer/i', $f['name'] . ' ' . $f['label']);
+    $text = $f['name'] . ' ' . $f['label'];
+    // An author's note or bio is not the byline ("Contributor Note").
+    return (bool) preg_match('/author|byline|writer|contribut(ing|or)\b/i', $text) && !preg_match('/note|bio|about/i', $text);
   }
 
 }
