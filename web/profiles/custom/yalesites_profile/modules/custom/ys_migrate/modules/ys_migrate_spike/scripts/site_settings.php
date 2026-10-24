@@ -83,6 +83,10 @@ if ($phase === 'pre') {
   \Drupal::state()->set('ys_migrate_spike.host', $host);
   \Drupal::state()->delete('ys_migrate_spike.collections');
   \Drupal::state()->delete('ys_migrate_spike.reusable');
+  // Local POC only: PHP warnings stay in the log, not on the page, so board
+  // screenshots show what visitors see (production hides them too). The atomic
+  // resource-thumbnail warning they showed is platform ticket 01.
+  \Drupal::configFactory()->getEditable('system.logging')->set('error_level', 'hide')->save();
   // Per-type image float read from a sample live D7 page (poc/d7probe.cjs).
   \Drupal::state()->set('ys_migrate_spike.lead_float', array_filter($probe['leadFloat'] ?? []));
   // Per-site overrides Michael approved (poc/overrides.json), passed in by the runner.
