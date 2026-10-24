@@ -4,7 +4,8 @@ migration_group: ys_spike
 migration_tags: ['Drupal 7', 'spike']
 dependencies: { enforced: { module: [ys_migrate_spike] } }
 source:
-  plugin: menu_link
+  # Round 2: also D7 links Views made (delacruzlab's People), which core skips.
+  plugin: spike_menu_link
   menu_name: [main-menu]
   constants: { menu: main, entity_prefix: 'entity:node/', front: 'internal:/' }
 process:

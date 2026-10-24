@@ -338,7 +338,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           'type' => 'resource',
           'title' => mb_substr($e['title'] !== '' ? $e['title'] : strip_tags($e['html']), 0, 250),
           'field_publish_date' => $e['year'] . '-01-01',
-          'field_journal_publication_name' => $e['venue'] ?? NULL,
+          // Round 2 (cie.research): a parse that took an abstract for the
+          // venue overflowed the 255-character field and stopped the whole
+          // site's migration. The full text is in the citation anyway.
+          'field_journal_publication_name' => mb_strlen((string) ($e['venue'] ?? '')) <= 250 ? ($e['venue'] ?? NULL) : NULL,
           'field_citation' => ['value' => '<p>' . $e['html'] . '</p>', 'format' => 'basic_html'],
           'status' => 1,
           'moderation_state' => 'published',
@@ -347,9 +350,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         if ($link !== '') {
           $fields['field_external_source'] = ['uri' => $link];
         }
-        $node = $nodes->create($fields);
-        $node->set('layout_builder__layout', $this->bundleSections('resource', []));
-        $node->save();
+        // One bad entry is reported, never fatal for the site (round 2).
+        try {
+          $node = $nodes->create($fields);
+          $node->set('layout_builder__layout', $this->bundleSections('resource', []));
+          $node->save();
+        }
+        catch (\Throwable $t) {
+          $this->report('Citation not saved as a resource (' . mb_substr($t->getMessage(), 0, 80) . '): ' . mb_substr(strip_tags($e['html']), 0, 120));
+        }
       }
       $markers = '<p>[[spike:resources:|]]</p>';
       $this->report(sprintf('Citation list page: %d resources created', count($plan['entries'])));
