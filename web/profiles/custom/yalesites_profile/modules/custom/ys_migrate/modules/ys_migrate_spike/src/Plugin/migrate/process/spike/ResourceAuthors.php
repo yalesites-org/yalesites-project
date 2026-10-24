@@ -34,9 +34,28 @@ class ResourceAuthors extends ProcessPluginBase {
       return implode(', ', $lines);
     }
     $split = static::forText($lines);
-    return ($this->configuration['part'] ?? 'nonaffiliated') === 'affiliated'
-      ? array_map(static fn($nid) => ['target_id' => $nid], $split['affiliated'])
-      : $split['nonaffiliated'];
+    if (($this->configuration['part'] ?? 'nonaffiliated') !== 'affiliated') {
+      return $split['nonaffiliated'];
+    }
+    $nids = $split['affiliated'];
+    // Day round 14 (filmstudies, english): a D7 user reference to the faculty
+    // author becomes that person's migrated profile.
+    if (!empty($this->configuration['professor'])) {
+      $uids = array_filter(array_map(static fn($i) => (int) ($i['target_id'] ?? 0), (array) $row->getSourceProperty($this->configuration['professor'])));
+      $nids = array_merge(static::profilesForUsers($uids), $nids);
+    }
+    return array_map(static fn($nid) => ['target_id' => $nid], array_values(array_unique($nids)));
+  }
+
+  /**
+   * Migrated profile node ids for D7 user ids (spike_profiles map).
+   */
+  public static function profilesForUsers(array $uids): array {
+    $db = \Drupal::database();
+    if (!$uids || !$db->schema()->tableExists('migrate_map_spike_profiles')) {
+      return [];
+    }
+    return array_map('intval', $db->query('SELECT destid1 FROM {migrate_map_spike_profiles} WHERE sourceid1 IN (:u[]) AND destid1 IS NOT NULL', [':u[]' => array_values($uids)])->fetchCol());
   }
 
   /**
