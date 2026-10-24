@@ -532,6 +532,15 @@ if ($phase === 'post') {
       // Round 6 (isaacslab): a footer block holding the Google Analytics
       // <script> printed the code as text; D7 ran it, never showed it.
       $body = preg_replace('#<(script|style|noscript)\b.*?</\1>#is', '', $body);
+      // Michael (2026-10-24): a pasted newsletter signup form (environment-
+      // review's Mailchimp embed) can't work on YaleSites. Drop the form and
+      // the heading that labels it, and say so; a person decides.
+      if (preg_match('#<form\b[^>]*action=["\']([^"\']*)#i', $body, $fm)) {
+        $body = preg_replace('#<!--\s*Begin\s+Mail\s*Chimp.*?End\s+mc_embed_signup\s*-->#is', '', $body);
+        $body = preg_replace('#<form\b.*?</form>#is', '', $body);
+        $body = preg_replace('#<(h[1-6]|p|strong)\b[^>]*>[^<]*\b(subscribe|sign up|updates by e-?mail|newsletter|mailing list)\b[^<]*</\1>\s*(<div[^>]*>\s*</div>\s*)*$#is', '', trim($body));
+        $out['notes'][] = 'Soft blocker: D7 footer had a newsletter signup form (posts to ' . (parse_url($fm[1], PHP_URL_HOST) ?: $fm[1]) . '); forms can\'t come over, so it was left out. A person decides (an outside signup link, or drop it).';
+      }
       $title = $b->title !== '<none>' ? trim((string) $b->title) : '';
       $doc = new \DOMDocument();
       @$doc->loadHTML('<?xml encoding="utf-8"?><div>' . $body . '</div>');
@@ -669,6 +678,78 @@ if ($phase === 'post') {
   }
 
   $nodes = \Drupal::entityTypeManager()->getStorage('node');
+
+  // --- Profile publications (day board, Michael 2026-10-24): the Yale D7
+  // template's "Dynamic Author Block" listed a person's publications (by
+  // field_professor) on their profile, titled "Books" or "Publications". Each
+  // profile gets that list as Custom Cards: the migrated resource, with its
+  // cover. Same items, count, order and heading as D7 (no-new-content rule).
+  $pub_block = $d7->query("SELECT b.title, d.display_options FROM {block} b JOIN {views_view} v ON 1 = 1
+    JOIN {views_display} d ON d.vid = v.vid AND b.delta = CONCAT(v.name, '-', d.id)
+    WHERE b.module = 'views' AND b.theme = :t AND b.status = 1 AND b.region <> '-1'", [':t' => (string) $var('theme_default')])->fetchAll();
+  foreach ($pub_block as $pb) {
+    $opts = @unserialize((string) $pb->display_options, ['allowed_classes' => FALSE]) ?: [];
+    $arg = array_values($opts['arguments'] ?? [])[0] ?? NULL;
+    if (!$arg || ($arg['default_argument_type'] ?? '') !== 'user' || !preg_match('/^field_data_(field_\w+)$/', (string) ($arg['table'] ?? ''), $am)) {
+      continue;
+    }
+    $field = $am[1];
+    $heading = $pb->title !== '' && $pb->title !== '<none>' ? (string) $pb->title : (string) ($opts['title'] ?? '');
+    $limit = (int) ($opts['pager']['options']['items_per_page'] ?? 0) ?: 10;
+    $date = $d7->schema()->tableExists('field_data_field_publication_date') ? 'field_publication_date' : ($d7->schema()->tableExists('field_data_field_publication_year') ? 'field_publication_year' : '');
+    $order = $date ? "LEFT JOIN {field_data_$date} y ON y.entity_id = n.nid AND y.entity_type = 'node' WHERE" : 'WHERE';
+    $added = 0;
+    foreach ($d7->query("SELECT DISTINCT {$field}_target_id FROM {field_data_$field} WHERE entity_type = 'node' AND deleted = 0")->fetchCol() as $uid) {
+      $profile_nid = $lookup('migrate_map_spike_profiles', $uid);
+      $profile = $profile_nid ? $nodes->load($profile_nid) : NULL;
+      if (!$profile) {
+        continue;
+      }
+      $pubs = $d7->query("SELECT n.nid FROM {node} n JOIN {field_data_$field} p ON p.entity_id = n.nid AND p.entity_type = 'node' AND p.deleted = 0
+        $order n.status = 1 AND p.{$field}_target_id = :u ORDER BY " . ($date ? "y.{$date}_value DESC, " : '') . "n.title LIMIT $limit", [':u' => $uid])->fetchCol();
+      $cards = [];
+      foreach ($pubs as $pub_nid) {
+        $res = ($rid = $lookup('migrate_map_spike_resources', $pub_nid)) ? $nodes->load($rid) : NULL;
+        if (!$res) {
+          continue;
+        }
+        $card = \Drupal::entityTypeManager()->getStorage('paragraph')->create([
+          'type' => 'custom_card',
+          'field_heading' => ['value' => htmlspecialchars($res->label(), ENT_NOQUOTES), 'format' => 'heading_html'],
+          'field_link' => ['uri' => 'entity:node/' . $res->id(), 'title' => $res->label()],
+        ] + ($res->hasField('field_teaser_media') && !$res->get('field_teaser_media')->isEmpty() ? ['field_image' => ['target_id' => $res->get('field_teaser_media')->target_id]] : []));
+        $card->save();
+        $cards[] = ['target_id' => $card->id(), 'target_revision_id' => $card->getRevisionId()];
+      }
+      if (!$cards) {
+        continue;
+      }
+      $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+        'type' => 'custom_cards',
+        'info' => $heading ?: 'Publications',
+        'reusable' => FALSE,
+        'field_cards' => $cards,
+      ] + ($heading !== '' ? ['field_heading' => ['value' => htmlspecialchars($heading, ENT_NOQUOTES), 'format' => 'heading_html']] : []));
+      $block->save();
+      $layout = $profile->get('layout_builder__layout');
+      $layout->appendSection(new Section('layout_onecol', ['label' => $heading ?: 'Publications'], [
+        new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+          'id' => 'inline_block:custom_cards',
+          'label' => $heading ?: 'Publications',
+          'provider' => 'layout_builder',
+          'label_display' => FALSE,
+          'view_mode' => 'full',
+          'block_revision_id' => $block->getRevisionId(),
+          'context_mapping' => [],
+        ]),
+      ], ['layout_builder_lock' => ['lock' => []]]));
+      $profile->save();
+      $added++;
+    }
+    if ($added) {
+      $out['notes'][] = "D7 \"$heading\" list on profiles (publications by $field): $added profile(s) got it as Custom Cards of their migrated resources (day board).";
+    }
+  }
 
   // --- Share buttons on posts, when D7 showed ShareThis (board, konezny).
   // Placed as a block, or shown on posts by ShareThis's own per-type setting.
