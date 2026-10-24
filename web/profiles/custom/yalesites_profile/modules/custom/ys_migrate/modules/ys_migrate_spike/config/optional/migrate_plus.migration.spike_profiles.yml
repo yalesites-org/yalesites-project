@@ -15,10 +15,10 @@ process:
     message: 'No people type: an editor account, not a directory entry'
   _active: { plugin: skip_on_value, source: status, value: 0, method: row, message: 'Blocked account: a former member' }
   langcode: constants/langcode
-  _full_name:
-    plugin: concat
-    source: ['field_firstname/0/value', constants/space, 'field_lastname/0/value']
-  title: { plugin: callback, callable: trim, source: '@_full_name' }
+  # Round 9 (trna.research): D7 people pages show the account name; nine
+  # people there had empty name fields and came over with no name.
+  _names: { plugin: get, source: [name, 'field_firstname/0/value', 'field_lastname/0/value'] }
+  title: { plugin: spike_person_name, source: '@_names', part: title }
   status: status
   created: created
   changed: created
@@ -28,8 +28,8 @@ process:
     source: status
     map: { 0: draft, 1: published }
   'path/pathauto': constants/zero
-  field_first_name: 'field_firstname/0/value'
-  field_last_name: 'field_lastname/0/value'
+  field_first_name: { plugin: spike_person_name, source: '@_names', part: first }
+  field_last_name: { plugin: spike_person_name, source: '@_names', part: last }
   field_position: 'field_title/0/value'
   # Round 6: only when D7's people pages show it (four sites hid department
   # codes like "MEDNEU Neurology" that then showed in the profile banner).

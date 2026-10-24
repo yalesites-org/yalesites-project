@@ -145,7 +145,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // Profiles or Resources plus list blocks; lines that don't parse stay as
     // text and are reported. The plan comes from poc/detect_lists.py.
     if ($bundle === 'page' && $nid !== '' && ($plan = self::listPlan()[$nid] ?? NULL)) {
-      $html = $this->listPage($plan);
+      $html = $this->listPage($plan, (string) $row->getSourceProperty('title'));
     }
     // Round 3 (neuroscience): a D7 FAQ field (faqfield) under the body
     // becomes an Accordion block there.
@@ -305,7 +305,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Creates the Profiles or Resources of a list page; returns its new body HTML.
    */
-  private function listPage(array $plan): string {
+  private function listPage(array $plan, string $title = ''): string {
     $nodes = $this->entityTypeManager->getStorage('node');
     $markers = '';
     if ($plan['kind'] === 'people') {
@@ -349,6 +349,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $this->report(sprintf('People list page: %d profiles created (%s)', count($plan['entries']), implode(', ', array_keys($terms))));
     }
     else {
+      // Round 9 (trna.research): four year pages each showed every resource.
+      // D7 showed each page's own list, so its resources share a category
+      // named after the page and its Resource View shows only that category.
+      $name = trim(html_entity_decode(strip_tags($title)));
+      $tid = $name !== '' ? $this->term('resource_category', mb_substr($name, 0, 255)) : 0;
       foreach ($plan['entries'] as $e) {
         $link = $e['doi'] ?? $e['link'] ?? '';
         if ($link !== '' && !preg_match('#^https?://#', $link)) {
@@ -370,6 +375,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         if ($link !== '') {
           $fields['field_external_source'] = ['uri' => $link];
         }
+        if ($tid) {
+          $fields['field_category'] = [['target_id' => $tid]];
+        }
         // One bad entry is reported, never fatal for the site (round 2).
         try {
           $node = $nodes->create($fields);
@@ -380,7 +388,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $this->report('Citation not saved as a resource (' . mb_substr($t->getMessage(), 0, 80) . '): ' . mb_substr(strip_tags($e['html']), 0, 120));
         }
       }
-      $markers = '<p>[[spike:resources:|]]</p>';
+      $markers = '<p>[[spike:resources:' . ($tid ?: '') . '|]]</p>';
       $this->report(sprintf('Citation list page: %d resources created', count($plan['entries'])));
     }
     foreach ($plan['misses'] as $miss) {
@@ -858,7 +866,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         if ($part['bundle'] === 'resources') {
           // Round 6: citations are Resources; Resource View, condensed (Michael:
           // Resource View is the exception to "prefer the View block").
-          $blocks[] = $this->block('resource_view', 'Resource View', ['field_view_resource_params' => ['params' => self::resourceViewParams()]] + $heading);
+          $blocks[] = $this->block('resource_view', 'Resource View', ['field_view_resource_params' => ['params' => self::resourceViewParams($part['filter'] ?? '')]] + $heading);
           break;
         }
         // Chat board ruling (round 4): lists use the View block, preferred
@@ -1519,12 +1527,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
-   * Resource View block params: all resources, condensed, newest first.
+   * Resource View block params: condensed, newest first, one category or all.
    */
-  public static function resourceViewParams(): string {
+  public static function resourceViewParams(string $filter = ''): string {
     return json_encode([
       'view_mode' => 'condensed',
-      'filters' => ['types' => ['resource'], 'terms_include' => NULL, 'terms_exclude' => NULL],
+      'filters' => ['types' => ['resource'], 'terms_include' => $filter !== '' ? [(int) $filter] : NULL, 'terms_exclude' => NULL],
       'field_options' => [],
       'exposed_filter_options' => [],
       'search_fields' => [],
