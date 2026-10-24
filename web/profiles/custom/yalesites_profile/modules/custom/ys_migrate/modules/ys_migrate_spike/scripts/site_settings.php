@@ -303,6 +303,24 @@ if ($phase === 'post') {
     return NULL;
   };
 
+  // --- Yale-only pages (holdout test: 5 came over public). The runner lists
+  // the D7 pages anonymous visitors can't see (the CAS module's page list and
+  // the live site's redirect to the CAS login) in d7_source/cas_only.json;
+  // each keeps YaleSites' "CAS Login Required" setting.
+  $cas_file = \Drupal::service('file_system')->realpath('public://d7_source/cas_only.json');
+  foreach (($cas_file && is_file($cas_file) ? json_decode(file_get_contents($cas_file), TRUE) : []) ?: [] as $page) {
+    [$kind, $id] = explode('/', $page['src']) + [1 => 0];
+    $nid = $kind === 'user' ? $lookup('migrate_map_spike_profiles', $id) : $node_for($id);
+    $node = $nid ? \Drupal::entityTypeManager()->getStorage('node')->load($nid) : NULL;
+    if (!$node || !$node->hasField('field_login_required')) {
+      $out['notes'][] = "Yale-only on D7, not migrated as a page: /{$page['path']}";
+      continue;
+    }
+    $node->set('field_login_required', 1)->save();
+    $out['set']["login_required:node/$nid"] = ['value' => TRUE, 'why' => "D7 /{$page['path']} is Yale-only ({$page['why']})"];
+    $out['notes'][] = "Yale-only on D7, kept behind the CAS login: /{$page['path']}";
+  }
+
   // --- Front page.
   if ($d7_front = \Drupal::state()->get('ys_migrate_spike.front_nid')) {
     if ($nid = $node_for($d7_front)) {
