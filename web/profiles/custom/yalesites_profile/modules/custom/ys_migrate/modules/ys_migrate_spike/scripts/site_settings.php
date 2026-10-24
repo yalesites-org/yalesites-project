@@ -166,6 +166,20 @@ if ($phase === 'pre') {
     \Drupal::state()->delete('ys_migrate_spike.front_nid');
     $out['notes'][] = "D7 front page is \"$front\" (not a node): set the YaleSites front page by hand.";
   }
+  // Round 10 (changlab): when D7's front node is gone and / lands on a
+  // "slideshow" node (the site's welcome text with a gallery), that node is
+  // the homepage. Only it comes over as a page (spike_front_only).
+  \Drupal::state()->delete('ys_migrate_spike.front_extra');
+  $front_alive = isset($m[1]) && $d7->query('SELECT 1 FROM {node} WHERE nid = :n AND status = 1', [':n' => $m[1]])->fetchField();
+  $landed = trim((string) ($probe['landedPath'] ?? ''), '/');
+  if (!$front_alive && $landed !== '') {
+    $src = preg_match('#^node/\d+$#', $landed) ? $landed : (string) $d7->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $landed])->fetchField();
+    if (preg_match('#^node/(\d+)$#', $src, $lm) && $d7->query("SELECT 1 FROM {node} WHERE nid = :n AND status = 1 AND type = 'slideshow'", [':n' => $lm[1]])->fetchField()) {
+      \Drupal::state()->set('ys_migrate_spike.front_extra', $lm[1]);
+      \Drupal::state()->set('ys_migrate_spike.front_nid', $lm[1]);
+      $out['set']['state:front_nid'] = ['value' => $lm[1], 'why' => "D7 / lands on /$landed, a slideshow node: it comes over as the homepage"];
+    }
+  }
 
   // --- Global theme from the D7 navigation accent color (automated).
   // D7 Yale theme accent colors, read from the live yalenew/yale theme CSS.
