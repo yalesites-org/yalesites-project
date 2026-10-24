@@ -12,6 +12,7 @@ use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\LinkUri;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ListLabel;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\MenuParentVisible;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PersonName;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\SmartDate;
 
 /**
@@ -154,7 +155,6 @@ class HoldoutTest extends UnitTestCase {
     $this->assertFalse(D7Context::bannerSized(800, 600));
   }
 
-
   /**
    * Epe: a lecture series on three days keeps all three dates.
    */
@@ -173,7 +173,6 @@ class HoldoutTest extends UnitTestCase {
     $this->assertSame(60, $out[2]['duration']);
   }
 
-
   /**
    * Developers: code samples in <pre> keep their line breaks.
    */
@@ -182,7 +181,6 @@ class HoldoutTest extends UnitTestCase {
     $this->assertStringContainsString("<pre>curl \\\n  https://x.yale.edu/api</pre>", $parts[0]['html']);
     $this->assertStringContainsString('<p>Run this:</p>', $parts[0]['html']);
   }
-
 
   /**
    * Neuroscience: D7 FAQ field pairs become one Accordion block.
@@ -199,7 +197,6 @@ class HoldoutTest extends UnitTestCase {
     $this->assertSame('', D7Context::faqHtml([]));
   }
 
-
   /**
    * Ygdp: a <style> block in the body is dropped, not printed as text.
    */
@@ -209,7 +206,6 @@ class HoldoutTest extends UnitTestCase {
     $this->assertStringContainsString('Example (1a)', $parts[0]['html']);
   }
 
-
   /**
    * Mlk: a D7 list field shows its label, not the stored key.
    */
@@ -217,7 +213,6 @@ class HoldoutTest extends UnitTestCase {
     $this->assertSame('Free', ListLabel::label('free', ['free' => 'Free', 'paid' => 'Ticketed']));
     $this->assertSame('other', ListLabel::label('other', ['free' => 'Free']));
   }
-
 
   /**
    * Mlk: D7 event links without a scheme get https://.
@@ -229,7 +224,6 @@ class HoldoutTest extends UnitTestCase {
     $this->assertSame('mailto:a@yale.edu', LinkUri::uri('mailto:a@yale.edu'));
   }
 
-
   /**
    * Neuroscience: a field D7's display hides doesn't come over.
    */
@@ -237,6 +231,33 @@ class HoldoutTest extends UnitTestCase {
     $this->assertFalse(FieldShown::shown(['display' => ['default' => ['type' => 'hidden']]]));
     $this->assertTrue(FieldShown::shown(['display' => ['default' => ['type' => 'text_default']]]));
     $this->assertTrue(FieldShown::shown([]));
+  }
+
+  /**
+   * Trna.research: each year's citation page lists only its own resources.
+   */
+  public function testResourceViewFiltersToPageCategory(): void {
+    $one = json_decode(HtmlToLayoutBuilder::resourceViewParams('42'), TRUE);
+    $this->assertSame([42], $one['filters']['terms_include']);
+    $all = json_decode(HtmlToLayoutBuilder::resourceViewParams(), TRUE);
+    $this->assertNull($all['filters']['terms_include']);
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>[[spike:resources:42|]]</p>');
+    $this->assertSame('42', $parts[0]['filter']);
+  }
+
+  /**
+   * Trna.research: a profile is named the way D7's people page named it.
+   */
+  public function testPersonName(): void {
+    // Empty name fields: the account name.
+    $this->assertSame(['title' => 'Jeffery Tharp', 'first' => 'Jeffery', 'last' => 'Tharp'], PersonName::parts('Jeffery Tharp', '', ''));
+    // The fields dropped the umlaut the account name kept.
+    $this->assertSame(['title' => 'Dieter Söll', 'first' => 'Dieter', 'last' => 'Söll'], PersonName::parts('Dieter Söll', 'Dieter', 'Soll'));
+    $this->assertSame(['title' => 'Mayra Acosta, Ph. D.', 'first' => 'Mayra', 'last' => 'Acosta'], PersonName::parts('Mayra Acosta, Ph. D.', '', ''));
+    // A NetID account name: the fields.
+    $this->assertSame(['title' => 'Ana Crnkovic', 'first' => 'Ana', 'last' => 'Crnkovic'], PersonName::parts('ac123', 'Ana', 'Crnkovic'));
+    // Fields that say something else stay; the title is what D7 showed.
+    $this->assertSame(['title' => 'Bob Smith', 'first' => 'Robert', 'last' => 'Smith'], PersonName::parts('Bob Smith', 'Robert', 'Smith'));
   }
 
 }
