@@ -409,6 +409,9 @@ if ($phase === 'post') {
     }
     elseif ($b->module === 'block') {
       $body = (string) $d7->query('SELECT body FROM {block_custom} WHERE bid = :d', [':d' => $b->delta])->fetchField();
+      // Round 6 (isaacslab): a footer block holding the Google Analytics
+      // <script> printed the code as text; D7 ran it, never showed it.
+      $body = preg_replace('#<(script|style|noscript)\b.*?</\1>#is', '', $body);
       $title = $b->title !== '<none>' ? trim((string) $b->title) : '';
       $doc = new \DOMDocument();
       @$doc->loadHTML('<?xml encoding="utf-8"?><div>' . $body . '</div>');

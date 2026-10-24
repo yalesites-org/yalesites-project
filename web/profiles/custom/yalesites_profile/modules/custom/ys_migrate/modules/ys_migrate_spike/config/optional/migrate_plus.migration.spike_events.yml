@@ -29,6 +29,15 @@ process:
   'field_teaser_text/format': constants/basic_html
   # Round 2: every D7 date comes over (epe's lecture series ran three days).
   field_event_date: { plugin: spike_smartdate, source: field_event_time, field: field_event_time, timezone: America/New_York }
+  # Round 5 (mlk, celebratewomen, yale-smithsonian): D7 "Admission" (a list
+  # field: the label D7 showed) and the event's own link ("View Event Page").
+  field_ticket_cost:
+    - { plugin: skip_on_empty, source: 'field_admission/0/value', method: process }
+    - { plugin: spike_list_label, field: field_admission }
+  'field_event_cta/uri':
+    - { plugin: skip_on_empty, source: 'field_link/0/url', method: process }
+    - { plugin: spike_link_uri }
+  'field_event_cta/title': 'field_link/0/title'
   'field_event_location_details/value': { plugin: spike_d7_location, source: 'field_location/0/lid' }
   'field_event_location_details/format': constants/basic_html
   # D7 events have no format field; nearly all are in person. Flagged in the run report.
