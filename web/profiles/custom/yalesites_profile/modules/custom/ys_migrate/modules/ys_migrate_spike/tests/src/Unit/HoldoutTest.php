@@ -418,4 +418,40 @@ class HoldoutTest extends UnitTestCase {
     $this->assertCount(3, ResourceAuthors::assign(array_merge(...array_map([ResourceAuthors::class, 'names'], ResourceAuthors::lines($items))), [])['nonaffiliated']);
   }
 
+  /**
+   * Day round 13 (directedstudies): a D7 events list's date filter says which events.
+   */
+  public function testEventPeriod(): void {
+    $fixed = ['date_filter' => ['id' => 'date_filter', 'operator' => '>=', 'value' => ['value' => '2017-01-01', 'type' => 'date']]];
+    $this->assertSame('all', D7Context::periodFromFilters($fixed));
+    $upcoming = ['date_filter' => ['id' => 'date_filter', 'operator' => '>=', 'value' => ['value' => 'now', 'type' => 'offset']]];
+    $this->assertSame('future', D7Context::periodFromFilters($upcoming));
+    $past = ['date_filter' => ['id' => 'date_filter', 'operator' => '<', 'value' => ['value' => 'now', 'type' => 'offset']]];
+    $this->assertSame('past', D7Context::periodFromFilters($past));
+    $this->assertSame('all', D7Context::periodFromFilters(['status' => ['id' => 'status', 'value' => 1]]));
+    $params = json_decode(HtmlToLayoutBuilder::viewParams('event_list', '', '', 'all'), TRUE);
+    $this->assertSame('all', $params['filters']['event_time_period']);
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>[[spike:event_list:@all|What is Happening]]</p>');
+    $this->assertSame('@all', $parts[0]['filter']);
+    $this->assertSame('What is Happening', $parts[0]['heading']);
+  }
+
+  /**
+   * Day round 13 (ywcmatsci): a layout table inside a layout table keeps its content.
+   */
+  public function testNestedLayoutTable(): void {
+    $html = '<table><tr><td><table><tr><td rowspan="2"><iframe src="https://www.google.com/maps/embed?pb=x"></iframe></td><td><p>Campus Map<img src="/sites/default/files/images/WestCampus_Map.png" alt=""></p></td></tr><tr><td><p>Floor Plan<img src="/sites/default/files/images/Plan.png" alt=""></p></td></tr></table><p>Directions</p></td><td><p>Contact</p></td></tr></table>';
+    $parts = HtmlToLayoutBuilder::splitHtml($html);
+    $types = [];
+    array_walk_recursive($parts, function ($v, $k) use (&$types) {
+      if ($k === 'type') {
+        $types[] = $v;
+      }
+    });
+    $this->assertContains('embed', $types);
+    $this->assertSame(1, count(array_filter($types, static fn($t) => $t === 'columns')));
+    $this->assertStringContainsString('WestCampus_Map.png', json_encode($parts));
+    $this->assertStringContainsString('Plan.png', json_encode($parts));
+  }
+
 }

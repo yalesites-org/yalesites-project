@@ -684,6 +684,55 @@ final class D7Context {
   }
 
   /**
+   * Which events a D7 events list showed: "future", "past" or "all".
+   *
+   * Day round 13 (directedstudies): its homepage list filtered on a fixed
+   * date (events since 2017), so it showed recent past events; a YaleSites
+   * "future" list was empty. A filter relative to now keeps upcoming (or
+   * past) events; a fixed date or no date filter shows all.
+   */
+  public static function eventPeriod(string $view_delta): string {
+    [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
+    try {
+      $rows = self::db()->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
+        [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    }
+    catch (\Exception) {
+      return 'future';
+    }
+    foreach ([$display, 'default'] as $id) {
+      $options = isset($rows[$id]) ? @unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) : NULL;
+      if (!is_array($options) || !isset($options['filters'])) {
+        continue;
+      }
+      return self::periodFromFilters((array) $options['filters']);
+    }
+    return 'future';
+  }
+
+  /**
+   * The event period a D7 view's filters describe.
+   */
+  public static function periodFromFilters(array $filters): string {
+    foreach ($filters as $f) {
+      if (!is_array($f) || !preg_match('/date/', (string) ($f['id'] ?? '') . ($f['field'] ?? '') . ($f['table'] ?? ''))) {
+        continue;
+      }
+      $value = $f['value'] ?? [];
+      $v = strtolower(trim((string) (is_array($value) ? ($value['value'] ?? $value['min'] ?? '') : $value)));
+      $relative = ($value['type'] ?? '') === 'offset' || $v === 'now' || str_contains($v, 'now') || str_starts_with($v, '+') || str_starts_with($v, '-');
+      $op = (string) ($f['operator'] ?? '>=');
+      if ($relative) {
+        return str_contains($op, '<') ? 'past' : 'future';
+      }
+      if ($v !== '') {
+        return 'all';
+      }
+    }
+    return 'all';
+  }
+
+  /**
    * The YaleSites list a D7 views block becomes, from its name only.
    */
   public static function listBlockFor(string $view_delta): ?string {

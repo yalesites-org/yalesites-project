@@ -596,7 +596,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $placed[$kind] = TRUE;
         $title = trim((string) $b->title);
         $markers[$b->side ?? ($b->region === 'content' || in_array($b->region, D7Context::BELOW_REGIONS, TRUE) ? 'below' : 'above')][]
-          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:' . $kind . ':' . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES)) . ']]</p>'];
+          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:' . $kind . ':'
+          // Day round 13 (directedstudies): the D7 list's own date filter
+          // says upcoming, past or all events.
+          . ($kind === 'event_list' ? '@' . D7Context::eventPeriod((string) $b->delta) . '|' : '')
+          . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES)) . ']]</p>'];
         continue;
       }
       // Chat board ruling (round 4): a D7 list of a custom type that the live
@@ -949,8 +953,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         // Chat board ruling (round 4): lists use the View block, preferred
         // over other dynamic blocks (except Resource View and the calendar).
-        [$tid, $mode] = array_pad(explode(':', $part['filter'] ?? ''), 2, '');
-        $blocks[] = $this->block('view', 'View', ['field_view_params' => ['params' => self::viewParams($part['bundle'], $tid, $mode)]] + $heading);
+        $filter = (string) ($part['filter'] ?? '');
+        $period = str_starts_with($filter, '@') ? substr($filter, 1) : '';
+        [$tid, $mode] = array_pad(explode(':', $period !== '' ? '' : $filter), 2, '');
+        $blocks[] = $this->block('view', 'View', ['field_view_params' => ['params' => self::viewParams($part['bundle'], $tid, $mode, $period)]] + $heading);
         break;
 
       case 'quote':
@@ -1261,7 +1267,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return [[
         'type' => 'columns',
         'cells' => array_map(
-        static fn(\DOMElement $c) => self::mergeText(self::walkChildren($c, $dest_dir)), $cols),
+        static fn(\DOMElement $c) => self::flattenColumns(self::mergeText(self::walkChildren($c, $dest_dir))), $cols),
       ],
       ];
     }
@@ -1504,6 +1510,28 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * A cell's pieces with nested column pieces laid out in order.
+   *
+   * Day round 13 (ywcmatsci): a layout table inside a layout table held the
+   * campus map and floor plan; sections hold one level of columns, so the
+   * inner columns were dropped without a word.
+   */
+  public static function flattenColumns(array $parts): array {
+    $out = [];
+    foreach ($parts as $p) {
+      if (($p['type'] ?? '') === 'columns') {
+        foreach ($p['cells'] as $cell) {
+          array_push($out, ...self::flattenColumns($cell));
+        }
+      }
+      else {
+        $out[] = $p;
+      }
+    }
+    return $out;
+  }
+
+  /**
    * One columns piece per layout-table row (single cells are flattened later).
    */
   private static function tableColumns(\DOMElement $table, string $dest_dir): array {
@@ -1520,7 +1548,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $cells = [];
       foreach ($tr->childNodes as $td) {
         if ($td instanceof \DOMElement && in_array(strtolower($td->tagName), ['td', 'th'], TRUE)) {
-          $parts = self::mergeText(self::walkChildren($td, $dest_dir));
+          $parts = self::flattenColumns(self::mergeText(self::walkChildren($td, $dest_dir)));
           if ($parts) {
             $cells[] = $parts;
           }
@@ -1617,7 +1645,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * View block (views_basic) params for a D7 list: post_list or event_list.
    */
-  public static function viewParams(string $kind, string $filter = '', string $mode = ''): string {
+  public static function viewParams(string $kind, string $filter = '', string $mode = '', string $period = ''): string {
     $event = $kind === 'event_list';
     $people = $kind === 'profiles';
     return json_encode([
@@ -1627,7 +1655,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         // Round 6: a directory list is the profiles with one affiliation term.
         'terms_include' => $filter !== '' ? [(int) $filter] : NULL,
         'terms_exclude' => NULL,
-        'event_time_period' => $event ? 'future' : NULL,
+        'event_time_period' => $event ? ($period ?: 'future') : NULL,
       ],
       // The editor default for a new View block: teaser images on (round 5:
       // the D7 list showed thumbnails).
