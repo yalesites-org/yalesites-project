@@ -287,6 +287,44 @@ final class D7Context {
   }
 
   /**
+   * A page's D7 "File Attachments" files (Yale template field_file_attachments).
+   *
+   * @return array
+   *   ['label' => field label, 'files' => [['uri', 'description']]], or [].
+   */
+  public static function attachments(int $nid): array {
+    $db = self::db();
+    if (!$db->schema()->tableExists('field_data_field_file_attachments')) {
+      return [];
+    }
+    $instance = $db->query("SELECT data FROM {field_config_instance} WHERE field_name = 'field_file_attachments' AND entity_type = 'node' AND bundle = 'page' AND deleted = 0")->fetchField();
+    $data = $instance ? (@unserialize((string) $instance, ['allowed_classes' => FALSE]) ?: []) : [];
+    if (($data['display']['default']['type'] ?? '') === 'hidden') {
+      return [];
+    }
+    $files = $db->query("SELECT fm.uri, a.field_file_attachments_description AS description FROM {field_data_field_file_attachments} a
+      JOIN {file_managed} fm ON fm.fid = a.field_file_attachments_fid
+      WHERE a.entity_type = 'node' AND a.entity_id = :n AND a.field_file_attachments_display = 1 AND fm.uri LIKE 'public://%' ORDER BY a.delta", [':n' => $nid])->fetchAll(\PDO::FETCH_ASSOC);
+    return ['label' => (string) ($data['label'] ?? 'File Attachments'), 'files' => $files];
+  }
+
+  /**
+   * The attachments as a heading and a list of links to the D7 files.
+   */
+  public static function attachmentsHtml(array $att): string {
+    if (empty($att['files'])) {
+      return '';
+    }
+    $items = '';
+    foreach ($att['files'] as $f) {
+      $rel = substr((string) $f['uri'], strlen('public://'));
+      $text = trim((string) ($f['description'] ?? '')) ?: basename($rel);
+      $items .= '<li><a href="/sites/default/files/' . htmlspecialchars(implode('/', array_map('rawurlencode', explode('/', $rel))), ENT_QUOTES) . '">' . htmlspecialchars($text, ENT_NOQUOTES) . '</a></li>';
+    }
+    return '<h2>' . htmlspecialchars($att['label'] ?: 'File Attachments', ENT_NOQUOTES) . '</h2><ul>' . $items . '</ul>';
+  }
+
+  /**
    * FAQ pairs as the accordion shortcode the converter already turns into an
    * Accordion block.
    */
