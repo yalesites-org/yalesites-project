@@ -454,4 +454,13 @@ class HoldoutTest extends UnitTestCase {
     $this->assertStringContainsString('Plan.png', json_encode($parts));
   }
 
+  /**
+   * Day round 15 (urban): PHP code in a D7 block never shows as text.
+   */
+  public function testWithoutPhp(): void {
+    $this->assertSame('<h2>Impact</h2><div></div>', D7Context::withoutPhp("<h2>Impact</h2><div><?php print render(\$newsblock['content']); ?></div>"));
+    $this->assertSame('', D7Context::withoutPhp("<?php drupal_goto('placeholder');"));
+    $this->assertSame('<p>Plain</p>', D7Context::withoutPhp('<p>Plain</p>'));
+  }
+
 }

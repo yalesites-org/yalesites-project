@@ -434,7 +434,22 @@ final class D7Context {
    * A D7 custom block's body and its admin label.
    */
   public static function customBlock(string $bid): ?object {
-    return self::db()->query('SELECT info, body FROM {block_custom} WHERE bid = :b', [':b' => $bid])->fetchObject() ?: NULL;
+    $block = self::db()->query('SELECT info, body, format FROM {block_custom} WHERE bid = :b', [':b' => $bid])->fetchObject() ?: NULL;
+    // Day round 15 (urban): a block in the PHP code format showed what its
+    // code printed, never the code. The code isn't carried over.
+    if ($block && (string) $block->format === 'php_code') {
+      $block->php = TRUE;
+      $block->body = static::withoutPhp((string) $block->body);
+    }
+    return $block;
+  }
+
+  /**
+   * D7 HTML with its PHP code removed (D7 ran it; only the HTML around it showed).
+   */
+  public static function withoutPhp(string $html): string {
+    $html = preg_replace('/<\?php.*?(\?>|$)/s', '', $html);
+    return trim($html);
   }
 
   /**
