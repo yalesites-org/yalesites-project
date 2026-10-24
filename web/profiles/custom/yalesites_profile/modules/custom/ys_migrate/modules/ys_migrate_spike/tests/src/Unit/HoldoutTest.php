@@ -7,6 +7,7 @@ use Drupal\migrate\MigrateExecutableInterface;
 use Drupal\migrate\Row;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Location;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\FieldShown;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\LinkUri;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ListLabel;
@@ -226,6 +227,16 @@ class HoldoutTest extends UnitTestCase {
     $this->assertSame('https://x.yale.edu/a', LinkUri::uri('https://x.yale.edu/a'));
     $this->assertSame('/events', LinkUri::uri('/events'));
     $this->assertSame('mailto:a@yale.edu', LinkUri::uri('mailto:a@yale.edu'));
+  }
+
+
+  /**
+   * Neuroscience: a field D7's display hides doesn't come over.
+   */
+  public function testFieldShown(): void {
+    $this->assertFalse(FieldShown::shown(['display' => ['default' => ['type' => 'hidden']]]));
+    $this->assertTrue(FieldShown::shown(['display' => ['default' => ['type' => 'text_default']]]));
+    $this->assertTrue(FieldShown::shown([]));
   }
 
 }

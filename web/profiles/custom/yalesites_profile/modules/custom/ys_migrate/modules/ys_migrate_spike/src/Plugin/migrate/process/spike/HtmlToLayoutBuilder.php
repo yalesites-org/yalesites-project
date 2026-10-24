@@ -2138,6 +2138,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $file_system->copy($staged, $uri, FileExists::Replace);
     $file = $this->entityTypeManager->getStorage('file')->create(['uri' => $uri, 'status' => 1, 'uid' => 1]);
     $file->save();
+    // Round 7 (egyptology): an alt text over the field's 512 characters was a
+    // fatal error that stopped the site's page migration at 20 of 125.
+    $alt = mb_substr(trim(preg_replace('/\s+/u', ' ', (string) $alt)), 0, 500);
     $value = ['target_id' => $file->id()] + ($bundle === 'image' ? ['alt' => $alt ?: basename($uri)] : []);
     $media = $this->entityTypeManager->getStorage('media')->create([
       'bundle' => $bundle,

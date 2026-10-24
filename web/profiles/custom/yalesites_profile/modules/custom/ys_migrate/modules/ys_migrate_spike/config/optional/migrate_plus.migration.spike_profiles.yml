@@ -31,7 +31,11 @@ process:
   field_first_name: 'field_firstname/0/value'
   field_last_name: 'field_lastname/0/value'
   field_position: 'field_title/0/value'
-  field_department: 'field_department/0/value'
+  # Round 6: only when D7's people pages show it (four sites hid department
+  # codes like "MEDNEU Neurology" that then showed in the profile banner).
+  field_department:
+    - { plugin: get, source: 'field_department/0/value' }
+    - { plugin: spike_field_shown, field: field_department, entity_type: user, bundle: user }
   field_email: 'field_email/0/email'
   field_telephone: 'field_phone/0/value'
   'field_address/value': 'field_address/0/value'
