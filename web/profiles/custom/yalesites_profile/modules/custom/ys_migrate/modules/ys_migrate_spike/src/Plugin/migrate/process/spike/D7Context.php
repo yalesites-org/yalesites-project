@@ -187,6 +187,158 @@ final class D7Context {
   }
 
   /**
+   * The field a D7 fieldblock block shows: [entity type, bundle, view mode, field].
+   *
+   * Day round 16 (andovernewton, 20 fleet sites): the fieldblock module shows
+   * one field of the page's own node as a block. Its delta is
+   * md5("fieldblock-{entity}-{bundle}-{view mode}-{field}"), listed in the
+   * "fieldblock-{entity}-{bundle}-{view mode}" variables.
+   */
+  public static function fieldblockField(string $delta): ?array {
+    foreach (self::db()->query("SELECT name, value FROM {variable} WHERE name LIKE 'fieldblock-%'")->fetchAll() as $v) {
+      foreach (array_keys((array) (@unserialize((string) $v->value, ['allowed_classes' => FALSE]) ?: [])) as $field) {
+        if (md5($v->name . '-' . $field) === $delta) {
+          [, $entity, $bundle, $mode] = array_pad(explode('-', $v->name, 4), 4, '');
+          return [$entity, $bundle, $mode, (string) $field];
+        }
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * A fieldblock's field on node $nid as HTML, the way D7 showed it.
+   *
+   * Referenced nodes become cards (teaser image, title, teaser text, link);
+   * field collection items show their shown subfields in display order, the
+   * first short one as the item's heading; text fields are their HTML.
+   */
+  public static function fieldblockHtml(int $nid, string $delta, string $title = ''): string {
+    $f = self::fieldblockField($delta);
+    if (!$f || $f[0] !== 'node') {
+      return '';
+    }
+    $db = self::db();
+    if ((string) $db->query('SELECT type FROM {node} WHERE nid = :n', [':n' => $nid])->fetchField() !== $f[1]) {
+      return '';
+    }
+    $field = $f[3];
+    $type = (string) $db->query('SELECT type FROM {field_config} WHERE field_name = :f AND deleted = 0', [':f' => $field])->fetchField();
+    $table = "field_data_$field";
+    if (!$db->schema()->tableExists($table)) {
+      return '';
+    }
+    $heading = $title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '';
+    $items = [];
+    if ($type === 'entityreference' || $type === 'node_reference') {
+      $col = $type === 'entityreference' ? "{$field}_target_id" : "{$field}_nid";
+      foreach ($db->query("SELECT $col FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol() as $ref) {
+        $items[] = self::nodeCardHtml((int) $ref);
+      }
+    }
+    elseif ($type === 'field_collection') {
+      foreach ($db->query("SELECT {$field}_value FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol() as $item) {
+        $items[] = self::collectionItemHtml($field, (int) $item);
+      }
+    }
+    elseif (in_array($type, ['text', 'text_long', 'text_with_summary'], TRUE)) {
+      $items = $db->query("SELECT {$field}_value FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol();
+      return $heading . implode('', $items);
+    }
+    $items = array_values(array_filter($items));
+    if (!$items) {
+      return '';
+    }
+    $doc = new \DOMDocument();
+    $cards = count($items) >= 2;
+    foreach ($items as $html) {
+      @$doc->loadHTML('<?xml encoding="utf-8"?><div>' . $html . '</div>');
+      $cards = $cards && HtmlToLayoutBuilder::cardPiece($doc->getElementsByTagName('div')->item(0), 800);
+    }
+    $body = implode('', array_map(static fn($h) => "<div>$h</div>", $items));
+    return $heading . ($cards ? '<div data-spike-cards="long">' . $body . '</div>' : $body);
+  }
+
+  /**
+   * A referenced D7 node as a card: teaser image, title, teaser text, link.
+   */
+  public static function nodeCardHtml(int $nid): string {
+    $db = self::db();
+    $node = $db->query('SELECT nid, title, type, status FROM {node} WHERE nid = :n', [':n' => $nid])->fetchObject();
+    if (!$node || !(int) $node->status) {
+      return '';
+    }
+    $plain = static fn(string $h): string => trim(preg_replace('/\s+/u', ' ', strip_tags(html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5))), " \u{00a0}");
+    // D7 teasers: the type's own teaser field (andovernewton's news), else
+    // the body summary, else the start of the body.
+    $teaser = '';
+    foreach ($db->query("SELECT i.field_name FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+      WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0 AND c.type IN ('text', 'text_long') AND i.field_name REGEXP 'teaser|summary|blurb|dek'", [':b' => $node->type])->fetchCol() as $f) {
+      $teaser = $plain((string) $db->query("SELECT {$f}_value FROM {field_data_$f} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $nid])->fetchField());
+      if ($teaser !== '') {
+        break;
+      }
+    }
+    $body = $teaser === '' && $db->schema()->tableExists('field_data_body') ? $db->query("SELECT body_value, body_summary FROM {field_data_body} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => $nid])->fetchObject() : NULL;
+    if ($body) {
+      $teaser = $plain((string) $body->body_summary) !== '' ? $plain((string) $body->body_summary) : $plain((string) TeaserText::fromBody((string) $body->body_value, 600));
+    }
+    // The node's first image field, like the post teaser image.
+    $img = '';
+    foreach ($db->query("SELECT i.field_name FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name WHERE i.entity_type = 'node' AND i.bundle = :b AND c.type = 'image' AND i.deleted = 0", [':b' => $node->type])->fetchCol() as $f) {
+      $fid = $db->query("SELECT {$f}_fid FROM {field_data_$f} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $nid])->fetchField();
+      if ($fid && ($uri = self::fileUri((int) $fid)) !== '') {
+        $alt = (string) $db->query("SELECT {$f}_alt FROM {field_data_$f} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $nid])->fetchField();
+        $img = '<p><img src="' . htmlspecialchars(preg_replace('#^public://#', '/sites/default/files/', $uri), ENT_QUOTES) . '" alt="' . htmlspecialchars($alt, ENT_QUOTES) . '"></p>';
+        break;
+      }
+    }
+    $title = htmlspecialchars((string) $node->title, ENT_NOQUOTES);
+    return $img . "<h3>$title</h3>" . ($teaser !== '' ? '<p>' . htmlspecialchars($teaser, ENT_NOQUOTES) . '</p>' : '') . '<p><a href="/node/' . $nid . '">' . $title . '</a></p>';
+  }
+
+  /**
+   * One D7 field collection item: its shown subfields in display order.
+   */
+  public static function collectionItemHtml(string $collection, int $item): string {
+    $db = self::db();
+    $subs = [];
+    foreach ($db->query("SELECT i.field_name, i.data, c.type FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+      WHERE i.entity_type = 'field_collection_item' AND i.bundle = :b AND i.deleted = 0", [':b' => $collection])->fetchAll() as $i) {
+      $data = @unserialize((string) $i->data, ['allowed_classes' => FALSE]) ?: [];
+      if (FieldShown::shown($data)) {
+        $subs[] = [(int) ($data['display']['default']['weight'] ?? 0), $i->field_name, $i->type];
+      }
+    }
+    sort($subs);
+    $out = '';
+    foreach ($subs as $n => [, $f, $type]) {
+      $t = "field_data_$f";
+      $where = "WHERE entity_type = 'field_collection_item' AND entity_id = :i AND deleted = 0 ORDER BY delta";
+      if ($type === 'link_field') {
+        foreach ($db->query("SELECT {$f}_url url, {$f}_title title FROM {{$t}} $where", [':i' => $item])->fetchAll() as $l) {
+          $a = '<a href="' . htmlspecialchars((string) $l->url, ENT_QUOTES) . '">' . htmlspecialchars((string) ($l->title ?: $l->url), ENT_NOQUOTES) . '</a>';
+          // The first shown subfield, when short, is the item's heading.
+          $out .= $n === 0 && mb_strlen((string) $l->title) <= 60 ? "<h3>$a</h3>" : "<p>$a</p>";
+        }
+      }
+      elseif ($type === 'image') {
+        foreach ($db->query("SELECT {$f}_fid fid, {$f}_alt alt FROM {{$t}} $where", [':i' => $item])->fetchAll() as $im) {
+          $uri = self::fileUri((int) $im->fid);
+          $out .= $uri !== '' ? '<p><img src="' . htmlspecialchars(preg_replace('#^public://#', '/sites/default/files/', $uri), ENT_QUOTES) . '" alt="' . htmlspecialchars((string) $im->alt, ENT_QUOTES) . '"></p>' : '';
+        }
+      }
+      elseif (in_array($type, ['text', 'text_long', 'text_with_summary'], TRUE)) {
+        foreach ($db->query("SELECT {$f}_value FROM {{$t}} $where", [':i' => $item])->fetchCol() as $v) {
+          $v = trim((string) $v);
+          $out .= $n === 0 && $type === 'text' && mb_strlen($v) <= 60 ? '<h3>' . htmlspecialchars($v, ENT_NOQUOTES) . '</h3>' : ($v === strip_tags($v) ? '<p>' . nl2br(htmlspecialchars($v, ENT_NOQUOTES)) . '</p>' : $v);
+        }
+      }
+    }
+    return $out;
+  }
+
+  /**
    * Where element id $css_id starts in the live page, or NULL.
    */
   public static function livePosition(?string $html, string $css_id): ?int {
@@ -885,6 +1037,13 @@ final class D7Context {
   private static array $liveHtml = [];
 
   /**
+   * The live D7 page's HTML for node $nid, once liveBlockIds() fetched it.
+   */
+  public static function liveHtml(int $nid): string {
+    return self::$liveHtml[$nid] ?? '';
+  }
+
+  /**
    * What a D7 views block shows on the live page: video URLs and images.
    *
    * Chat board ruling (round 4, reimaginingchurch About): lists of custom D7
@@ -989,6 +1148,16 @@ final class D7Context {
   }
 
   public static function blockCssId(string $module, string $delta): string {
+    // Fieldblock names its blocks after the field, not the hashed delta.
+    if ($module === 'fieldblock') {
+      try {
+        if ($f = self::fieldblockField($delta)) {
+          return 'block-fieldblock-' . strtolower(preg_replace('/[^a-zA-Z0-9]+/', '-', implode('-', $f)));
+        }
+      }
+      catch (\Exception) {
+      }
+    }
     return 'block-' . strtolower(preg_replace('/[^a-zA-Z0-9]+/', '-', "$module-$delta"));
   }
 

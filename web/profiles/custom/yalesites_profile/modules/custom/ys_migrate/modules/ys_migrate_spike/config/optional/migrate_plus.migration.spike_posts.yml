@@ -32,7 +32,7 @@ process:
   field_publish_date:
     # Day board check (environment-review): D7's byline showed the article's
     # own publication date, not the date the node was created.
-    - { plugin: null_coalesce, source: ['field_date/0/value', 'field_publication_date/0/value', '@_created_date'] }
+    - { plugin: null_coalesce, source: ['field_date/0/value', 'field_publication_date/0/value', 'field_publish_date/0/value', '@_created_date'] }
     - { plugin: substr, start: 0, length: 10 }
   'field_external_source/uri': 'field_link_to_external_story/0/url'
   # Board (round 3, reimaginingchurch): the D7 byline ("By Max Sklar").

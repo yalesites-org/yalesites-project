@@ -43,10 +43,9 @@ process:
       target_id:
         - { plugin: spike_list_label, source: value, field: field_open_to }
         - { plugin: entity_generate, entity_type: taxonomy_term, bundle_key: vid, bundle: event_audience, value_key: name }
-  'field_event_cta/uri':
-    - { plugin: skip_on_empty, source: 'field_link/0/url', method: process }
-    - { plugin: spike_link_uri }
-  'field_event_cta/title': 'field_link/0/title'
+  # Day round 16 (legacy.yalesites, andovernewton): the registration link
+  # D7 showed, whatever the site named the field, with D7's own link text.
+  field_event_cta: { plugin: spike_event_cta, source: [nid, type] }
   'field_event_location_details/value': { plugin: spike_d7_location, source: 'field_location/0/lid' }
   'field_event_location_details/format': constants/basic_html
   # D7 events have no format field; nearly all are in person. Flagged in the run report.

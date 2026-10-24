@@ -7,6 +7,7 @@ use Drupal\migrate\MigrateExecutableInterface;
 use Drupal\migrate\Row;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Location;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\EventCta;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExtraFields;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\FieldShown;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\FrontOnly;
@@ -580,6 +581,57 @@ class HoldoutTest extends UnitTestCase {
     $this->assertSame('Smith et al. <a href="https://doi.org/1">Original Paper</a> 2019', ExtraFields::inline('<p>Smith et al. <a href="https://doi.org/1">Original Paper</a></p><div>2019</div>'));
     $this->assertTrue(ExtraFields::isByline(['name' => 'field_authorslug', 'label' => 'Author']));
     $this->assertFalse(ExtraFields::isByline(['name' => 'field_image_credit', 'label' => 'Image credit']));
+    // Day round 16 (environmentalfellows).
+    $this->assertTrue(ExtraFields::isByline(['name' => 'field_contributing_fellow', 'label' => 'Contributing Fellow']));
+    $this->assertFalse(ExtraFields::isByline(['name' => 'field_contributor_note', 'label' => 'Contributor Note']));
+  }
+
+  /**
+   * Day round 16 (andovernewton): fieldblock news cards keep D7's full teaser.
+   */
+  public function testFieldblockLongCards(): void {
+    $teaser = str_repeat('Andover Newton Seminary served as a sacred space. ', 9);
+    $card = '<div><p><img src="/sites/default/files/a.jpg" alt="Chapel"></p><h3>Celebrating Covenant</h3><p>' . $teaser . '</p><p><a href="/node/1380">Celebrating Covenant</a></p></div>';
+    $parts = HtmlToLayoutBuilder::splitHtml('<div data-spike-cards="long">' . $card . $card . '</div>');
+    $this->assertSame('cards', $parts[0]['type']);
+    $this->assertSame('Celebrating Covenant', $parts[0]['cards'][0]['heading']);
+    $this->assertSame('/node/1380', $parts[0]['cards'][0]['href']);
+    // Outside a fieldblock, a long text block is not a card.
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?>' . $card);
+    $this->assertNull(HtmlToLayoutBuilder::cardPiece($doc->getElementsByTagName('div')->item(0)));
+  }
+
+  /**
+   * Day round 16 (nursing, legacy.yalesites): accordion shortcodes.
+   */
+  public function testAccordionShortcodes(): void {
+    // A bare [accordion] text node between divs (nursing's year in review).
+    $parts = HtmlToLayoutBuilder::splitHtml("<div>Sincerely,</div>\r\n[accordion]\r\n<h2><strong>New Century</strong></h2>\r\n<div>Dean Emami arrives.</div>\r\n[/accordion]\r\n<div>After</div>");
+    $types = array_column($parts, 'type');
+    $this->assertContains('accordion', $types);
+    $acc = $parts[array_search('accordion', $types, TRUE)];
+    $this->assertSame('New Century', $acc['items'][0]['heading']);
+    $this->assertStringNotContainsString('[accordion]', json_encode($parts));
+    // No invented "More" item: blank space before the first heading is
+    // dropped, real content stays above the accordion.
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>[accordion]</p><p>&nbsp;</p><h3>Q1</h3><p>A1</p><p>[/accordion]</p>');
+    $this->assertSame(['Q1'], array_column($parts[0]['items'], 'heading'));
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>[accordion]</p><p>Intro line</p><h3>Q1</h3><p>A1</p><p>[/accordion]</p>');
+    $this->assertSame('text', $parts[0]['type']);
+    $this->assertStringContainsString('Intro line', $parts[0]['html']);
+    $this->assertSame(['Q1'], array_column(end($parts)['items'], 'heading'));
+  }
+
+  /**
+   * Day round 16: which D7 event link fields are the registration link.
+   */
+  public function testEventCtaFields(): void {
+    $this->assertTrue(EventCta::isRegistration('field_link', 'Link'));
+    $this->assertTrue(EventCta::isRegistration('field_registration_link_', 'Registration Link'));
+    $this->assertTrue(EventCta::isRegistration('field_link_to_external_story', 'Register Here'));
+    $this->assertFalse(EventCta::isRegistration('field_contact_name', 'Contact'));
+    $this->assertFalse(EventCta::isRegistration('field_link_to_external_story', 'External Link'));
   }
 
 }
