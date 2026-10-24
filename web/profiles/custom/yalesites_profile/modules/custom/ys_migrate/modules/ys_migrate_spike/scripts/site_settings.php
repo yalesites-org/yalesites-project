@@ -321,6 +321,21 @@ if ($phase === 'post') {
     $out['notes'][] = "Yale-only on D7, kept behind the CAS login: /{$page['path']}";
   }
 
+  // --- Image sizes (round 2, globalscholars): a 17000x11000 photo was too big
+  // for the image toolkit, so its media had no width and the page using it
+  // crashed. getimagesize() only reads the file header.
+  $fs = \Drupal::service('file_system');
+  foreach ($db->query('SELECT i.entity_id, f.uri FROM {media__field_media_image} i JOIN {file_managed} f ON f.fid = i.field_media_image_target_id WHERE i.field_media_image_width IS NULL') as $r) {
+    $size = ($path = $fs->realpath($r->uri)) ? @getimagesize($path) : FALSE;
+    if ($size) {
+      foreach (['media__field_media_image', 'media_revision__field_media_image'] as $t) {
+        $db->update($t)->fields(['field_media_image_width' => $size[0], 'field_media_image_height' => $size[1]])->condition('entity_id', $r->entity_id)->execute();
+      }
+      $out['notes'][] = sprintf('Image size read from the file header: %s (%dx%d)', basename($r->uri), $size[0], $size[1]);
+    }
+  }
+  \Drupal::entityTypeManager()->getStorage('media')->resetCache();
+
   // --- Front page.
   if ($d7_front = \Drupal::state()->get('ys_migrate_spike.front_nid')) {
     if ($nid = $node_for($d7_front)) {
@@ -554,7 +569,18 @@ if ($phase === 'post') {
       $out['notes'][] = "Section menu \"$title\" has no migrated landing page: no collection made.";
       continue;
     }
-    $book->saveBookLink(['nid' => (int) $root_new, 'bid' => (int) $root_new, 'pid' => 0, 'weight' => 0], TRUE);
+    // Round 2 (globalscholars): a landing page two section menus share is
+    // already in a collection; a page is in one collection only. The first
+    // one keeps it, the overlap is reported.
+    if ($existing = $book->loadBookLink((int) $root_new, FALSE)) {
+      if ((int) $existing['bid'] !== (int) $root_new) {
+        $out['notes'][] = sprintf('Section menu "%s": its landing page %s is already in another content collection, so no second collection was made.', $title, $nodes->load($root_new)?->label());
+        continue;
+      }
+    }
+    else {
+      $book->saveBookLink(['nid' => (int) $root_new, 'bid' => (int) $root_new, 'pid' => 0, 'weight' => 0], TRUE);
+    }
     $members = [];
     foreach (array_slice($tree, 1) as $item) {
       $nid = $lookup('migrate_map_spike_pages', $item['nid']);

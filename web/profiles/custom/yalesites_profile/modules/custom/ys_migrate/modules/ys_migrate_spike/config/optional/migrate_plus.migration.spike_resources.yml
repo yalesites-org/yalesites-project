@@ -26,9 +26,15 @@ process:
   _year:
     - { plugin: skip_on_empty, source: 'field_year_of_publication/0/value', method: process }
     - { plugin: substr, start: 0, length: 4 }
-  field_publish_date:
+  # Round 2 (epe, englishinstitute): no D7 year means no date. Skipping left
+  # YaleSites' default ("now"), so pages showed the migration date.
+  _publish:
     - { plugin: skip_on_empty, source: '@_year', method: process }
     - { plugin: concat, source: ['@_year', constants/jan1] }
+  field_publish_date:
+    plugin: null_coalesce
+    source: ['@_publish']
+    default_value: null
   field_journal_publication_name: 'field_name_of_the_journal/0/value'
   field_journal_publication_issue: 'field_issue/0/value'
   'field_citation/value':

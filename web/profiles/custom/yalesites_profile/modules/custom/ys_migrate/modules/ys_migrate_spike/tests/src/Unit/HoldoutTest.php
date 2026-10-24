@@ -3,6 +3,8 @@
 namespace Drupal\Tests\ys_migrate_spike\Unit;
 
 use Drupal\Tests\UnitTestCase;
+use Drupal\migrate\MigrateExecutableInterface;
+use Drupal\migrate\Row;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Location;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\MenuParentVisible;
@@ -146,6 +148,25 @@ class HoldoutTest extends UnitTestCase {
     $this->assertFalse(D7Context::bannerSized(220, 60));
     $this->assertTrue(D7Context::bannerSized(978, 300));
     $this->assertFalse(D7Context::bannerSized(800, 600));
+  }
+
+
+  /**
+   * Epe: a lecture series on three days keeps all three dates.
+   */
+  public function testEventKeepsEveryDate(): void {
+    $plugin = new SmartDate(['timezone' => 'America/New_York'], 'spike_smartdate', []);
+    $executable = $this->createMock(MigrateExecutableInterface::class);
+    $row = $this->createMock(Row::class);
+    $items = [
+      ['value' => '2019-11-12 17:00:00', 'value2' => '2019-11-12 18:30:00'],
+      ['value' => '2019-11-13 17:00:00', 'value2' => '2019-11-13 18:30:00'],
+      ['value' => '2019-11-14 17:00:00', 'value2' => ''],
+    ];
+    $out = $plugin->transform($items, $executable, $row, 'field_event_date');
+    $this->assertCount(3, $out);
+    $this->assertSame(90, $out[1]['duration']);
+    $this->assertSame(60, $out[2]['duration']);
   }
 
 }

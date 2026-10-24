@@ -39,6 +39,19 @@ class SmartDate extends ProcessPluginBase {
    * {@inheritdoc}
    */
   public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property): array {
+    // A list of D7 date items (round 2: every date of a multi-day event).
+    if (is_array($value) && array_is_list($value)) {
+      $items = [];
+      foreach ($value as $item) {
+        if (is_array($item) && !empty($item['value'])) {
+          $items[] = $this->transform($item, $migrate_executable, $row, $destination_property);
+        }
+      }
+      if (!$items) {
+        throw new MigrateSkipProcessException();
+      }
+      return $items;
+    }
     if (empty($value['value'])) {
       throw new MigrateSkipProcessException();
     }
