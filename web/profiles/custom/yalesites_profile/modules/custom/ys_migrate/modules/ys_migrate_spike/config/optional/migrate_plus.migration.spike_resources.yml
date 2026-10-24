@@ -31,11 +31,14 @@ process:
   # field_year_of_publication / field_name_of_the_journal / field_doi_link and
   # field_year / field_journal / field_link_to_external_story.
   _year:
-    - { plugin: null_coalesce, source: ['field_year_of_publication/0/value', 'field_year/0/value'] }
+    # Day round 12 (wgss): a third set keeps the year in a date field.
+    - { plugin: null_coalesce, source: ['field_year_of_publication/0/value', 'field_year/0/value', 'field_publication_year/0/value'] }
     - { plugin: skip_on_empty, method: process }
     - { plugin: substr, start: 0, length: 4 }
   _journal: { plugin: null_coalesce, source: ['field_name_of_the_journal/0/value', 'field_journal/0/value'] }
-  _link: { plugin: null_coalesce, source: ['field_doi_link/0/url', 'field_link_to_external_story/0/url'] }
+  # Day round 12: greenchemistry's 'Link to publication', wgss's 'Publisher or Journal'.
+  _link: { plugin: null_coalesce, source: ['field_doi_link/0/url', 'field_link_to_external_story/0/url', 'field_link_to_publication/0/url', 'field_pub_external_link/0/url'] }
+  _issue: { plugin: null_coalesce, source: ['field_issue/0/value', 'field_issue_number/0/value'] }
   # No D7 year means no date: site_settings.php clears YaleSites' "now"
   # default after the migration (round 2 showed the migration date).
   field_publish_date:
@@ -44,20 +47,23 @@ process:
   'field_external_source/uri':
     - { plugin: skip_on_empty, source: '@_link', method: process }
   field_journal_publication_name: '@_journal'
-  field_journal_publication_issue: 'field_issue/0/value'
+  field_journal_publication_issue: '@_issue'
   # Board 2026-10-24 (Michael): authors are always authors. A name matching a
   # migrated profile is an Affiliated Author, any other a Non-Affiliated one.
-  _authors: { plugin: null_coalesce, source: ['field_authors/0/value', 'field_author/0/value'] }
+  # Day round 12: every author, not just the first (greenchemistry's authors
+  # field holds one per value; wgss keeps co-authors in their own field).
+  _authors: { plugin: get, source: [field_authors, field_author, field_co_author_co_editor] }
   field_authors: { plugin: spike_resource_authors, source: '@_authors', part: affiliated }
   field_nonaffiliated_authors: { plugin: spike_resource_authors, source: '@_authors', part: nonaffiliated }
+  _authors_text: { plugin: spike_resource_authors, source: '@_authors', part: text }
   'field_citation/value':
     plugin: spike_citation
     source:
-      - 'field_authors/0/value'
+      - '@_authors_text'
       - '@_year'
       - '@_journal'
       - 'field_volume/0/value'
-      - 'field_issue/0/value'
+      - '@_issue'
       - 'field_pages/0/value'
       - '@_link'
   'field_citation/format': constants/basic_html
@@ -68,6 +74,8 @@ process:
     source: 'body/0/value'
     file_dest_dir: d7
     bundle: resource
+    # Day round 12 (wgss): D7 showed the book cover on the publication page.
+    lead_image: 'field_publication_image/0/fid'
 destination:
   plugin: entity:node
   default_bundle: resource

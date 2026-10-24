@@ -172,13 +172,25 @@ if ($phase === 'pre') {
   // "slideshow" node (the site's welcome text with a gallery), that node is
   // the homepage. Only it comes over as a page (spike_front_only).
   \Drupal::state()->delete('ys_migrate_spike.front_extra');
-  $front_alive = isset($m[1]) && $d7->query('SELECT 1 FROM {node} WHERE nid = :n AND status = 1', [':n' => $m[1]])->fetchField();
+  \Drupal::state()->delete('ys_migrate_spike.front_extra_type');
+  $front_type = isset($m[1]) ? (string) $d7->query('SELECT type FROM {node} WHERE nid = :n AND status = 1', [':n' => $m[1]])->fetchField() : '';
+  $front_alive = $front_type !== '';
+  // Day round 12 (greenchemistry): the front node is a type no migration
+  // takes (a custom "home_page"). It comes over as the homepage page. Panels
+  // nodes keep their content outside the body, so they stay a known gap.
+  $taken = array_merge(['page', 'event', 'publications'], array_keys($map));
+  if ($front_alive && !in_array($front_type, $taken, TRUE) && $front_type !== 'panel') {
+    \Drupal::state()->set('ys_migrate_spike.front_extra', $m[1]);
+    \Drupal::state()->set('ys_migrate_spike.front_extra_type', $front_type);
+    $out['set']['state:front_extra'] = ['value' => "node/{$m[1]} ($front_type)", 'why' => "D7's homepage is a \"$front_type\" node: it comes over as the homepage page"];
+  }
   $landed = trim((string) ($probe['landedPath'] ?? ''), '/');
   if (!$front_alive && $landed !== '') {
     $src = preg_match('#^node/\d+$#', $landed) ? $landed : (string) $d7->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $landed])->fetchField();
     if (preg_match('#^node/(\d+)$#', $src, $lm) && $d7->query("SELECT 1 FROM {node} WHERE nid = :n AND status = 1 AND type = 'slideshow'", [':n' => $lm[1]])->fetchField()) {
       \Drupal::state()->set('ys_migrate_spike.front_extra', $lm[1]);
       \Drupal::state()->set('ys_migrate_spike.front_nid', $lm[1]);
+      \Drupal::state()->set('ys_migrate_spike.front_extra_type', 'slideshow');
       $out['set']['state:front_nid'] = ['value' => $lm[1], 'why' => "D7 / lands on /$landed, a slideshow node: it comes over as the homepage"];
     }
   }

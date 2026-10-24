@@ -407,4 +407,15 @@ class HoldoutTest extends UnitTestCase {
     $this->assertSame('<p>Just text</p>', $mixed[0][1]);
   }
 
+  /**
+   * Day round 12 (greenchemistry): every value of a D7 authors field counts.
+   */
+  public function testAuthorLines(): void {
+    $items = [[['value' => 'Tu, Q.'], ['value' => 'Parvez, A.']], [], [['value' => 'Fatima El-Tayeb']]];
+    $this->assertSame(['Tu, Q.', 'Parvez, A.', 'Fatima El-Tayeb'], ResourceAuthors::lines($items));
+    $this->assertSame(['Catherine Zou'], ResourceAuthors::lines('Catherine Zou'));
+    $this->assertSame([], ResourceAuthors::lines(NULL));
+    $this->assertCount(3, ResourceAuthors::assign(array_merge(...array_map([ResourceAuthors::class, 'names'], ResourceAuthors::lines($items))), [])['nonaffiliated']);
+  }
+
 }
