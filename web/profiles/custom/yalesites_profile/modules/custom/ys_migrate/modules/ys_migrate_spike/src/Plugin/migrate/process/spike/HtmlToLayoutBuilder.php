@@ -147,6 +147,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($bundle === 'page' && $nid !== '' && ($plan = self::listPlan()[$nid] ?? NULL)) {
       $html = $this->listPage($plan);
     }
+    // Round 3 (neuroscience): a D7 FAQ field (faqfield) under the body
+    // becomes an Accordion block there.
+    if ($nid !== '' && $bundle === 'page') {
+      try {
+        $html .= D7Context::faqHtml(D7Context::faqItems((int) $nid));
+      }
+      catch (\Exception) {
+      }
+    }
     if (!empty($this->configuration['contact'])) {
       $html .= self::contactLine($row->getSourceProperty('field_contact_name')[0] ?? [], (string) ($row->getSourceProperty('field_email')[0]['email'] ?? ''), (string) ($row->getSourceProperty('field_phone')[0]['value'] ?? ''));
     }
@@ -1073,8 +1082,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   private static function walk(\DOMNode $node, string $dest_dir): array {
     if ($node instanceof \DOMText) {
       // Spike ruling: collapse whitespace; basic_html's filter_autop would
-      // turn D7's "<br />\n" into two breaks.
-      $text = preg_replace('/\s+/u', ' ', $node->wholeText);
+      // turn D7's "<br />\n" into two breaks. Round 2 (developers): not inside
+      // <pre>, where line breaks are the content (code samples ran together);
+      // filter_autop leaves <pre> alone.
+      for ($up = $node->parentNode, $in_pre = FALSE; $up && !$in_pre; $up = $up->parentNode) {
+        $in_pre = $up instanceof \DOMElement && strtolower($up->tagName) === 'pre';
+      }
+      $text = $in_pre ? $node->wholeText : preg_replace('/\s+/u', ' ', $node->wholeText);
       return [['type' => 'text', 'html' => htmlspecialchars($text, ENT_NOQUOTES)]];
     }
     if (!$node instanceof \DOMElement) {

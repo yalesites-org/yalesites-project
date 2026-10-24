@@ -249,6 +249,45 @@ final class D7Context {
   }
 
   /**
+   * The question and answer pairs of a node's D7 FAQ fields (faqfield).
+   *
+   * Michael's ruling (2026-10-23): FAQs are the Accordion block's job.
+   *
+   * @return array[]
+   *   Each: ['q' => plain text, 'a' => HTML].
+   */
+  public static function faqItems(int $nid): array {
+    $db = self::db();
+    $items = [];
+    foreach ($db->query("SELECT field_name FROM {field_config} WHERE type = 'faqfield' AND deleted = 0")->fetchCol() as $f) {
+      if (!$db->schema()->tableExists("field_data_$f")) {
+        continue;
+      }
+      foreach ($db->query("SELECT {$f}_question AS q, {$f}_answer AS a FROM {field_data_$f} WHERE entity_type = 'node' AND entity_id = :n ORDER BY delta", [':n' => $nid]) as $r) {
+        if (trim((string) $r->q) !== '') {
+          $items[] = ['q' => trim(html_entity_decode(strip_tags((string) $r->q))), 'a' => (string) $r->a];
+        }
+      }
+    }
+    return $items;
+  }
+
+  /**
+   * FAQ pairs as the accordion shortcode the converter already turns into an
+   * Accordion block.
+   */
+  public static function faqHtml(array $items): string {
+    if (!$items) {
+      return '';
+    }
+    $html = '<p>[accordion]</p>';
+    foreach ($items as $it) {
+      $html .= '<h3>' . htmlspecialchars($it['q'], ENT_NOQUOTES) . '</h3>' . (preg_match('/^\s*</', $it['a']) ? $it['a'] : '<p>' . $it['a'] . '</p>');
+    }
+    return $html . '<p>[/accordion]</p>';
+  }
+
+  /**
    * A D7 custom block's body and its admin label.
    */
   public static function customBlock(string $bid): ?object {
