@@ -401,7 +401,7 @@ class HoldoutTest extends UnitTestCase {
     $parts = HtmlToLayoutBuilder::splitHtml($out[0][1]);
     $this->assertSame('cards', $parts[0]['type']);
     $this->assertCount(2, $parts[0]['cards']);
-    $this->assertSame(['heading' => 'Make a Report', 'text' => 'Explore options for reporting a concern', 'href' => '/reporting-options', 'title' => 'Learn more'], $parts[0]['cards'][1]);
+    $this->assertSame(['heading' => 'Make a Report', 'text' => 'Explore options for reporting a concern', 'href' => '/reporting-options', 'title' => 'Learn more', 'img' => NULL], $parts[0]['cards'][1]);
     // Blocks that aren't all cards stay as they were.
     $mixed = HtmlToLayoutBuilder::cardGroups([[1, '<p>Just text</p>', 'm'], [2, $card('A', 'b', '/c'), 'm']]);
     $this->assertSame('<p>Just text</p>', $mixed[0][1]);
@@ -461,6 +461,111 @@ class HoldoutTest extends UnitTestCase {
     $this->assertSame('<h2>Impact</h2><div></div>', D7Context::withoutPhp("<h2>Impact</h2><div><?php print render(\$newsblock['content']); ?></div>"));
     $this->assertSame('', D7Context::withoutPhp("<?php drupal_goto('placeholder');"));
     $this->assertSame('<p>Plain</p>', D7Context::withoutPhp('<p>Plain</p>'));
+  }
+
+  /**
+   * Homepage board: a homepage news list is 3 items plus D7's own more link.
+   */
+  public function testHomepageListMore(): void {
+    $doc = new \DOMDocument();
+    $doc->loadHTML('<div id="block-views-news-block"><ul><li><a href="/news/a">A story</a></li></ul><div class="more-link"><a href="/news">More news...</a></div></div>');
+    $this->assertSame(['href' => '/news', 'text' => 'More news'], D7Context::moreLinkIn($doc->getElementById('block-views-news-block')));
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>[[spike:post_list:|News|3|/news|More news]]</p>');
+    $this->assertSame(3, $parts[0]['limit']);
+    $this->assertSame(['href' => '/news', 'text' => 'More news'], $parts[0]['more']);
+    $this->assertSame('News', $parts[0]['heading']);
+    $params = json_decode(HtmlToLayoutBuilder::viewParams('post_list', '', '', '', 3), TRUE);
+    $this->assertSame(['limit', 3], [$params['display'], $params['limit']]);
+    // Old-style markers still parse.
+    $this->assertSame('Latest', HtmlToLayoutBuilder::splitHtml('<p>[[spike:post_list:Latest]]</p>')[0]['heading']);
+  }
+
+  /**
+   * Homepage board 5: a 5+ link list is a Quick Links band; text isn't.
+   */
+  public function testLinkListLinks(): void {
+    $ul = '<h2>Research</h2><ul>' . implode('', array_map(static fn($i) => "<li><a href=\"/r$i\">Field $i</a></li>", range(1, 5))) . '</ul>';
+    $links = HtmlToLayoutBuilder::linkListLinks($ul);
+    $this->assertCount(5, $links);
+    $this->assertSame(['title' => 'Field 1', 'url' => '/r1'], $links[0]);
+    // Separators are fine; words outside the links aren't.
+    $this->assertCount(2, HtmlToLayoutBuilder::linkListLinks('<p><a href="/a">A</a> | <a href="/b">B</a></p>'));
+    $this->assertSame([], HtmlToLayoutBuilder::linkListLinks('<p>See our <a href="/a">people</a> page.</p>'));
+    $this->assertSame([], HtmlToLayoutBuilder::linkListLinks('<p><a href="/a"><img src="x.jpg" alt="A"></a></p>'));
+  }
+
+  /**
+   * Homepage board 6: contact, address and hours blocks go to the footer.
+   */
+  public function testIsContactBlock(): void {
+    $this->assertTrue(HtmlToLayoutBuilder::isContactBlock('Contact Us', '<p>Room 210</p>'));
+    $this->assertTrue(HtmlToLayoutBuilder::isContactBlock('', '<p>270 Whitney Ave<br>New Haven, CT 06511<br>203-432-1234</p>'));
+    $this->assertTrue(HtmlToLayoutBuilder::isContactBlock('', '<p>Phone: (203) 432-1234</p><p><a href="mailto:x@yale.edu">x@yale.edu</a></p>'));
+    // One signal alone, a long block, or a map is not a contact block.
+    $this->assertFalse(HtmlToLayoutBuilder::isContactBlock('', '<p>Call us at 203-432-1234 to learn about the program.</p>'));
+    $this->assertFalse(HtmlToLayoutBuilder::isContactBlock('Contact', '<p>' . str_repeat('Long welcome text. ', 40) . '</p>'));
+    $this->assertFalse(HtmlToLayoutBuilder::isContactBlock('Location', '<iframe src="https://maps.google.com"></iframe>'));
+  }
+
+  /**
+   * Homepage board 7: social and newsletter links become Callout buttons.
+   */
+  public function testCalloutItems(): void {
+    $social = HtmlToLayoutBuilder::calloutItems('Follow us', '<p><a href="https://twitter.com/yale"><img src="t.png" alt="Twitter"></a> <a href="https://www.instagram.com/yale">Instagram</a></p>');
+    $this->assertSame([
+      ['heading' => 'Follow us', 'text' => '', 'href' => 'https://twitter.com/yale', 'title' => 'Twitter'],
+      ['heading' => 'Follow us', 'text' => '', 'href' => 'https://www.instagram.com/yale', 'title' => 'Instagram'],
+    ], $social);
+    $news = HtmlToLayoutBuilder::calloutItems('', '<h3>Newsletter</h3><p>News from the lab, twice a year.</p><p><a href="https://yale.us1.list-manage.com/subscribe?u=1">Sign up</a></p>');
+    $this->assertSame([['heading' => 'Newsletter', 'text' => 'News from the lab, twice a year.', 'href' => 'https://yale.us1.list-manage.com/subscribe?u=1', 'title' => 'Sign up']], $news);
+    // No D7 heading: a soft blocker, not an invented one.
+    $this->assertSame([], HtmlToLayoutBuilder::calloutItems('', '<p><a href="https://facebook.com/x">Facebook</a></p>'));
+    // Ordinary links, and signup forms, are not social blocks.
+    $this->assertNull(HtmlToLayoutBuilder::calloutItems('Links', '<p><a href="/about">About</a></p>'));
+    $this->assertNull(HtmlToLayoutBuilder::calloutItems('Newsletter', '<form action="https://list-manage.com"><input></form>'));
+  }
+
+  /**
+   * Homepage board 4: back-to-back tiles group as cards; images are optional.
+   */
+  public function testHomepageTileCards(): void {
+    $tile = static fn($alt, $href) => "<p><a href=\"$href\"><img src=\"/sites/default/files/$alt.jpg\" alt=\"$alt\"></a></p>";
+    $out = HtmlToLayoutBuilder::cardGroups([[1, $tile('Research', '/research'), NULL], [2, $tile('Teaching', '/teaching'), NULL], [3, '<p>After</p>', NULL]], TRUE);
+    $this->assertCount(2, $out);
+    $cards = HtmlToLayoutBuilder::splitHtml($out[0][1])[0]['cards'];
+    $this->assertSame('Research', $cards[0]['heading']);
+    $this->assertSame(['src' => '/sites/default/files/Research.jpg', 'alt' => 'Research'], $cards[0]['img']);
+    // Off the homepage nothing groups; a lone tile stays as it was.
+    $this->assertCount(3, HtmlToLayoutBuilder::cardGroups([[1, $tile('A', '/a'), NULL], [2, $tile('B', '/b'), NULL], [3, '<p>x</p>', NULL]]));
+    $this->assertCount(2, HtmlToLayoutBuilder::cardGroups([[1, $tile('A', '/a'), NULL], [3, '<p>x</p>', NULL]], TRUE));
+    // An image with no alt and no words has no D7 heading: not a card.
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<div><a href="/x"><img src="x.jpg" alt=""></a></div>');
+    $this->assertNull(HtmlToLayoutBuilder::cardPiece($doc->getElementsByTagName('div')->item(0)));
+  }
+
+  /**
+   * Michael (2026-10-24): a signup run by a D7 module never becomes a Callout.
+   */
+  public function testNewsletterModuleSignup(): void {
+    // Module pages (simplenews, mailchimp_signup) on the D7 site itself.
+    $this->assertSame('/newsletter/subscriptions', HtmlToLayoutBuilder::moduleSignupPath('<p><a href="/newsletter/subscriptions">Subscribe</a></p>', 'lab.yale.edu'));
+    $this->assertSame('/mailchimp/signup/news', HtmlToLayoutBuilder::moduleSignupPath('<a href="https://lab.yale.edu/mailchimp/signup/news">Sign up</a>', 'lab.yale.edu'));
+    // An outside list is a plain link: fine.
+    $this->assertSame('', HtmlToLayoutBuilder::moduleSignupPath('<a href="https://yale.us1.list-manage.com/subscribe?u=1">Sign up</a>', 'lab.yale.edu'));
+    $this->assertNull(HtmlToLayoutBuilder::calloutItems('Newsletter', '<p><a href="/about/news-signup">Join</a></p>', 'lab.yale.edu'));
+    $this->assertCount(1, HtmlToLayoutBuilder::calloutItems('Newsletter', '<p><a href="https://lists.yale.edu/x">Join</a></p>', 'lab.yale.edu'));
+  }
+
+  /**
+   * iedl: YouTube video thumbnails are videos, not social follow links.
+   */
+  public function testVideoLinksAreNotSocial(): void {
+    $body = '<div><a href="https://www.youtube.com/embed/RNgShSSoghc?width=800"><img alt="YouTube video player" src="/t1.jpg"></a></div>'
+      . '<div><a href="https://www.youtube.com/watch?v=mycENejxAOU"><img alt="YouTube video player" src="/t2.jpg"></a></div>';
+    $this->assertNull(HtmlToLayoutBuilder::calloutItems('CitySCOPE uncut 2021', $body));
+    $this->assertNull(HtmlToLayoutBuilder::calloutItems('Talks', '<a href="https://vimeo.com/123456">Talk</a>'));
+    $this->assertCount(1, HtmlToLayoutBuilder::calloutItems('Watch', '<a href="https://www.youtube.com/@yalelab">Our channel</a>'));
   }
 
 }

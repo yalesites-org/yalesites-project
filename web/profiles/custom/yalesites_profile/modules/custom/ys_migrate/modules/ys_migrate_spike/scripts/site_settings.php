@@ -83,6 +83,7 @@ if ($phase === 'pre') {
   \Drupal::state()->set('ys_migrate_spike.host', $host);
   \Drupal::state()->delete('ys_migrate_spike.collections');
   \Drupal::state()->delete('ys_migrate_spike.reusable');
+  \Drupal::state()->delete('ys_migrate_spike.footer_contact');
   // Local POC only: PHP warnings stay in the log, not on the page, so board
   // screenshots show what visitors see (production hides them too). The atomic
   // resource-thumbnail warning they showed is platform ticket 01.
@@ -274,6 +275,31 @@ if ($phase === 'pre') {
     }
   }
 
+  // --- Newsletter modules (Michael, 2026-10-24): a signup run by a D7 module
+  // has no YaleSites equivalent. Say which module and where it showed.
+  $news_mods = $d7->query("SELECT name FROM {system} WHERE type = 'module' AND status = 1 AND name IN ('simplenews', 'mailchimp_signup', 'mailchimp_lists', 'subscriptions', 'anonymous_subscriptions', 'constant_contact')")->fetchCol();
+  if ($news_mods) {
+    $placed = $d7->query("SELECT module, delta, region FROM {block} WHERE theme = :t AND status = 1 AND region <> '-1' AND module IN (:m[])",
+      [':t' => (string) $var('theme_default'), ':m[]' => $news_mods])->fetchAll();
+    $where = $placed ? implode(', ', array_map(static fn($b) => "{$b->module}:{$b->delta} in {$b->region}", $placed)) : 'no signup block placed';
+    // Signup forms that are pages of their own (mailchimp_signup mode 2 or 3,
+    // environment-review's /newsletter/monthly; simplenews' subscriptions page).
+    $pages = [];
+    if (in_array('mailchimp_signup', $news_mods, TRUE) && $d7->schema()->tableExists('mailchimp_signup')) {
+      foreach ($d7->query('SELECT title, mode, settings FROM {mailchimp_signup} WHERE status = 1 AND mode IN (2, 3)')->fetchAll() as $f) {
+        $path = (string) ((@unserialize((string) $f->settings, ['allowed_classes' => FALSE]) ?: [])['path'] ?? '');
+        if ($path !== '') {
+          $pages[] = "\"{$f->title}\" at /$path";
+        }
+      }
+    }
+    if (in_array('simplenews', $news_mods, TRUE)) {
+      $pages[] = 'simplenews subscriptions at /newsletter/subscriptions';
+    }
+    $where .= $pages ? '; signup pages: ' . implode(', ', $pages) : '';
+    $out['notes'][] = 'Newsletter module on D7 (' . implode(', ', $news_mods) . "; $where): YaleSites has no signup module. Its signup forms and pages don't come over; a person decides (an outside list link, or drop it).";
+  }
+
   // --- Social links: D7 menu-social-buttons, matched by host.
   $hosts = [
     'facebook' => 'facebook.com',
@@ -402,6 +428,18 @@ if ($phase === 'post') {
     }
   }
   \Drupal::entityTypeManager()->getStorage('media')->resetCache();
+
+  // --- Homepage board (Michael, 2026-10-24): promoting a menu section to the
+  // homepage is a suggestion in the migration log, never automatic. The
+  // biggest main-menu section with 5+ visible links is the candidate (mcdb
+  // lifted its 9 research fields into a Quick Links band by hand).
+  if ($d7->schema()->tableExists('menu_links')) {
+    $section = $d7->query("SELECT p.link_title, COUNT(c.mlid) n FROM {menu_links} p JOIN {menu_links} c ON c.plid = p.mlid AND c.hidden = 0
+      WHERE p.menu_name = 'main-menu' AND p.plid = 0 AND p.hidden = 0 GROUP BY p.mlid, p.link_title ORDER BY n DESC LIMIT 1")->fetchObject();
+    if ($section && (int) $section->n >= 5) {
+      $out['notes'][] = "Suggestion for the homepage: the main menu's \"{$section->link_title}\" section has {$section->n} links; a site builder could add them as a Quick Links band (mcdb did this with its research fields).";
+    }
+  }
 
   // --- Front page.
   $front_set = FALSE;
@@ -545,6 +583,17 @@ if ($phase === 'post') {
     }
     else {
       $out['notes'][] = "Footer block {$b->module}:{$b->delta} ({$b->region}) has no mega footer slot: rebuild by hand if it matters.";
+    }
+  }
+  // Homepage board ruling 6 (Michael, 2026-10-24): the homepage contact block
+  // (the converter set it aside) joins the footer text, unless the footer
+  // already shows the same details.
+  $footer_plain = preg_replace('/\s+/', ' ', strip_tags(implode(' ', $texts)));
+  foreach (\Drupal::state()->get('ys_migrate_spike.footer_contact', []) as $contact) {
+    $plain = trim(preg_replace('/\s+/', ' ', strip_tags(preg_replace('#<h2>.*?</h2>#s', '', $contact))));
+    if ($plain !== '' && !str_contains($footer_plain, $plain)) {
+      $texts[] = $contact;
+      $out['notes'][] = 'Homepage contact block moved to the footer text (homepage board).';
     }
   }
   if (!$placed_message && trim(strip_tags($msg_html)) !== '') {

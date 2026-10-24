@@ -124,6 +124,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
   public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property): array {
     $this->executable = $migrate_executable;
+    $this->bands = [];
+    $this->tail = [];
     $html = (string) $value;
     // Day round 15: a body in the PHP code format showed its code's output.
     if (str_contains($html, '<?php')) {
@@ -304,6 +306,24 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     if ($current || !array_filter($content_sections, static fn($cs) => empty($cs['header']))) {
       $close();
+    }
+    // Homepage board ruling 5: Quick Links bands sit full width after the
+    // first content section (the welcome text).
+    if ($this->bands) {
+      $at = 0;
+      foreach ($content_sections as $i => $cs) {
+        if (empty($cs['header'])) {
+          $at = $i + 1;
+          break;
+        }
+      }
+      $bands = array_map(static fn($b) => ['layout' => 'layout_onecol', 'regions' => ['content' => [$b]]], $this->bands);
+      array_splice($content_sections, $at, 0, $bands);
+    }
+    // Homepage board ruling 7: social and newsletter Callouts close the page
+    // (strong portfolio homepages close on an action band).
+    if ($this->tail) {
+      $content_sections[] = ['layout' => 'layout_onecol', 'regions' => ['content' => $this->tail]];
     }
     // Spike ruling: a page that ends on text gets bottom padding (text blocks
     // default to no padding and crowd the footer).
@@ -534,6 +554,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         // A whole menu in the sidebar (not a section): rebuild it as links.
         if ($menu) {
           $heading = $label !== '' ? $label : $menu['title'];
+          $pairs = array_map(static fn($l) => ['title' => $l['title'], 'url' => $l['href']], $menu['links']);
+          if ($is_front && $this->band($heading, $pairs, $b->delta)) {
+            continue;
+          }
           $items = '';
           foreach ($menu['links'] as $l) {
             $items .= '<li><a href="' . htmlspecialchars($l['href'], ENT_QUOTES) . '">' . htmlspecialchars($l['title'], ENT_NOQUOTES) . '</a></li>';
@@ -559,6 +583,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         continue;
       }
       $label = $label ?: '';
+      if ($is_front && ($this->toFooter($label, (string) $custom->body) || $this->toCallouts($label, (string) $custom->body))) {
+        continue;
+      }
+      if ($is_front && $this->band($label, self::linkListLinks((string) $custom->body), $b->delta)) {
+        continue;
+      }
       $html = ($label !== '' ? '<h2>' . htmlspecialchars($label, ENT_NOQUOTES) . '</h2>' : '') . (string) $custom->body;
       $start = count($blocks);
       foreach (self::splitHtml($html, $this->destDir()) as $part) {
@@ -579,6 +609,254 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return $blocks;
+  }
+
+  /**
+   * Sends a homepage contact block to the site footer.
+   *
+   * Homepage board ruling 6 (Michael): contact, address and hours move from
+   * the homepage to the footer, as people did by hand (ipch, ehs, marsh). The
+   * site settings step adds them to the footer text.
+   *
+   * @return bool
+   *   TRUE when the block went to the footer.
+   */
+  private function toFooter(string $title, string $body): bool {
+    if (!self::isContactBlock($title, $body)) {
+      return FALSE;
+    }
+    $stash = \Drupal::state()->get('ys_migrate_spike.footer_contact', []);
+    $stash[] = ($title !== '' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . trim($body);
+    \Drupal::state()->set('ys_migrate_spike.footer_contact', $stash);
+    $this->report('Homepage contact block moved to the site footer: ' . ($title ?: 'untitled'));
+    return TRUE;
+  }
+
+  /**
+   * Sends a homepage social or newsletter block to Callouts closing the page.
+   *
+   * Homepage board ruling 7 (Michael): a Callout with a button for each link.
+   * A Callout holds 2 items, so more links make more Callouts. Every item
+   * needs a heading; without one from D7 the block stays as it is (a soft
+   * blocker, no-new-content rule).
+   *
+   * @return bool
+   *   TRUE when the block became Callouts.
+   */
+  private function toCallouts(string $title, string $body): bool {
+    $host = (string) \Drupal::state()->get('ys_migrate_spike.host', '');
+    if ($path = self::moduleSignupPath($body, $host)) {
+      $this->report("Soft blocker: homepage newsletter signup runs on a D7 module page ($path); YaleSites has no signup module, so it stays as is for a person to decide");
+      return FALSE;
+    }
+    $items = self::calloutItems($title, $body, $host);
+    if ($items === NULL) {
+      return FALSE;
+    }
+    if (!$items) {
+      $this->report('Soft blocker: homepage social or newsletter block could be a Callout, but D7 gives it no heading; kept as is');
+      return FALSE;
+    }
+    foreach (array_chunk($items, 2) as $chunk) {
+      $paragraphs = [];
+      foreach ($chunk as $it) {
+        $paragraphs[] = $this->paragraph('callout_item', [
+          'field_heading' => ['value' => htmlspecialchars($it['heading'], ENT_NOQUOTES), 'format' => 'heading_html'],
+          'field_text' => ['value' => $it['text'] !== '' ? '<p>' . htmlspecialchars($it['text'], ENT_NOQUOTES) . '</p>' : '', 'format' => 'heading_html'],
+          'field_link' => ['uri' => self::linkUri($it['href']), 'title' => $it['title']],
+        ]);
+      }
+      $this->tail[] = $this->block('callout', 'Callout', ['field_callout' => $paragraphs]);
+    }
+    $this->report('Homepage social or newsletter block became ' . count($items) . ' Callout button(s): ' . ($title ?: $items[0]['heading']));
+    return TRUE;
+  }
+
+  /**
+   * The Callout items of a social or newsletter block.
+   *
+   * @return array|null
+   *   NULL when the block isn't one; [] when it is but has no D7 heading;
+   *   else items with heading, text, href and title (all D7 words).
+   */
+  public static function calloutItems(string $title, string $body, string $own_host = ''): ?array {
+    if (preg_match('/<(iframe|form|table|script)\b/i', $body)) {
+      return NULL;
+    }
+    $doc = new \DOMDocument();
+    libxml_use_internal_errors(TRUE);
+    $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $body . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    $root = $doc->getElementById('spike-root');
+    if (!$root) {
+      return NULL;
+    }
+    $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', html_entity_decode($t)), " \u{00a0}");
+    $social = '#^(https?:)?//([\w-]+\.)*(facebook\.com|twitter\.com|x\.com|instagram\.com|linkedin\.com|youtube\.com|youtu\.be|bsky\.app|threads\.net|tiktok\.com|flickr\.com|vimeo\.com|mastodon\.social)(/|$)#i';
+    $news_words = '/\b(newsletters?|subscribe|mailing list|listserv|e-?mail list|sign up for)\b/i';
+    $news_href = '#list-manage\.com|mailchi\.mp|eepurl\.com|constantcontact\.com|lists\.yale\.edu|/newsletter#i';
+    $heading = $clean($title);
+    foreach (['h2', 'h3', 'h4', 'h5'] as $h) {
+      if ($heading === '' && $root->getElementsByTagName($h)->length) {
+        $heading = $clean($root->getElementsByTagName($h)->item(0)->textContent);
+      }
+    }
+    $anchors = iterator_to_array($root->getElementsByTagName('a'));
+    if (!$anchors || count($anchors) > 6) {
+      return NULL;
+    }
+    $all_social = TRUE;
+    $links = [];
+    $rest = $root->textContent;
+    foreach ($anchors as $a) {
+      $href = trim((string) $a->getAttribute('href'));
+      $label = $clean($a->textContent);
+      $img = $a->getElementsByTagName('img')->item(0);
+      if ($label === '' && $img) {
+        $label = $clean((string) $img->getAttribute('alt'));
+      }
+      // A profile link, not a video (iedl's YouTube thumbnails aren't "follow us").
+      $all_social = $all_social && preg_match($social, $href) && !preg_match('#youtu\.be/|youtube\.com/(embed|watch|shorts|v)/?|vimeo\.com/(video/)?\d#i', $href);
+      $links[] = ['href' => $href, 'title' => $label];
+      $rest = str_replace($a->textContent, '', $rest);
+    }
+    foreach (['h2', 'h3', 'h4', 'h5'] as $h) {
+      foreach ($root->getElementsByTagName($h) as $el) {
+        $rest = str_replace($el->textContent, '', $rest);
+      }
+    }
+    $text = $clean($rest);
+    $external = !array_filter($links, static fn($l) => !self::isExternal($l['href'], $own_host));
+    $newsletter = !$all_social && $external && count($links) <= 2
+      && (preg_match($news_words, $title . ' ' . $root->textContent) || array_filter($links, static fn($l) => preg_match($news_href, $l['href'])));
+    if ((!$all_social && !$newsletter) || mb_strlen($text) > 300) {
+      return NULL;
+    }
+    if ($heading === '' || array_filter($links, static fn($l) => $l['title'] === '' || $l['href'] === '')) {
+      return [];
+    }
+    return array_map(static fn($l) => ['heading' => $heading, 'text' => count($links) === 1 ? $text : '', 'href' => $l['href'], 'title' => $l['title']], $links);
+  }
+
+  /**
+   * A link that leaves the D7 site (http or https, another host).
+   */
+  public static function isExternal(string $href, string $own_host = ''): bool {
+    $host = strtolower((string) parse_url(trim($href), PHP_URL_HOST));
+    return (bool) preg_match('#^(https?:)?//#i', trim($href)) && $host !== '' && ($own_host === '' || $host !== strtolower($own_host));
+  }
+
+  /**
+   * The D7 module page a newsletter signup block links to, if any.
+   *
+   * Michael (2026-10-24): a signup run by a D7 module (simplenews,
+   * mailchimp_signup, subscriptions) has nothing behind it on YaleSites, so it
+   * never becomes a Callout button. A plain link to an outside list is fine.
+   */
+  public static function moduleSignupPath(string $body, string $own_host = ''): string {
+    if (!preg_match_all('/<a\b[^>]*href=["\']([^"\']+)["\']/i', $body, $m)) {
+      return '';
+    }
+    foreach ($m[1] as $href) {
+      if (self::isExternal($href, $own_host) || preg_match('#^(mailto|tel):#i', $href)) {
+        continue;
+      }
+      $path = (string) parse_url($href, PHP_URL_PATH);
+      if (preg_match('#(^|/)(newsletters?|simplenews|mailchimp|subscriptions?|subscribe|signup|sign-up)(/|$)#i', $path)) {
+        return $path;
+      }
+    }
+    return '';
+  }
+
+  /**
+   * A short block of contact details: address, phone, email or hours.
+   *
+   * A contact-like title is enough; untitled, the text needs two of a phone
+   * number, an email and a street address or opening hours.
+   */
+  public static function isContactBlock(string $title, string $body): bool {
+    if (preg_match('/<(img|iframe|form|table|script)\b/i', $body)) {
+      return FALSE;
+    }
+    $text = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags(preg_replace('/<(br|\/p|\/div|\/li)\b[^>]*>/i', ' $0', $body)))));
+    if ($text === '' || mb_strlen($text) > 600) {
+      return FALSE;
+    }
+    if (preg_match('/^(contact( us| info(rmation)?)?|address|our address|mailing address|location|locations?( and| &) hours|hours|office hours|visit( us)?|find us|get in touch|directions)$/i', trim($title))) {
+      return TRUE;
+    }
+    $signals = (int) (bool) preg_match('/\(?\b\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}\b/', $text)
+      + (int) (bool) preg_match('/mailto:|[\w.+-]+@[\w-]+\.[\w.]+/i', $body . ' ' . $text)
+      + (int) (bool) preg_match('/\b\d{1,5} [A-Z][\w.]*( [A-Z][\w.]*)* (St|Street|Ave|Avenue|Rd|Road|Blvd|Way|Place|Pl|Lane|Hall)\b|\bNew Haven,? (CT|Connecticut)\b|\b065\d\d\b|\b(Mon|Monday)(day)?\s*[-–]\s*(Fri|Friday)/', $text);
+    return $signals >= 2;
+  }
+
+  /**
+   * A homepage sidebar link list of 5+ links as a full-width Quick Links band.
+   *
+   * Homepage board ruling 5 (Michael): short lists stay in the sidebar, longer
+   * ones become a band. Quick Links needs a heading, and the scripts never
+   * write one (no-new-content rule), so an untitled list stays in the sidebar
+   * as a soft blocker.
+   *
+   * @return bool
+   *   TRUE when the list became a band.
+   */
+  private function band(string $heading, array $links, string $delta): bool {
+    if (count($links) < 5) {
+      return FALSE;
+    }
+    if (trim($heading) === '') {
+      $this->report("Soft blocker: homepage sidebar list of " . count($links) . " links could be a Quick Links band, but D7 gives it no title; kept in the sidebar: $delta");
+      return FALSE;
+    }
+    $items = [];
+    foreach ($links as $l) {
+      $items[] = ['uri' => self::linkUri($l['url']), 'title' => $l['title']];
+    }
+    $this->bands[] = $this->block('quick_links', 'Quick Links', ['field_heading' => ['value' => htmlspecialchars($heading, ENT_NOQUOTES), 'format' => 'heading_html'], 'field_links' => $items]);
+    return TRUE;
+  }
+
+  /**
+   * The links of a block that is only a list of links (headings aside).
+   *
+   * @return array
+   *   ['title' => ..., 'url' => ...] pairs, or [] when the block has text,
+   *   images or forms outside its links.
+   */
+  public static function linkListLinks(string $html): array {
+    if (trim($html) === '') {
+      return [];
+    }
+    $doc = new \DOMDocument();
+    libxml_use_internal_errors(TRUE);
+    $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    $root = $doc->getElementById('spike-root');
+    if (!$root || $root->getElementsByTagName('img')->length || $root->getElementsByTagName('form')->length
+      || $root->getElementsByTagName('iframe')->length) {
+      return [];
+    }
+    foreach (['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as $h) {
+      foreach (iterator_to_array($root->getElementsByTagName($h)) as $el) {
+        $el->parentNode->removeChild($el);
+      }
+    }
+    $links = [];
+    $outside = $root->textContent;
+    foreach ($root->getElementsByTagName('a') as $a) {
+      $text = trim(preg_replace('/\s+/u', ' ', $a->textContent), " \u{00a0}");
+      $href = trim((string) $a->getAttribute('href'));
+      if ($text === '' || $href === '') {
+        return [];
+      }
+      $links[] = ['title' => $text, 'url' => $href];
+      $outside = preg_replace('/' . preg_quote($a->textContent, '/') . '/u', '', $outside, 1);
+    }
+    // Separators (| • ·) and spaces are fine between links; words are not.
+    return preg_match('/[\p{L}\p{N}]/u', (string) $outside) ? [] : $links;
   }
 
   /**
@@ -615,8 +893,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:' . $kind . ':'
           // Day round 13 (directedstudies): the D7 list's own date filter
           // says upcoming, past or all events.
-          . ($kind === 'event_list' ? '@' . D7Context::eventPeriod((string) $b->delta) . '|' : '')
-          . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES)) . ']]</p>'];
+          . ($kind === 'event_list' ? '@' . D7Context::eventPeriod((string) $b->delta) . '|' : '|')
+          . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES))
+          . self::homepageListTail($is_front, $kind, (string) $b->delta, $nid) . ']]</p>'];
         continue;
       }
       // Chat board ruling (round 4): a D7 list of a custom type that the live
@@ -643,7 +922,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $this->report("Block beside the body not carried over ({$b->module}): " . (trim((string) $b->title) ?: $b->delta));
     }
-    $render = function (array $rows, array $extra) use ($bundle): string {
+    $render = function (array $rows, array $extra) use ($bundle, $is_front): string {
       $out = [];
       foreach ($rows as $b) {
         $custom = D7Context::customBlock((string) $b->delta);
@@ -661,9 +940,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $this->report("Block beside the body not carried over (a $bundle): block " . ($title ?: $custom->info));
           continue;
         }
+        if ($is_front && ($this->toFooter($title === '<none>' ? '' : $title, (string) $custom->body)
+          || $this->toCallouts($title === '<none>' ? '' : $title, (string) $custom->body))) {
+          continue;
+        }
         $out[] = [$b->pos ?? PHP_INT_MAX, ($title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . $custom->body, $b->mini ?? NULL];
       }
-      $out = self::cardGroups($out);
+      $out = self::cardGroups($out, $is_front);
       // Stable: equal positions (no live page) keep custom blocks first.
       $out = array_merge($out, $extra);
       $i = 0;
@@ -677,6 +960,21 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * The homepage list tail of a list marker: |limit|more url|more text.
+   *
+   * Homepage board (Michael, 2026-10-24): a homepage news list shows 3 items
+   * and D7's own "More news" link as a button; an events list does the same
+   * only when D7 showed upcoming events.
+   */
+  private static function homepageListTail(bool $is_front, string $kind, string $delta, int $nid): string {
+    if (!$is_front || ($kind === 'event_list' && D7Context::eventPeriod($delta) !== 'future')) {
+      return '';
+    }
+    $more = D7Context::moreLink($nid, D7Context::blockCssId('views', $delta));
+    return '|3|' . ($more ? str_replace('|', '', $more['href']) . '|' . str_replace('|', '', htmlspecialchars($more['text'], ENT_NOQUOTES)) : '|');
+  }
+
+  /**
    * Mini panel blocks that are all cards, as one cards group in place.
    *
    * @param array $out
@@ -685,11 +983,32 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * @return array
    *   Each [position, html].
    */
-  public static function cardGroups(array $out): array {
+  public static function cardGroups(array $out, bool $is_front = FALSE): array {
     $groups = [];
     foreach ($out as $i => $o) {
       if (!empty($o[2])) {
         $groups[$o[2]][] = $i;
+      }
+    }
+    // Homepage board ruling 4: on the homepage, back-to-back blocks that are
+    // each a card (a tile or image button) group too, outside mini panels.
+    if ($is_front) {
+      $doc = new \DOMDocument();
+      $run = [];
+      foreach ([...array_keys($out), NULL] as $i) {
+        $card = FALSE;
+        if ($i !== NULL && empty($out[$i][2])) {
+          @$doc->loadHTML('<?xml encoding="utf-8"?><div>' . $out[$i][1] . '</div>');
+          $card = (bool) self::cardPiece($doc->getElementsByTagName('div')->item(0));
+        }
+        if ($card) {
+          $run[] = $i;
+          continue;
+        }
+        if (count($run) >= 2) {
+          $groups['run:' . $run[0]] = $run;
+        }
+        $run = [];
       }
     }
     foreach ($groups as $idx) {
@@ -812,6 +1131,20 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * The executable, for migrate messages.
    */
   private ?MigrateExecutableInterface $executable = NULL;
+
+  /**
+   * Homepage Quick Links bands lifted out of the sidebar, for this row.
+   *
+   * @var \Drupal\block_content\BlockContentInterface[]
+   */
+  private array $bands = [];
+
+  /**
+   * Homepage social and newsletter Callouts, closing the page, for this row.
+   *
+   * @var \Drupal\block_content\BlockContentInterface[]
+   */
+  private array $tail = [];
 
   /**
    * Reports something the converter couldn't place (shown in migrate:messages).
@@ -951,7 +1284,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             'field_heading' => ['value' => htmlspecialchars($c['heading'], ENT_NOQUOTES), 'format' => 'heading_html'],
             'field_text' => ['value' => $c['text'] !== '' ? '<p>' . htmlspecialchars($c['text'], ENT_NOQUOTES) . '</p>' : '', 'format' => 'heading_html'],
             'field_link' => ['uri' => self::linkUri($c['href']), 'title' => $c['title']],
-          ]);
+          ] + (!empty($c['img']) && ($media = $this->mediaForSrc($c['img']['src'], $c['img']['alt'])) ? ['field_image' => ['target_id' => $media->id()]] : []));
         }
         $blocks[] = $this->block('custom_cards', 'Custom Cards', ['field_cards' => $items]);
         break;
@@ -978,7 +1311,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $filter = (string) ($part['filter'] ?? '');
         $period = str_starts_with($filter, '@') ? substr($filter, 1) : '';
         [$tid, $mode] = array_pad(explode(':', $period !== '' ? '' : $filter), 2, '');
-        $blocks[] = $this->block('view', 'View', ['field_view_params' => ['params' => self::viewParams($part['bundle'], $tid, $mode, $period)]] + $heading);
+        $blocks[] = $this->block('view', 'View', ['field_view_params' => ['params' => self::viewParams($part['bundle'], $tid, $mode, $period, (int) ($part['limit'] ?? 0))]] + $heading);
+        // Homepage board (Michael, 2026-10-24): D7's own "More news" or
+        // calendar link follows the list as a button.
+        if (!empty($part['more'])) {
+          $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['more']['href']), 'title' => $part['more']['text']]]]);
+        }
         break;
 
       case 'quote':
@@ -1297,8 +1635,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // become Post List / Event List blocks (marker from withContentBlocks).
     if ($tag === 'p' && preg_match('/^\[\[spike:(post_list|event_list|profiles|resources):(.*)\]\]$/s', trim($node->textContent), $m)) {
       // Round 6: profiles|<affiliation tid>|<heading>, resources||<heading>.
-      [$filter, $heading] = str_contains($m[2], '|') ? array_pad(explode('|', $m[2], 2), 2, '') : ['', $m[2]];
-      return [['type' => 'list', 'bundle' => $m[1], 'heading' => trim($heading), 'filter' => trim($filter)]];
+      // Homepage board: ...|<heading>|<limit>|<more link url>|<more link text>.
+      [$filter, $heading, $limit, $href, $text] = str_contains($m[2], '|') ? array_pad(explode('|', $m[2], 5), 5, '') : ['', $m[2], '', '', ''];
+      return [['type' => 'list', 'bundle' => $m[1], 'heading' => trim($heading), 'filter' => trim($filter),
+        'limit' => (int) $limit, 'more' => trim($href) !== '' ? ['href' => html_entity_decode(trim($href)), 'text' => html_entity_decode(trim($text))] : NULL]];
     }
     // Board ruling (POC round 2, hebrew Subpage 2): a blockquote that reads as
     // a quote becomes a Pull Quote. Long or structured ones stay as text.
@@ -1478,20 +1818,46 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     $links = $el->getElementsByTagName('a');
-    if (!$heading || $links->length !== 1 || $el->getElementsByTagName('img')->length > 0) {
+    $imgs = $el->getElementsByTagName('img');
+    if ($links->length !== 1 || $imgs->length > 1) {
       return NULL;
     }
     $a = $links->item(0);
     $label = $clean($a->textContent);
-    $text = $clean(str_replace([$heading->textContent, $a->textContent], '', $el->textContent));
-    if ($clean($heading->textContent) === '' || mb_strlen($text) > 300) {
+    $generic = static fn(string $t): bool => (bool) preg_match('/^(link|more|read more|learn more|click here|here)?$/i', $t);
+    // Homepage board ruling 4: image tiles are cards too. The heading is D7
+    // text: a heading, else bold text, else the link's own words, else the
+    // image's alt text. The image is optional (never forced).
+    $img = $imgs->length ? $imgs->item(0) : NULL;
+    $alt = $img ? $clean((string) $img->getAttribute('alt')) : '';
+    if (preg_match('/\.(jpe?g|png|gif|webp)$/i', $alt)) {
+      $alt = '';
+    }
+    $strong = NULL;
+    foreach (['strong', 'b'] as $t) {
+      if (!$heading && $el->getElementsByTagName($t)->length === 1) {
+        $strong = $el->getElementsByTagName($t)->item(0);
+      }
+    }
+    $heading_text = $heading ? $clean($heading->textContent) : ($strong ? $clean($strong->textContent) : (!$generic($label) ? $label : $alt));
+    if (!$heading && !$img) {
+      // Without an image, only a real heading makes a card (not a stray link).
+      return NULL;
+    }
+    $rest = $el->textContent;
+    foreach (array_filter([$heading ?? $strong, $a]) as $n) {
+      $rest = str_replace($n->textContent, '', $rest);
+    }
+    $text = $clean($rest);
+    if ($heading_text === '' || mb_strlen($text) > 300) {
       return NULL;
     }
     return [
-      'heading' => $clean($heading->textContent),
+      'heading' => $heading_text,
       'text' => $text,
       'href' => (string) $a->getAttribute('href'),
-      'title' => preg_match('/^(link|more|read more|learn more|click here|here)?$/i', $label) ? 'Learn more' : $label,
+      'title' => $generic($label) ? 'Learn more' : $label,
+      'img' => $img ? ['src' => (string) $img->getAttribute('src'), 'alt' => $alt] : NULL,
     ];
   }
 
@@ -1667,7 +2033,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * View block (views_basic) params for a D7 list: post_list or event_list.
    */
-  public static function viewParams(string $kind, string $filter = '', string $mode = '', string $period = ''): string {
+  public static function viewParams(string $kind, string $filter = '', string $mode = '', string $period = '', int $limit = 0): string {
     $event = $kind === 'event_list';
     $people = $kind === 'profiles';
     return json_encode([
@@ -1692,8 +2058,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       'custom_vocab_included_terms' => NULL,
       'operator' => '+',
       'sort_by' => $people ? 'field_last_name:ASC' : ($event ? 'field_event_date:DESC' : 'field_publish_date:DESC'),
-      'display' => $people ? 'all' : 'pager',
-      'limit' => 10,
+      'display' => $people ? 'all' : ($limit ? 'limit' : 'pager'),
+      'limit' => $limit ?: 10,
       'offset' => 0,
       'show_current_entity' => 0,
       'pinned_to_top' => 0,

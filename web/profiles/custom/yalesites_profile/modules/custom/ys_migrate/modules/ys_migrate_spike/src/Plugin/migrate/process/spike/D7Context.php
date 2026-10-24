@@ -957,6 +957,37 @@ final class D7Context {
     return mb_strlen($t) <= 120 ? $t : '';
   }
 
+  /**
+   * A D7 list block's own "more" link on the live page ("More news", "View
+   * calendar"), as ['href' => ..., 'text' => ...], or NULL.
+   */
+  public static function moreLink(int $nid, string $css_id): ?array {
+    $html = self::$liveHtml[$nid] ?? NULL;
+    if (!$html) {
+      return NULL;
+    }
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?>' . $html);
+    $el = $doc->getElementById($css_id);
+    return $el ? self::moreLinkIn($el) : NULL;
+  }
+
+  /**
+   * The "more" link inside a D7 views block element.
+   */
+  public static function moreLinkIn(\DOMElement $el): ?array {
+    $last = NULL;
+    foreach ($el->getElementsByTagName('a') as $a) {
+      $parent = $a->parentNode;
+      $cls = ($parent instanceof \DOMElement ? (string) $parent->getAttribute('class') : '') . ' ' . (string) $a->getAttribute('class');
+      $text = trim(preg_replace('/\s+/u', ' ', $a->textContent), " \u{00a0}");
+      if (str_contains($cls, 'more-link') || preg_match('/^(more|view all|see all|all)\b/i', $text)) {
+        $last = ['href' => (string) $a->getAttribute('href'), 'text' => rtrim($text, '. ')];
+      }
+    }
+    return $last && $last['href'] !== '' && $last['text'] !== '' ? $last : NULL;
+  }
+
   public static function blockCssId(string $module, string $delta): string {
     return 'block-' . strtolower(preg_replace('/[^a-zA-Z0-9]+/', '-', "$module-$delta"));
   }
