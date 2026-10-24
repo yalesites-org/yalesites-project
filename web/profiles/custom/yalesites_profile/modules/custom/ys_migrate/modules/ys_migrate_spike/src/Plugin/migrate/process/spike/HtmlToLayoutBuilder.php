@@ -133,6 +133,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $html = D7Context::withoutPhp($html);
     }
     $bundle = $this->configuration['bundle'] ?? 'page';
+    // Day board (Michael, 2026-10-24): D7 post fields with no YaleSites home
+    // are labeled lines, author at the top and the rest at the bottom.
+    if (!empty($this->configuration['extra_fields'])) {
+      $extra = $row->getDestinationProperty('_extra') ?: [];
+      $html = ($extra['top'] ?? '') . $html . ($extra['bottom'] ?? '');
+    }
     // Board ruling (POC round 2): the Yale D7 template's sample pages are demo
     // content, not the site's. 21 of 46 corpus sites still publish them.
     if ($bundle === 'page' && self::isTemplateSample($html)) {

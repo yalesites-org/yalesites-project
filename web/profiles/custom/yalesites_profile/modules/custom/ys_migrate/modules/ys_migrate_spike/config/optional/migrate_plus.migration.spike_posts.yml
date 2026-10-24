@@ -30,11 +30,28 @@ process:
   'field_teaser_text/format': constants/basic_html
   _created_date: { plugin: format_date, source: created, from_format: U, to_format: 'Y-m-d H:i:s' }
   field_publish_date:
-    - { plugin: null_coalesce, source: ['field_date/0/value', '@_created_date'] }
+    # Day board check (environment-review): D7's byline showed the article's
+    # own publication date, not the date the node was created.
+    - { plugin: null_coalesce, source: ['field_date/0/value', 'field_publication_date/0/value', '@_created_date'] }
     - { plugin: substr, start: 0, length: 10 }
   'field_external_source/uri': 'field_link_to_external_story/0/url'
   # Board (round 3, reimaginingchurch): the D7 byline ("By Max Sklar").
   field_author: 'field_author/0/value'
+  # Day board (Michael, 2026-10-24): D7 fields shown on the post with no
+  # YaleSites field become labeled lines in the body, and D7 topic tags become
+  # post tags (environment-review: author, citation, image credit, tags).
+  _extra:
+    plugin: spike_extra_fields
+    source: [nid, type]
+    skip: [field_date, field_author, field_link_to_external_story, field_teaser_text, field_summary]
+  field_tags:
+    - { plugin: get, source: '@_extra/tags' }
+    - { plugin: skip_on_empty, method: process }
+    - plugin: entity_generate
+      entity_type: taxonomy_term
+      bundle_key: vid
+      bundle: tags
+      value_key: name
   # Teaser image: the D7 node's first image field, whatever it's called
   # (news image, featured image...). Round 5: Reflections had none.
   field_teaser_media:
@@ -46,6 +63,7 @@ process:
     file_dest_dir: d7
     bundle: post
     lead_image: auto
+    extra_fields: true
 destination:
   plugin: entity:node
   default_bundle: post

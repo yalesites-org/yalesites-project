@@ -1,0 +1,146 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\ys_migrate_spike\Plugin\migrate\process\spike;
+
+use Drupal\migrate\Attribute\MigrateProcess;
+use Drupal\migrate\MigrateExecutableInterface;
+use Drupal\migrate\ProcessPluginBase;
+use Drupal\migrate\Row;
+
+/**
+ * SPIKE (day board 2026-10-24): D7 post fields with no YaleSites home.
+ *
+ * Michael: fields D7 shows on a post that no YaleSites post field holds come
+ * over as labeled lines in the body (an author line at the top, the rest at
+ * the bottom), and D7 topic tags become post tags (environment-review's
+ * articles: author, citation with its DOI link, image credit, story tags).
+ * Labels are D7's own, and only when D7 showed them (no-new-content rule).
+ *
+ * Returns ['top' => html, 'bottom' => html, 'tags' => [names]].
+ *
+ * @code
+ * _extra:
+ *   plugin: spike_extra_fields
+ *   source: [nid, type]
+ *   skip: [field_date, field_author, field_link_to_external_story]
+ * @endcode
+ */
+#[MigrateProcess(id: 'spike_extra_fields')]
+class ExtraFields extends ProcessPluginBase {
+
+  /**
+   * Field types that read as a line of text.
+   */
+  private const TEXT_TYPES = ['text', 'text_long', 'text_with_summary', 'link_field', 'email'];
+
+  /**
+   * {@inheritdoc}
+   */
+  public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property) {
+    [$nid, $type] = array_pad((array) $value, 2, '');
+    $out = ['top' => '', 'bottom' => '', 'tags' => []];
+    try {
+      $db = D7Context::db();
+      $instances = $db->query("SELECT i.field_name, i.data, c.type FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+        WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0", [':b' => (string) $type])->fetchAll();
+    }
+    catch (\Exception) {
+      return $out;
+    }
+    $skip = array_merge(['body'], (array) ($this->configuration['skip'] ?? []));
+    $fields = [];
+    foreach ($instances as $i) {
+      $data = @unserialize((string) $i->data, ['allowed_classes' => FALSE]) ?: [];
+      if (in_array($i->field_name, $skip, TRUE) || !FieldShown::shown($data)) {
+        continue;
+      }
+      if ($i->type !== 'taxonomy_term_reference' && !in_array($i->type, self::TEXT_TYPES, TRUE)) {
+        continue;
+      }
+      $fields[] = [
+        'name' => $i->field_name,
+        'type' => $i->type,
+        'label' => ($data['display']['default']['label'] ?? 'above') === 'hidden' ? '' : trim((string) ($data['label'] ?? '')),
+        'weight' => (int) ($data['display']['default']['weight'] ?? 0),
+      ];
+    }
+    usort($fields, static fn($a, $b) => $a['weight'] <=> $b['weight']);
+    foreach ($fields as $f) {
+      try {
+        $values = self::values($f, (int) $nid);
+      }
+      catch (\Exception) {
+        continue;
+      }
+      if (!$values) {
+        continue;
+      }
+      if ($f['type'] === 'taxonomy_term_reference') {
+        // An author kept as a term (environment-review's authorslug) is the
+        // byline, not a topic.
+        if (!self::isByline($f)) {
+          array_push($out['tags'], ...$values);
+          continue;
+        }
+        $values = array_map(static fn($v) => htmlspecialchars($v, ENT_NOQUOTES), $values);
+      }
+      $out[self::isByline($f) ? 'top' : 'bottom'] .= self::line($f['label'], $values);
+    }
+    $out['tags'] = array_values(array_unique($out['tags']));
+    return $out;
+  }
+
+  /**
+   * The field's shown values on the node: plain text, a link, or term names.
+   */
+  private static function values(array $f, int $nid): array {
+    $db = D7Context::db();
+    $table = 'field_data_' . $f['name'];
+    $n = $f['name'];
+    if ($f['type'] === 'taxonomy_term_reference') {
+      $names = $db->query("SELECT t.name FROM {{$table}} d JOIN {taxonomy_term_data} t ON t.tid = d.{$n}_tid
+        WHERE d.entity_type = 'node' AND d.entity_id = :n AND d.deleted = 0 ORDER BY d.delta", [':n' => $nid])->fetchCol();
+      return array_values(array_filter(array_map(static fn($t) => trim(preg_replace('/[\s\x{00a0}]+/u', ' ', (string) $t)), $names)));
+    }
+    if ($f['type'] === 'link_field') {
+      $rows = $db->query("SELECT {$n}_url AS url, {$n}_title AS title FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchAll();
+      return array_values(array_filter(array_map(static function ($r) {
+        $url = trim((string) $r->url);
+        if ($url === '') {
+          return '';
+        }
+        $title = trim((string) $r->title) !== '' ? (string) $r->title : $url;
+        return '<a href="' . htmlspecialchars($url, ENT_QUOTES) . '">' . htmlspecialchars($title, ENT_NOQUOTES) . '</a>';
+      }, $rows)));
+    }
+    $col = $f['type'] === 'email' ? "{$n}_email" : "{$n}_value";
+    $vals = $db->query("SELECT $col FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol();
+    return array_values(array_filter(array_map(static fn($v) => self::inline((string) $v), $vals), static fn($v) => $v !== ''));
+  }
+
+  /**
+   * A field value as inline HTML: links and emphasis kept, blocks flattened.
+   */
+  public static function inline(string $html): string {
+    $html = preg_replace('#<(br|/p|/div|/li)\b[^>]*>#i', ' ', $html);
+    $html = strip_tags($html, '<a><em><i><strong><b>');
+    return trim(preg_replace('/\s+/u', ' ', $html));
+  }
+
+  /**
+   * One labeled line: "<strong>Label:</strong> value; value".
+   */
+  public static function line(string $label, array $values): string {
+    return '<p>' . ($label !== '' ? '<strong>' . htmlspecialchars(rtrim($label, ': '), ENT_NOQUOTES) . ':</strong> ' : '') . implode('; ', $values) . '</p>';
+  }
+
+  /**
+   * An author or byline field goes at the top of the post.
+   */
+  public static function isByline(array $f): bool {
+    return (bool) preg_match('/author|byline|writer/i', $f['name'] . ' ' . $f['label']);
+  }
+
+}

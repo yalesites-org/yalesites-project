@@ -7,6 +7,7 @@ use Drupal\migrate\MigrateExecutableInterface;
 use Drupal\migrate\Row;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Location;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExtraFields;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\FieldShown;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\FrontOnly;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
@@ -566,6 +567,19 @@ class HoldoutTest extends UnitTestCase {
     $this->assertNull(HtmlToLayoutBuilder::calloutItems('CitySCOPE uncut 2021', $body));
     $this->assertNull(HtmlToLayoutBuilder::calloutItems('Talks', '<a href="https://vimeo.com/123456">Talk</a>'));
     $this->assertCount(1, HtmlToLayoutBuilder::calloutItems('Watch', '<a href="https://www.youtube.com/@yalelab">Our channel</a>'));
+  }
+
+  /**
+   * Day board (environment-review): D7 post fields become labeled lines.
+   */
+  public function testExtraFieldLines(): void {
+    $this->assertSame('<p><strong>Image credit:</strong> NASA</p>', ExtraFields::line('Image credit', ['NASA']));
+    // A hidden D7 label stays hidden: no label is invented.
+    $this->assertSame('<p>By Jane Doe</p>', ExtraFields::line('', ['By Jane Doe']));
+    $this->assertSame('<p><strong>Citation:</strong> A; B</p>', ExtraFields::line('Citation:', ['A', 'B']));
+    $this->assertSame('Smith et al. <a href="https://doi.org/1">Original Paper</a> 2019', ExtraFields::inline('<p>Smith et al. <a href="https://doi.org/1">Original Paper</a></p><div>2019</div>'));
+    $this->assertTrue(ExtraFields::isByline(['name' => 'field_authorslug', 'label' => 'Author']));
+    $this->assertFalse(ExtraFields::isByline(['name' => 'field_image_credit', 'label' => 'Image credit']));
   }
 
 }
