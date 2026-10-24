@@ -694,6 +694,10 @@ if ($phase === 'post') {
       continue;
     }
     $field = $am[1];
+    // Day round 16 (yalesite448): a view can point at a deleted field.
+    if (!$d7->schema()->tableExists("field_data_$field") || !$d7->schema()->fieldExists("field_data_$field", "{$field}_target_id")) {
+      continue;
+    }
     $heading = $pb->title !== '' && $pb->title !== '<none>' ? (string) $pb->title : (string) ($opts['title'] ?? '');
     $limit = (int) ($opts['pager']['options']['items_per_page'] ?? 0) ?: 10;
     $date = $d7->schema()->tableExists('field_data_field_publication_date') ? 'field_publication_date' : ($d7->schema()->tableExists('field_data_field_publication_year') ? 'field_publication_year' : '');
