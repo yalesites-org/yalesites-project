@@ -38,9 +38,10 @@ process:
   weight: weight
   expanded: expanded
   enabled: { plugin: default_value, default_value: 1 }
-  # A link under a hidden or deleted D7 parent: D7 never showed it, so it
-  # stays out (round 4). Checked in D7's own menu table.
-  _visible: { plugin: spike_menu_parent_visible, source: plid }
+  # A link D7 never showed stays out: under a hidden or deleted parent
+  # (round 4), or pointing at a path with no route or an unpublished page,
+  # itself or through a parent (holdout). Checked in D7's own tables.
+  _visible: { plugin: spike_menu_parent_visible, source: mlid }
   parent:
     plugin: menu_link_parent
     source: [plid, '@menu_name']

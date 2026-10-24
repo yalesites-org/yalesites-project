@@ -128,23 +128,97 @@ final class D7Context {
    * @return array
    *   ['above' => rows, 'below' => rows, 'other' => rows that aren't custom blocks].
    */
-  public static function contentBlocksOn(int $nid, string $type, bool $is_front): array {
+  public static function contentBlocksOn(int $nid, string $type, bool $is_front, bool $live = FALSE): array {
     $theme = (string) self::variable('theme_default');
-    $main = self::db()->query("SELECT weight FROM {block} WHERE theme = :t AND module = 'system' AND delta = 'main'", [':t' => $theme])->fetchField();
+    $db = self::db();
+    $main = $db->query("SELECT weight FROM {block} WHERE theme = :t AND module = 'system' AND delta = 'main'", [':t' => $theme])->fetchField();
     $out = ['above' => [], 'below' => [], 'other' => []];
-    $regions = array_merge(self::ABOVE_REGIONS, ['content'], self::BELOW_REGIONS);
-    foreach (self::blocksOn($nid, $type, $regions, $is_front) as $b) {
+    $body_regions = array_merge(self::ABOVE_REGIONS, ['content'], self::BELOW_REGIONS);
+    // Holdout: where the live D7 page draws each block, around the body.
+    // Region names don't say it (science's theme draws "preface" under it).
+    $html = $live && self::liveBlockIds($nid) !== NULL ? (self::$liveHtml[$nid] ?? NULL) : NULL;
+    foreach (self::blocksOn($nid, $type, array_unique(array_merge($body_regions, self::HEADER_REGIONS)), $is_front) as $b) {
       if ($b->module === 'system' || $b->module === 'sharethis') {
         continue;
       }
+      if (!in_array($b->region, $body_regions, TRUE)) {
+        // Holdout (titleix cards): a block D7 shows only on the front page,
+        // in a header region, is homepage content. Slideshows and single
+        // images there have their own rules (homepageSlides, headerImageBlocks).
+        if (!$is_front || (int) $b->visibility !== 1 || !self::matchPath([], (string) $b->pages, TRUE)) {
+          continue;
+        }
+        if ($b->module === 'panels_mini') {
+          foreach (self::miniPanelBlocks((string) $b->delta) as $delta) {
+            $out['above'][] = (object) ['module' => 'block', 'delta' => $delta, 'title' => '', 'region' => $b->region, 'weight' => $b->weight, 'pos' => self::livePosition($html, self::blockCssId('panels_mini', (string) $b->delta))];
+          }
+          continue;
+        }
+        if ($b->module !== 'block' || self::isImageOnly((string) $b->delta)) {
+          continue;
+        }
+      }
+      $b->pos = self::livePosition($html, self::blockCssId((string) $b->module, (string) $b->delta));
+      $main_pos = self::livePosition($html, 'block-system-main');
       if ($b->module !== 'block') {
+        $b->side = $b->pos !== NULL && $main_pos !== NULL ? ($b->pos < $main_pos ? 'above' : 'below') : NULL;
         $out['other'][] = $b;
         continue;
       }
-      $above = in_array($b->region, self::ABOVE_REGIONS, TRUE) || ($b->region === 'content' && (int) $b->weight < (int) $main);
+      $above = $b->pos !== NULL && $main_pos !== NULL ? $b->pos < $main_pos
+        : (!in_array($b->region, $body_regions, TRUE) || in_array($b->region, self::ABOVE_REGIONS, TRUE) || ($b->region === 'content' && (int) $b->weight < (int) $main));
       $out[$above ? 'above' : 'below'][] = $b;
     }
+    // In the live page's order when it's known.
+    foreach (['above', 'below', 'other'] as $k) {
+      usort($out[$k], static fn ($a, $b) => ($a->pos ?? PHP_INT_MAX) <=> ($b->pos ?? PHP_INT_MAX));
+    }
     return $out;
+  }
+
+  /**
+   * Where element id $css_id starts in the live page, or NULL.
+   */
+  public static function livePosition(?string $html, string $css_id): ?int {
+    if ($html === NULL) {
+      return NULL;
+    }
+    $pos = strpos($html, 'id="' . $css_id . '"');
+    return $pos === FALSE ? NULL : $pos;
+  }
+
+  /**
+   * The custom block deltas a D7 mini panel shows, in pane order.
+   */
+  public static function miniPanelBlocks(string $name): array {
+    $db = self::db();
+    if (!$db->schema()->tableExists('panels_mini') || !$db->schema()->tableExists('panels_pane')) {
+      return [];
+    }
+    $did = $db->query('SELECT did FROM {panels_mini} WHERE name = :n', [':n' => $name])->fetchField();
+    if (!$did) {
+      return [];
+    }
+    $subtypes = $db->query("SELECT subtype FROM {panels_pane} WHERE did = :d AND type = 'block' AND shown = 1 ORDER BY panel, position", [':d' => $did])->fetchCol();
+    $out = [];
+    foreach ($subtypes as $s) {
+      if (preg_match('/^block-(\d+)$/', (string) $s, $m)) {
+        $out[] = $m[1];
+      }
+    }
+    return $out;
+  }
+
+  /**
+   * TRUE when a custom block is just one image (a header banner).
+   */
+  public static function isImageOnly(string $bid): bool {
+    $custom = self::customBlock($bid);
+    if (!$custom) {
+      return FALSE;
+    }
+    $text = trim(html_entity_decode(strip_tags((string) $custom->body)), " \t\n\r\0\x0B\u{00a0}");
+    return $text === '' && preg_match_all('/<img\b/i', (string) $custom->body) === 1;
   }
 
   /**
@@ -155,33 +229,84 @@ final class D7Context {
   }
 
   /**
-   * The published homepage slides (rotating_feature), in the D7 view's order.
+   * The Yale D7 homepage slideshows: the views block, its slide content type,
+   * and the slide's image, caption and link fields (first one that exists).
    *
-   * The Yale D7 view sorts by created, oldest first.
+   * Holdout test: 8 of 13 homepages lost their hero. Only rotating_feature was
+   * known; rotating_header_image (6 sites, newest first),
+   * yale_rotating_feature and the "Feature" view of rotating_feature were not.
+   */
+  public const SLIDESHOWS = [
+    ['deltas' => ['rotating_feature-%', 'Feature-%'], 'type' => 'rotating_feature', 'image' => ['field_feature_image', 'field_feature_background_image'], 'caption' => ['field_caption'], 'link' => ['field_related_story_url', 'field_related_content_url'], 'order' => 'ASC'],
+    ['deltas' => ['yale_rotating_feature-%'], 'type' => 'yale_rotating_feature', 'image' => ['field_yrf_feature_image'], 'caption' => ['field_yrf_caption'], 'link' => ['field_yrf_related_story_url'], 'order' => 'ASC'],
+    ['deltas' => ['rotating_header_image-%'], 'type' => 'rotating_header_image', 'image' => ['field_header_image'], 'caption' => [], 'link' => [], 'order' => 'DESC'],
+  ];
+
+  /**
+   * Which slideshow a D7 views block delta is, or NULL.
+   */
+  public static function slideshowFor(string $delta): ?array {
+    foreach (self::SLIDESHOWS as $show) {
+      foreach ($show['deltas'] as $pattern) {
+        if (preg_match('#^' . str_replace('%', '.*', preg_quote($pattern, '#')) . '$#', $delta)) {
+          return $show;
+        }
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * The published slides of the first slideshow the D7 front page shows.
+   *
+   * In the D7 view's order (rotating_header_image: newest first, the others
+   * oldest first). A slideshow placed on the front page with no published
+   * slides shows nothing, so the next one counts (infantandchild had both).
    *
    * @return array[]
-   *   Each: title, fid, link.
+   *   Each: title, fid, link, caption.
    */
-  public static function homepageSlides(): array {
+  public static function homepageSlides(int $nid = 0, string $type = 'page'): array {
     $db = self::db();
-    if (!$db->schema()->tableExists('field_data_field_feature_image')) {
-      return [];
+    $theme = (string) self::variable('theme_default');
+    if ($nid) {
+      $regions = $db->query('SELECT DISTINCT region FROM {block} WHERE theme = :t AND status = 1', [':t' => $theme])->fetchCol();
+      $blocks = $regions ? self::blocksOn($nid, $type, $regions, TRUE) : [];
     }
-    // Only when the slideshow block is actually placed in the live theme.
-    $placed = $db->query("SELECT COUNT(*) FROM {block} WHERE theme = :t AND status = 1 AND module = 'views' AND delta LIKE 'rotating_feature%'",
-      [':t' => (string) self::variable('theme_default')])->fetchField();
-    if (!$placed) {
-      return [];
+    else {
+      $blocks = $db->query("SELECT module, delta FROM {block} WHERE theme = :t AND status = 1 AND module = 'views'", [':t' => $theme])->fetchAll();
     }
-    $link = $db->schema()->tableExists('field_data_field_related_story_url')
-      ? 'LEFT JOIN {field_data_field_related_story_url} u ON u.entity_id = n.nid AND u.entity_type = \'node\'' : '';
-    $link_col = $link ? 'u.field_related_story_url_url' : 'NULL';
-    $cap = $db->schema()->tableExists('field_data_field_caption')
-      ? 'LEFT JOIN {field_data_field_caption} c ON c.entity_id = n.nid AND c.entity_type = \'node\'' : '';
-    $cap_col = $cap ? 'c.field_caption_value' : 'NULL';
-    return $db->query("SELECT n.title, f.field_feature_image_fid AS fid, $link_col AS link, $cap_col AS caption FROM {node} n
-      JOIN {field_data_field_feature_image} f ON f.entity_id = n.nid AND f.entity_type = 'node'
-      $link $cap WHERE n.type = 'rotating_feature' AND n.status = 1 ORDER BY n.created ASC")->fetchAll(\PDO::FETCH_ASSOC);
+    $first = static function (array $fields) use ($db): ?string {
+      foreach ($fields as $f) {
+        if ($db->schema()->tableExists("field_data_$f")) {
+          return $f;
+        }
+      }
+      return NULL;
+    };
+    foreach ($blocks as $b) {
+      if ($b->module !== 'views' || !($show = self::slideshowFor((string) $b->delta)) || !($image = $first($show['image']))) {
+        continue;
+      }
+      $join = $cols = '';
+      foreach (['caption' => '_value', 'link' => '_url'] as $key => $suffix) {
+        if ($f = $first($show[$key])) {
+          $join .= " LEFT JOIN {field_data_$f} $key ON $key.entity_id = n.nid AND $key.entity_type = 'node'";
+          $cols .= ", $key.$f$suffix AS $key";
+        }
+        else {
+          $cols .= ", NULL AS $key";
+        }
+      }
+      $slides = $db->query("SELECT n.title, f.{$image}_fid AS fid$cols FROM {node} n
+        JOIN {field_data_$image} f ON f.entity_id = n.nid AND f.entity_type = 'node' AND f.delta = 0
+        $join WHERE n.type = :type AND n.status = 1 ORDER BY n.created {$show['order']}, n.nid {$show['order']}",
+        [':type' => $show['type']])->fetchAll(\PDO::FETCH_ASSOC);
+      if ($slides) {
+        return $slides;
+      }
+    }
+    return [];
   }
 
   /**

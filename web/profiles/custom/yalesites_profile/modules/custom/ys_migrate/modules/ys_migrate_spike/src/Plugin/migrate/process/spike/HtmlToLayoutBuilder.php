@@ -150,7 +150,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (!empty($this->configuration['contact'])) {
       $html .= self::contactLine($row->getSourceProperty('field_contact_name')[0] ?? [], (string) ($row->getSourceProperty('field_email')[0]['email'] ?? ''), (string) ($row->getSourceProperty('field_phone')[0]['value'] ?? ''));
     }
-    $banner = $is_front && $bundle === 'page' ? $this->homepageBanner() : NULL;
+    $banner = $is_front && $bundle === 'page' ? $this->homepageBanner((int) $nid, $type) : NULL;
     $header_reusable = [];
     if ($nid !== '' && $bundle === 'page') {
       foreach (D7Context::headerImageBlocks((int) $nid, $type, $is_front) as $hb) {
@@ -510,12 +510,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
   private function withContentBlocks(string $html, int $nid, string $type, string $bundle, bool $is_front): string {
     try {
-      $around = D7Context::contentBlocksOn($nid, $type, $is_front);
+      $around = D7Context::contentBlocksOn($nid, $type, $is_front, $bundle === 'page');
     }
     catch (\Exception) {
       return $html;
     }
-    $markers = ['above' => '', 'below' => ''];
+    // Holdout: lists and custom blocks interleave in the live page's order.
+    $markers = ['above' => [], 'below' => []];
     $live = $bundle === 'page' ? D7Context::liveBlockIds($nid) : NULL;
     $placed = [];
     foreach ($around['other'] as $b) {
@@ -531,8 +532,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       if ($kind) {
         $placed[$kind] = TRUE;
         $title = trim((string) $b->title);
-        $markers[$b->region === 'content' || in_array($b->region, D7Context::BELOW_REGIONS, TRUE) ? 'below' : 'above']
-          .= '<p>[[spike:' . $kind . ':' . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES)) . ']]</p>';
+        $markers[$b->side ?? ($b->region === 'content' || in_array($b->region, D7Context::BELOW_REGIONS, TRUE) ? 'below' : 'above')][]
+          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:' . $kind . ':' . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES)) . ']]</p>'];
         continue;
       }
       // Chat board ruling (round 4): a D7 list of a custom type that the live
@@ -551,15 +552,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             $imgs .= '<img src="' . htmlspecialchars($img['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($img['alt'], ENT_QUOTES) . '">';
           }
           $chunk .= $imgs !== '' ? "<div>$imgs</div>" : '';
-          $markers[in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below'] .= $chunk;
+          $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][] = [$b->pos ?? PHP_INT_MAX, $chunk];
           $this->report("D7 list of a custom type came over as its videos and images: " . ($title ?: $b->delta));
           continue;
         }
       }
       $this->report("Block beside the body not carried over ({$b->module}): " . (trim((string) $b->title) ?: $b->delta));
     }
-    $render = function (array $rows) use ($bundle): string {
-      $out = '';
+    $render = function (array $rows, array $extra) use ($bundle): string {
+      $out = [];
       foreach ($rows as $b) {
         $custom = D7Context::customBlock((string) $b->delta);
         if (!$custom) {
@@ -570,11 +571,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $this->report("Block beside the body not carried over (a $bundle): block " . ($title ?: $custom->info));
           continue;
         }
-        $out .= ($title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . $custom->body;
+        $out[] = [$b->pos ?? PHP_INT_MAX, ($title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . $custom->body];
       }
-      return $out;
+      // Stable: equal positions (no live page) keep custom blocks first.
+      $out = array_merge($out, $extra);
+      $i = 0;
+      $keyed = array_map(static function ($c) use (&$i) {
+        return [$c[0], $i++, $c[1]];
+      }, $out);
+      usort($keyed, static fn ($a, $b) => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
+      return implode('', array_column($keyed, 2));
     };
-    return $render($around['above']) . $markers['above'] . $html . $render($around['below']) . $markers['below'];
+    return $render($around['above'], $markers['above']) . $html . $render($around['below'], $markers['below']);
   }
 
   /**
@@ -634,9 +642,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * A YaleSites banner holds one image: the first slide (the D7 view's order)
    * comes over, the rest are reported.
    */
-  private function homepageBanner(): ?BlockContentInterface {
+  private function homepageBanner(int $nid = 0, string $type = 'page'): ?BlockContentInterface {
     try {
-      $slides = D7Context::homepageSlides();
+      $slides = D7Context::homepageSlides($nid, $type);
     }
     catch (\Exception) {
       return NULL;
@@ -654,7 +662,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $media_id = \Drupal::database()->query("SELECT destid1 FROM {{$map}} WHERE sourceid1 = :f", [':f' => $slide['fid']])->fetchField();
     }
     if (!$media_id) {
-      $this->report('Homepage banner image was not among the migrated media');
+      $caption = trim(strip_tags((string) ($slide['caption'] ?? '')));
+      $this->report('Homepage banner image was not among the migrated media' . ($caption !== '' ? ": its caption text was not carried over (\"" . mb_substr($caption, 0, 80) . '")' : ''));
       return NULL;
     }
     // D7 slides show the image (and a caption when there is one), not the
