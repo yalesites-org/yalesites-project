@@ -14,6 +14,7 @@ use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\LinkUri;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ListLabel;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\MenuParentVisible;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PersonName;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ResourceAuthors;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\SmartDate;
 
 /**
@@ -266,7 +267,7 @@ class HoldoutTest extends UnitTestCase {
    */
   public function testImageMediaType(): void {
     $this->assertFalse(HtmlToLayoutBuilder::imageMediaType('public://d7/images/SACNAS.svg'));
-    $this->assertFalse(HtmlToLayoutBuilder::imageMediaType('public://d7/scan.bmp'));
+    $this->assertTrue(HtmlToLayoutBuilder::imageMediaType('public://d7/images/Rot2.BMP', 'image/bmp'));
     $this->assertTrue(HtmlToLayoutBuilder::imageMediaType('public://d7/group photo.JPG'));
     $this->assertTrue(HtmlToLayoutBuilder::imageMediaType('public://d7/a.webp'));
     $this->assertTrue(HtmlToLayoutBuilder::imageMediaType('public://d7/images/Unknown', 'image/jpeg'));
@@ -327,14 +328,83 @@ class HoldoutTest extends UnitTestCase {
    * Kgsa: the D7 "File Attachments" files come over as links under the body.
    */
   public function testAttachmentsHtml(): void {
-    $html = D7Context::attachmentsHtml(['label' => 'File Attachments', 'files' => [
+    $html = D7Context::attachmentsHtml([
+      'label' => 'File Attachments',
+      'files' => [
       ['uri' => 'public://smilegate_recruitinfo_2016.pdf', 'description' => ''],
       ['uri' => 'public://docs/a b.pdf', 'description' => 'Flyer'],
-    ]]);
+      ],
+    ]);
     $this->assertStringContainsString('<h2>File Attachments</h2>', $html);
     $this->assertStringContainsString('<a href="/sites/default/files/smilegate_recruitinfo_2016.pdf">smilegate_recruitinfo_2016.pdf</a>', $html);
     $this->assertStringContainsString('href="/sites/default/files/docs/a%20b.pdf">Flyer</a>', $html);
     $this->assertSame('', D7Context::attachmentsHtml([]));
+  }
+
+  /**
+   * Board 2026-10-24: D7 authors split into names, in both D7 styles.
+   */
+  public function testAuthorNames(): void {
+    $this->assertSame([['Catherine', 'Zou']], ResourceAuthors::names('Catherine Zou'));
+    $this->assertSame([['Ana', 'Crnkovic'], ['Dieter', 'Söll'], ['Noah', 'Reynolds']], ResourceAuthors::names('Ana Crnkovic, Dieter Söll and Noah Reynolds'));
+    $this->assertSame([['T.', 'Mukai'], ['O.', 'Vargas-Rodriguez'], ['D.', 'Söll']], ResourceAuthors::names('Mukai, T., Vargas-Rodriguez, O. and Söll, D.'));
+    $this->assertSame([['Richard', 'Betzel']], ResourceAuthors::names('Richard Betzel, et al.'));
+    $this->assertSame([], ResourceAuthors::names(''));
+  }
+
+  /**
+   * Board 2026-10-24: a name matching a profile is affiliated, else not.
+   */
+  public function testAuthorAssign(): void {
+    $profiles = [12 => ['Dieter', 'Soll'], 15 => ['Noah', 'Reynolds']];
+    $out = ResourceAuthors::assign([['D.', 'Söll'], ['Catherine', 'Zou'], ['Noah', 'Reynolds']], $profiles);
+    $this->assertSame([12, 15], $out['affiliated']);
+    $this->assertSame([['first' => 'Catherine', 'second' => 'Zou']], $out['nonaffiliated']);
+    // A different first initial is a different person.
+    $this->assertSame([], ResourceAuthors::assign([['K.', 'Reynolds']], $profiles)['affiliated']);
+  }
+
+  /**
+   * Board 2026-10-24: a D7 event speaker is a "Speaker:" line on top.
+   */
+  public function testSpeakerHtml(): void {
+    $this->assertSame('<p><strong>Speaker:</strong> Richard Baraniuk, Rice</p>', D7Context::speakerHtml(['Richard Baraniuk, Rice']));
+    $this->assertSame('<p><strong>Speakers:</strong> A; B &amp; C</p>', D7Context::speakerHtml(['A', 'B & C']));
+    $this->assertSame('', D7Context::speakerHtml([]));
+  }
+
+  /**
+   * Board 2026-10-24: millerlab's 1600x875 header photo is a photo, not a logo.
+   */
+  public function testImageShape(): void {
+    $this->assertSame('banner', D7Context::imageShape(978, 300));
+    $this->assertSame('photo', D7Context::imageShape(1600, 875));
+    // As live D7 draws them: millerlab's photo whole, iedl's cropped to a strip.
+    $this->assertSame('photo', D7Context::shownShape(978, 535));
+    $this->assertSame('banner', D7Context::shownShape(1284, 450));
+    $this->assertSame('photo', D7Context::shownShape(480, 172));
+    $this->assertNull(D7Context::shownShape(363, 43));
+    $this->assertNull(D7Context::imageShape(220, 60));
+  }
+
+  /**
+   * Board 2026-10-24: Title IX's four homepage cards become Custom Cards.
+   */
+  public function testHomepageCards(): void {
+    $card = static fn($h, $t, $href) => "<h2 class=\"pane-title\">$h</h2> <p>$t&nbsp;</p> <p class=\"more-link\"><a href=\"$href\">LINK</a></p>";
+    $out = HtmlToLayoutBuilder::cardGroups([
+      [10, $card('Access Support', 'Learn about options', '/assistance-and-support'), 'cards_mini_panel'],
+      [10, $card('Make a Report', 'Explore options for reporting a concern', '/reporting-options'), 'cards_mini_panel'],
+      [20, '<p>Intro text</p>', NULL],
+    ]);
+    $this->assertCount(2, $out);
+    $parts = HtmlToLayoutBuilder::splitHtml($out[0][1]);
+    $this->assertSame('cards', $parts[0]['type']);
+    $this->assertCount(2, $parts[0]['cards']);
+    $this->assertSame(['heading' => 'Make a Report', 'text' => 'Explore options for reporting a concern', 'href' => '/reporting-options', 'title' => 'Learn more'], $parts[0]['cards'][1]);
+    // Blocks that aren't all cards stay as they were.
+    $mixed = HtmlToLayoutBuilder::cardGroups([[1, '<p>Just text</p>', 'm'], [2, $card('A', 'b', '/c'), 'm']]);
+    $this->assertSame('<p>Just text</p>', $mixed[0][1]);
   }
 
 }

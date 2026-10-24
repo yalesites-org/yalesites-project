@@ -150,7 +150,7 @@ final class D7Context {
         }
         if ($b->module === 'panels_mini') {
           foreach (self::miniPanelBlocks((string) $b->delta) as $delta) {
-            $out['above'][] = (object) ['module' => 'block', 'delta' => $delta, 'title' => '', 'region' => $b->region, 'weight' => $b->weight, 'pos' => self::livePosition($html, self::blockCssId('panels_mini', (string) $b->delta))];
+            $out['above'][] = (object) ['module' => 'block', 'delta' => $delta, 'title' => '', 'region' => $b->region, 'weight' => $b->weight, 'pos' => self::livePosition($html, self::blockCssId('panels_mini', (string) $b->delta)), 'mini' => (string) $b->delta];
           }
           continue;
         }
@@ -166,7 +166,7 @@ final class D7Context {
         $above = $b->pos !== NULL && $main_pos !== NULL ? $b->pos < $main_pos
           : (in_array($b->region, self::ABOVE_REGIONS, TRUE) || ($b->region === 'content' && (int) $b->weight < (int) $main));
         foreach (self::miniPanelBlocks((string) $b->delta) as $i => $delta) {
-          $out[$above ? 'above' : 'below'][] = (object) ['module' => 'block', 'delta' => $delta, 'title' => '', 'region' => $b->region, 'weight' => $b->weight, 'pos' => $b->pos !== NULL ? $b->pos + $i : NULL];
+          $out[$above ? 'above' : 'below'][] = (object) ['module' => 'block', 'delta' => $delta, 'title' => '', 'region' => $b->region, 'weight' => $b->weight, 'pos' => $b->pos !== NULL ? $b->pos + $i : NULL, 'mini' => (string) $b->delta];
         }
         continue;
       }
@@ -220,7 +220,48 @@ final class D7Context {
   }
 
   /**
-   * TRUE when a D7 image is banner sized (or its size can't be read).
+   * A staged D7 image's shape (see imageShape); "banner" when it can't be read.
+   */
+  public static function stagedImageShape(string $src): ?string {
+    // Board 2026-10-24: how big live D7 draws it decides (the probe measures
+    // the homepage). The file's size can't tell a photo D7 shows whole
+    // (millerlab, 978x535) from one its theme crops to a strip (iedl, 1284x450).
+    $name = rawurldecode(basename((string) parse_url($src, PHP_URL_PATH)));
+    $shown = \Drupal::state()->get('ys_migrate_spike.shown_sizes', [])[$name] ?? NULL;
+    if ($shown) {
+      return self::shownShape((int) $shown[0], (int) $shown[1]);
+    }
+    // Not on the homepage: the round 1 rule (banner sized, or size unknown).
+    return self::stagedImageIsBanner($src) ? 'banner' : NULL;
+  }
+
+  /**
+   * The shape of an image as live D7 draws it.
+   *
+   * Under 80px tall or 300px wide is a logo or icon (englishinstitute's partner
+   * logo, 363x43, stays out); 600px+ wide and twice as wide as tall is a banner
+   * (iedl, 1284x450); anything else is a photo D7 shows whole (millerlab,
+   * 978x535; englishinstitute's 480x172 campus photo).
+   */
+  public static function shownShape(int $width, int $height): ?string {
+    if ($height < 80 || $width < 300) {
+      return NULL;
+    }
+    return $width >= 600 && $width >= 2 * $height ? 'banner' : 'photo';
+  }
+
+  /**
+   * "banner" (spans the page), "photo" (wide, not banner shaped) or NULL (a logo).
+   */
+  public static function imageShape(int $width, int $height, int $min = 700): ?string {
+    if ($width < $min || $height <= 0) {
+      return NULL;
+    }
+    return $width >= 2 * $height ? 'banner' : 'photo';
+  }
+
+  /**
+   * TRUE when the staged D7 image is banner sized (or its size is unknown).
    */
   public static function stagedImageIsBanner(string $src): bool {
     $name = rawurldecode(basename((string) parse_url($src, PHP_URL_PATH)));
@@ -284,6 +325,56 @@ final class D7Context {
       }
     }
     return $items;
+  }
+
+  /**
+   * Whether D7's user display shows a field (FALSE when its display is hidden).
+   */
+  public static function userFieldShown(string $field): bool {
+    $data = self::db()->query("SELECT data FROM {field_config_instance} WHERE field_name = :f AND entity_type = 'user' AND deleted = 0", [':f' => $field])->fetchField();
+    return $data !== FALSE && FieldShown::shown(@unserialize((string) $data, ['allowed_classes' => FALSE]) ?: []);
+  }
+
+  /**
+   * A D7 managed file's URI, or ''.
+   */
+  public static function fileUri(int $fid): string {
+    return (string) self::db()->query('SELECT uri FROM {file_managed} WHERE fid = :f', [':f' => $fid])->fetchField();
+  }
+
+  /**
+   * A D7 event's speaker values: text fields labeled "Speaker" (any site).
+   *
+   * Applied.math calls it field_event_amath_speaker, csec "Speaker/Affiliation".
+   */
+  public static function speakers(int $nid): array {
+    $db = self::db();
+    $out = [];
+    $q = $db->query("SELECT i.field_name, i.data FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+      WHERE i.entity_type = 'node' AND i.bundle = 'event' AND i.deleted = 0 AND c.type IN ('text', 'text_long')");
+    foreach ($q as $r) {
+      $data = @unserialize((string) $r->data, ['allowed_classes' => FALSE]) ?: [];
+      if (!preg_match('/speaker/i', (string) ($data['label'] ?? '')) || ($data['display']['default']['type'] ?? '') === 'hidden') {
+        continue;
+      }
+      $f = $r->field_name;
+      foreach ($db->query("SELECT {$f}_value FROM {field_data_$f} WHERE entity_type = 'node' AND entity_id = :n ORDER BY delta", [':n' => $nid])->fetchCol() as $v) {
+        if (trim(strip_tags((string) $v)) !== '') {
+          $out[] = trim(strip_tags((string) $v));
+        }
+      }
+    }
+    return $out;
+  }
+
+  /**
+   * Speakers as one "Speaker:" line.
+   */
+  public static function speakerHtml(array $speakers): string {
+    if (!$speakers) {
+      return '';
+    }
+    return '<p><strong>Speaker' . (count($speakers) > 1 ? 's' : '') . ':</strong> ' . htmlspecialchars(implode('; ', $speakers), ENT_NOQUOTES) . '</p>';
   }
 
   /**
@@ -826,10 +917,13 @@ final class D7Context {
       $text = trim(html_entity_decode(strip_tags((string) $custom->body)), " \t\n\r\0\x0B\u{00a0}");
       // Round 1 (englishinstitute): a partner logo in the header is not a
       // banner. Only an image wide enough to span the D7 page counts.
+      // Board 2026-10-24 (Michael): a header photo that isn't banner shaped
+      // (millerlab's group photo) is shown whole, the way D7 showed it.
       $imgs = self::shownImages((string) $custom->body);
-      if ($text === '' && count($imgs) === 1 && self::stagedImageIsBanner($imgs[0][1])) {
+      $shape = $text === '' && count($imgs) === 1 ? self::stagedImageShape($imgs[0][1]) : NULL;
+      if ($shape) {
         preg_match('/\balt="([^"]*)"/i', $imgs[0][0], $alt);
-        $out[] = ['bid' => (string) $b->delta, 'src' => $imgs[0][1], 'alt' => $alt[1] ?? '', 'info' => (string) $custom->info];
+        $out[] = ['bid' => (string) $b->delta, 'src' => $imgs[0][1], 'alt' => $alt[1] ?? '', 'info' => (string) $custom->info, 'shape' => $shape];
       }
     }
     return $out;
