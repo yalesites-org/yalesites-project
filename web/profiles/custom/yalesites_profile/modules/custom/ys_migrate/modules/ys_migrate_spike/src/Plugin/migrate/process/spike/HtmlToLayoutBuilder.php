@@ -520,7 +520,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $live = $bundle === 'page' ? D7Context::liveBlockIds($nid) : NULL;
     $placed = [];
     foreach ($around['other'] as $b) {
-      $kind = $b->module === 'views' && $bundle === 'page' ? D7Context::listBlockFor((string) $b->delta) : NULL;
+      $kind = $b->module === 'views' && $bundle === 'page' ? D7Context::listKindFor((string) $b->delta) : NULL;
       // Board (round 3, reimaginingchurch): a list placed on the page but
       // empty there (D7 showed nothing) doesn't come over.
       if ($kind && $live !== NULL && !in_array(D7Context::blockCssId('views', (string) $b->delta), $live, TRUE)) {
@@ -669,7 +669,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // D7 slides show the image (and a caption when there is one), not the
     // node title.
     $fields = ['field_media' => ['target_id' => $media_id]];
-    $caption = trim(strip_tags((string) ($slide['caption'] ?? '')));
+    // Round 1 (world-toolkit): entities decoded, so no literal "&nbsp;".
+    $caption = trim(html_entity_decode(strip_tags((string) ($slide['caption'] ?? '')), ENT_QUOTES | ENT_HTML5), " \t\n\r\0\x0B\u{00a0}");
     if ($caption !== '') {
       $caption = htmlspecialchars($caption, ENT_NOQUOTES);
       $text = $slide['link'] ? '<p><a href="' . htmlspecialchars((string) $slide['link'], ENT_QUOTES) . "\">$caption</a></p>" : "<p>$caption</p>";

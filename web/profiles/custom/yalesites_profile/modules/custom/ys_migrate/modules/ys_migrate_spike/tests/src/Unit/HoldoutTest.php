@@ -4,7 +4,9 @@ namespace Drupal\Tests\ys_migrate_spike\Unit;
 
 use Drupal\Tests\UnitTestCase;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Location;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\MenuParentVisible;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\SmartDate;
 
 /**
  * Fixtures from the holdout test: 13 sites the rules never saw (2026-10-23).
@@ -89,6 +91,61 @@ class HoldoutTest extends UnitTestCase {
   public function testFrontOnlyPages(): void {
     $this->assertTrue(D7Context::matchPath([], "<front>\ntest", TRUE));
     $this->assertFalse(D7Context::matchPath([], "node/464", TRUE));
+  }
+
+  /**
+   * Cbic: the banner is the slide live D7 shows first, not the newest.
+   */
+  public function testSlideLiveShowsFirstLeads(): void {
+    $html = '<div id="block-views-rotating-header-image-block"><img src="/sites/default/files/styles/adaptive/public/img_0156.jpg?itok=x"></div>';
+    $this->assertSame('img_0156.jpg', D7Context::firstImageIn($html, 'block-views-rotating-header-image-block'));
+    $slides = [['uri' => 'public://cbic_banner3.png'], ['uri' => 'public://img_0156.jpg']];
+    $this->assertSame('public://img_0156.jpg', D7Context::slideFirst($slides, 'img_0156.jpg')[0]['uri']);
+    $this->assertSame($slides, D7Context::slideFirst($slides, NULL));
+    $bg = '<div id="block-views-feature-block"><span style="background-image: url(\'/files/group%20photo.jpg\')"></span></div>';
+    $this->assertSame('group photo.jpg', D7Context::firstImageIn($bg, 'block-views-feature-block'));
+  }
+
+  /**
+   * World-toolkit: the "news" view's block listed policy pages, not news.
+   */
+  public function testListKindNeedsMatchingTypes(): void {
+    $this->assertFalse(D7Context::kindMatchesTypes('post_list', ['guidance_and_policies_list']));
+    $this->assertTrue(D7Context::kindMatchesTypes('post_list', ['news']));
+    $this->assertTrue(D7Context::kindMatchesTypes('post_list', []));
+    $this->assertTrue(D7Context::kindMatchesTypes('event_list', ['event']));
+  }
+
+  /**
+   * Jst.chem: a "user" timezone field stores UTC; "none" is Yale wall-clock.
+   */
+  public function testDateFieldStoredZone(): void {
+    $this->assertSame('UTC', SmartDate::storedZone(['tz_handling' => 'user', 'timezone_db' => 'UTC'], 'America/New_York'));
+    $this->assertSame('America/New_York', SmartDate::storedZone(['tz_handling' => 'none', 'timezone_db' => ''], 'America/New_York'));
+    $this->assertSame('America/New_York', SmartDate::storedZone([], 'America/New_York'));
+  }
+
+  /**
+   * Yalewell: D7 stored "false" in an empty address line and hid it.
+   */
+  public function testLocationDropsFalse(): void {
+    $loc = [
+      'name' => 'Silliman College (SM)',
+      'street' => '505 College Street',
+      'additional' => 'false',
+      'city' => 'New Haven',
+      'province' => 'CT',
+    ];
+    $this->assertSame('Silliman College (SM), 505 College Street, New Haven, CT', D7Location::line($loc));
+  }
+
+  /**
+   * Englishinstitute: a header logo is not a banner; sharecenter's is.
+   */
+  public function testBannerSized(): void {
+    $this->assertFalse(D7Context::bannerSized(220, 60));
+    $this->assertTrue(D7Context::bannerSized(978, 300));
+    $this->assertFalse(D7Context::bannerSized(800, 600));
   }
 
 }

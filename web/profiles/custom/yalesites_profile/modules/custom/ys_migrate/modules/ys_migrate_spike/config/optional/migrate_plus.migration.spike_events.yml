@@ -23,7 +23,7 @@ process:
   # Round 5: D7's summary, or the start of the body like D7 listings showed.
   'field_teaser_text/value': { plugin: spike_teaser_text, source: ['body/0/summary', 'body/0/value'] }
   'field_teaser_text/format': constants/basic_html
-  field_event_date: { plugin: spike_smartdate, source: 'field_event_time/0', timezone: America/New_York }
+  field_event_date: { plugin: spike_smartdate, source: 'field_event_time/0', field: field_event_time, timezone: America/New_York }
   'field_event_location_details/value': { plugin: spike_d7_location, source: 'field_location/0/lid' }
   'field_event_location_details/format': constants/basic_html
   # D7 events have no format field; nearly all are in person. Flagged in the run report.
