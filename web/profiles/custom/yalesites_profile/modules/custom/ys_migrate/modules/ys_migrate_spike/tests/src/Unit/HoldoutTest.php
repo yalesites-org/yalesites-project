@@ -323,4 +323,18 @@ class HoldoutTest extends UnitTestCase {
     $this->assertSame([[]], HtmlToLayoutBuilder::sizedChunks([]));
   }
 
+  /**
+   * Kgsa: the D7 "File Attachments" files come over as links under the body.
+   */
+  public function testAttachmentsHtml(): void {
+    $html = D7Context::attachmentsHtml(['label' => 'File Attachments', 'files' => [
+      ['uri' => 'public://smilegate_recruitinfo_2016.pdf', 'description' => ''],
+      ['uri' => 'public://docs/a b.pdf', 'description' => 'Flyer'],
+    ]]);
+    $this->assertStringContainsString('<h2>File Attachments</h2>', $html);
+    $this->assertStringContainsString('<a href="/sites/default/files/smilegate_recruitinfo_2016.pdf">smilegate_recruitinfo_2016.pdf</a>', $html);
+    $this->assertStringContainsString('href="/sites/default/files/docs/a%20b.pdf">Flyer</a>', $html);
+    $this->assertSame('', D7Context::attachmentsHtml([]));
+  }
+
 }
