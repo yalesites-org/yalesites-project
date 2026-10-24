@@ -125,6 +125,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property): array {
     $this->executable = $migrate_executable;
     $html = (string) $value;
+    // Day round 15: a body in the PHP code format showed its code's output.
+    if (str_contains($html, '<?php')) {
+      $this->report('D7 body ran PHP code; only its plain HTML came over');
+      $html = D7Context::withoutPhp($html);
+    }
     $bundle = $this->configuration['bundle'] ?? 'page';
     // Board ruling (POC round 2): the Yale D7 template's sample pages are demo
     // content, not the site's. 21 of 46 corpus sites still publish them.
@@ -644,6 +649,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $custom = D7Context::customBlock((string) $b->delta);
         if (!$custom) {
           continue;
+        }
+        if (!empty($custom->php)) {
+          $this->report('D7 block ran PHP code; only its plain HTML came over: ' . $custom->info);
+          if (trim(strip_tags((string) $custom->body)) === '') {
+            continue;
+          }
         }
         $title = trim((string) $b->title);
         if ($bundle !== 'page') {
