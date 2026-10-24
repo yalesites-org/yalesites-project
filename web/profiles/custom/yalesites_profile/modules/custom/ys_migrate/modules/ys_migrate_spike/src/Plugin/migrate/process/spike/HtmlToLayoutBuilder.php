@@ -332,6 +332,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $markers = '';
     if ($plan['kind'] === 'people') {
       $terms = [];
+      // Day round 14 (english's DEI committee, environment-review's advisory
+      // board): with several people pages, a one-group page's directory showed
+      // every current person on the site. Its people also get an affiliation
+      // named after the page, and its directory shows only that.
+      $page_tid = 0;
+      $groups = array_unique(array_map(static fn($e) => $e['affiliation'] ?? 'Current', $plan['entries']));
+      $people_pages = count(array_filter(self::listPlan(), static fn($p) => ($p['kind'] ?? '') === 'people'));
+      $name = trim(html_entity_decode(strip_tags($title)));
+      if ($people_pages > 1 && count($groups) === 1 && $name !== '') {
+        $page_tid = $this->term('affiliation', mb_substr($name, 0, 255));
+      }
       foreach ($plan['entries'] as $e) {
         $aff = $e['affiliation'] ?? 'Current';
         $terms[$aff] ??= $this->term('affiliation', $aff);
@@ -345,7 +356,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           'field_position' => (string) ($e['title'] ?? ''),
           'field_email' => $e['email'] ?? NULL,
           'field_telephone' => $e['phone'] ?? NULL,
-          'field_affiliation' => [['target_id' => $terms[$aff]]],
+          'field_affiliation' => array_merge([['target_id' => $terms[$aff]]], $page_tid ? [['target_id' => $page_tid]] : []),
           'status' => 1,
           'moderation_state' => 'published',
           'uid' => 1,
@@ -365,7 +376,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $group = array_filter($plan['entries'], static fn($e) => ($e['affiliation'] ?? 'Current') === $aff);
           $photos = count(array_filter($group, static fn($e) => !empty($e['photo'])));
           $mode = $photos >= 0.5 * count($group) ? 'card' : 'list_item';
-          $markers .= '<p>[[spike:profiles:' . $terms[$aff] . ':' . $mode . '|' . (count($terms) > 1 ? $heading : '') . ']]</p>';
+          $markers .= '<p>[[spike:profiles:' . ($page_tid ?: $terms[$aff]) . ':' . $mode . '|' . (count($terms) > 1 ? $heading : '') . ']]</p>';
         }
       }
       $this->report(sprintf('People list page: %d profiles created (%s)', count($plan['entries']), implode(', ', array_keys($terms))));

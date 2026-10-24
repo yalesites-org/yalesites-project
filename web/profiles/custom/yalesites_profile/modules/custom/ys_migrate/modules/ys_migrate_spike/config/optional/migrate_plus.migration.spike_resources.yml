@@ -32,12 +32,13 @@ process:
   # field_year / field_journal / field_link_to_external_story.
   _year:
     # Day round 12 (wgss): a third set keeps the year in a date field.
-    - { plugin: null_coalesce, source: ['field_year_of_publication/0/value', 'field_year/0/value', 'field_publication_year/0/value'] }
+    - { plugin: null_coalesce, source: ['field_year_of_publication/0/value', 'field_year/0/value', 'field_publication_year/0/value', 'field_publication_date/0/value'] }
     - { plugin: skip_on_empty, method: process }
     - { plugin: substr, start: 0, length: 4 }
-  _journal: { plugin: null_coalesce, source: ['field_name_of_the_journal/0/value', 'field_journal/0/value'] }
+  # Day round 14 (filmstudies, english): the book set names its publisher.
+  _journal: { plugin: null_coalesce, source: ['field_name_of_the_journal/0/value', 'field_journal/0/value', 'field_publisher/0/value', 'field_press_information/0/value'] }
   # Day round 12: greenchemistry's 'Link to publication', wgss's 'Publisher or Journal'.
-  _link: { plugin: null_coalesce, source: ['field_doi_link/0/url', 'field_link_to_external_story/0/url', 'field_link_to_publication/0/url', 'field_pub_external_link/0/url'] }
+  _link: { plugin: null_coalesce, source: ['field_doi_link/0/url', 'field_link_to_external_story/0/url', 'field_link_to_publication/0/url', 'field_pub_external_link/0/url', 'field_link_to_publisher/0/url'] }
   _issue: { plugin: null_coalesce, source: ['field_issue/0/value', 'field_issue_number/0/value'] }
   # No D7 year means no date: site_settings.php clears YaleSites' "now"
   # default after the migration (round 2 showed the migration date).
@@ -52,8 +53,9 @@ process:
   # migrated profile is an Affiliated Author, any other a Non-Affiliated one.
   # Day round 12: every author, not just the first (greenchemistry's authors
   # field holds one per value; wgss keeps co-authors in their own field).
-  _authors: { plugin: get, source: [field_authors, field_author, field_co_author_co_editor] }
-  field_authors: { plugin: spike_resource_authors, source: '@_authors', part: affiliated }
+  _authors: { plugin: get, source: [field_authors, field_author, field_co_author_co_editor, field_author_text] }
+  # Day round 14: a D7 'Professor' reference names a faculty author directly.
+  field_authors: { plugin: spike_resource_authors, source: '@_authors', part: affiliated, professor: field_professor }
   field_nonaffiliated_authors: { plugin: spike_resource_authors, source: '@_authors', part: nonaffiliated }
   _authors_text: { plugin: spike_resource_authors, source: '@_authors', part: text }
   'field_citation/value':
