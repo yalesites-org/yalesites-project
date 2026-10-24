@@ -19,10 +19,16 @@ use Drupal\migrate\Row;
  * end gets a one-hour duration; an all-day D7 event (00:00 to 00:00) stays a
  * full day.
  *
+ *
+ * Overnight round 1 (jst.chem): a D7 date field with any other tz_handling
+ * ("site", "user", "date") stores UTC (its timezone_db), so it's read there
+ * and shown in Yale time. jst.chem's 8:30am meeting came over at 12:30 PM.
+ *
  * @code
  * field_event_date:
  *   plugin: spike_smartdate
  *   source: field_event_time/0
+ *   field: field_event_time
  *   timezone: America/New_York
  * @endcode
  */
@@ -36,7 +42,18 @@ class SmartDate extends ProcessPluginBase {
     if (empty($value['value'])) {
       throw new MigrateSkipProcessException();
     }
-    $tz = new \DateTimeZone($this->configuration['timezone'] ?? 'America/New_York');
+    $shown = $this->configuration['timezone'] ?? 'America/New_York';
+    $settings = [];
+    if (!empty($this->configuration['field'])) {
+      try {
+        $data = D7Context::db()->query('SELECT data FROM {field_config} WHERE field_name = :f AND deleted = 0', [':f' => $this->configuration['field']])->fetchField();
+        $settings = (@unserialize((string) $data, ['allowed_classes' => FALSE]) ?: [])['settings'] ?? [];
+      }
+      catch (\Exception) {
+        $settings = [];
+      }
+    }
+    $tz = new \DateTimeZone(static::storedZone($settings, $shown));
     $start = (new \DateTime($value['value'], $tz))->getTimestamp();
     $end = !empty($value['value2']) ? (new \DateTime($value['value2'], $tz))->getTimestamp() : $start;
     if ($end <= $start) {
@@ -47,8 +64,24 @@ class SmartDate extends ProcessPluginBase {
       'end_value' => $end,
       'duration' => intdiv($end - $start, 60),
       'rrule' => NULL,
-      'timezone' => $this->configuration['timezone'] ?? 'America/New_York',
+      'timezone' => $shown,
     ];
+  }
+
+  /**
+   * The timezone a D7 date field's stored values are in.
+   *
+   * @param array $settings
+   *   The field's settings (tz_handling, timezone_db).
+   * @param string $shown
+   *   The site's timezone, for wall-clock ("none") fields.
+   */
+  public static function storedZone(array $settings, string $shown): string {
+    $handling = (string) ($settings['tz_handling'] ?? 'none');
+    if ($handling === 'none' || $handling === '') {
+      return $shown;
+    }
+    return (string) ($settings['timezone_db'] ?? '') ?: 'UTC';
   }
 
 }

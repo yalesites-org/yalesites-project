@@ -39,7 +39,18 @@ class D7Location extends ProcessPluginBase {
     if (!$loc) {
       return NULL;
     }
-    $parts = array_filter(array_map('trim', $loc), 'strlen');
+    return static::line($loc);
+  }
+
+  /**
+   * The location as one line, the way D7 shows it.
+   *
+   * Overnight round 1 (yalewell, yale-smithsonian): D7 stored the word
+   * "false" in empty address lines and doesn't show it.
+   */
+  public static function line(array $loc): ?string {
+    $junk = ['', 'false', 'true', 'null'];
+    $parts = array_filter(array_map('trim', array_map('strval', $loc)), static fn ($p) => !in_array(strtolower($p), $junk, TRUE));
     return $parts ? implode(', ', array_unique($parts)) : NULL;
   }
 

@@ -160,6 +160,16 @@ final class D7Context {
       }
       $b->pos = self::livePosition($html, self::blockCssId((string) $b->module, (string) $b->delta));
       $main_pos = self::livePosition($html, 'block-system-main');
+      // Round 1 (celebratewomen): a mini panel beside the body shows its
+      // custom blocks there, like it does in a header region.
+      if ($b->module === 'panels_mini') {
+        $above = $b->pos !== NULL && $main_pos !== NULL ? $b->pos < $main_pos
+          : (in_array($b->region, self::ABOVE_REGIONS, TRUE) || ($b->region === 'content' && (int) $b->weight < (int) $main));
+        foreach (self::miniPanelBlocks((string) $b->delta) as $i => $delta) {
+          $out[$above ? 'above' : 'below'][] = (object) ['module' => 'block', 'delta' => $delta, 'title' => '', 'region' => $b->region, 'weight' => $b->weight, 'pos' => $b->pos !== NULL ? $b->pos + $i : NULL];
+        }
+        continue;
+      }
       if ($b->module !== 'block') {
         $b->side = $b->pos !== NULL && $main_pos !== NULL ? ($b->pos < $main_pos ? 'above' : 'below') : NULL;
         $out['other'][] = $b;
@@ -210,6 +220,23 @@ final class D7Context {
   }
 
   /**
+   * TRUE when a D7 image is banner sized (or its size can't be read).
+   */
+  public static function stagedImageIsBanner(string $src): bool {
+    $name = rawurldecode(basename((string) parse_url($src, PHP_URL_PATH)));
+    $path = \Drupal::service('file_system')->realpath('public://d7_source/' . $name);
+    $size = $path && is_file($path) ? @getimagesize($path) : FALSE;
+    return !$size || self::bannerSized((int) $size[0], (int) $size[1]);
+  }
+
+  /**
+   * A banner spans the page: at least 700px wide and twice as wide as tall.
+   */
+  public static function bannerSized(int $width, int $height): bool {
+    return $width >= 700 && $height > 0 && $width >= 2 * $height;
+  }
+
+  /**
    * TRUE when a custom block is just one image (a header banner).
    */
   public static function isImageOnly(string $bid): bool {
@@ -241,6 +268,46 @@ final class D7Context {
     ['deltas' => ['yale_rotating_feature-%'], 'type' => 'yale_rotating_feature', 'image' => ['field_yrf_feature_image'], 'caption' => ['field_yrf_caption'], 'link' => ['field_yrf_related_story_url'], 'order' => 'ASC'],
     ['deltas' => ['rotating_header_image-%'], 'type' => 'rotating_header_image', 'image' => ['field_header_image'], 'caption' => [], 'link' => [], 'order' => 'DESC'],
   ];
+
+  /**
+   * Puts the slide whose file is $file (a basename) first; order otherwise kept.
+   */
+  public static function slideFirst(array $slides, ?string $file): array {
+    if ($file === NULL || $file === '') {
+      return $slides;
+    }
+    foreach ($slides as $i => $slide) {
+      if (rawurldecode(basename((string) ($slide['uri'] ?? ''))) === $file) {
+        unset($slides[$i]);
+        array_unshift($slides, $slide);
+        return array_values($slides);
+      }
+    }
+    return $slides;
+  }
+
+  /**
+   * The file name of the first image (img or CSS background) in a live block.
+   */
+  public static function liveFirstImage(int $nid, string $css_id): ?string {
+    self::liveBlockIds($nid);
+    return self::firstImageIn(self::$liveHtml[$nid] ?? NULL, $css_id);
+  }
+
+  /**
+   * The first image file name inside element $css_id of $html, or NULL.
+   */
+  public static function firstImageIn(?string $html, string $css_id): ?string {
+    if ($html === NULL || ($start = strpos($html, 'id="' . $css_id . '"')) === FALSE) {
+      return NULL;
+    }
+    $chunk = substr($html, $start, 60000);
+    if (!preg_match('#(?:<img\b[^>]*\bsrc="([^"]+)"|url\([\'"]?([^\'")]+))#i', $chunk, $m)) {
+      return NULL;
+    }
+    $src = html_entity_decode($m[1] !== '' ? $m[1] : $m[2]);
+    return rawurldecode(basename((string) parse_url($src, PHP_URL_PATH)));
+  }
 
   /**
    * Which slideshow a D7 views block delta is, or NULL.
@@ -298,12 +365,16 @@ final class D7Context {
           $cols .= ", NULL AS $key";
         }
       }
-      $slides = $db->query("SELECT n.title, f.{$image}_fid AS fid$cols FROM {node} n
+      $slides = $db->query("SELECT n.title, f.{$image}_fid AS fid, fm.uri$cols FROM {node} n
         JOIN {field_data_$image} f ON f.entity_id = n.nid AND f.entity_type = 'node' AND f.delta = 0
+        LEFT JOIN {file_managed} fm ON fm.fid = f.{$image}_fid
         $join WHERE n.type = :type AND n.status = 1 ORDER BY n.created {$show['order']}, n.nid {$show['order']}",
         [':type' => $show['type']])->fetchAll(\PDO::FETCH_ASSOC);
       if ($slides) {
-        return $slides;
+        // Round 1: the slide live D7 shows first leads (cbic's newest slide
+        // was a text logo; the page opened on an instrument photo).
+        $first = $nid ? self::liveFirstImage($nid, self::blockCssId('views', (string) $b->delta)) : NULL;
+        return self::slideFirst($slides, $first);
       }
     }
     return [];
@@ -366,6 +437,61 @@ final class D7Context {
    *
    * Queue ruling (POC round 2): news lists become Post Lists, event lists
    * Event Lists. "Reflections" and blogs migrate as posts.
+   */
+  public static function listKindFor(string $view_delta): ?string {
+    $kind = self::listBlockFor($view_delta);
+    if ($kind === NULL) {
+      return NULL;
+    }
+    try {
+      $types = self::viewDisplayTypes($view_delta);
+    }
+    catch (\Exception) {
+      return $kind;
+    }
+    return self::kindMatchesTypes($kind, $types) ? $kind : NULL;
+  }
+
+  /**
+   * TRUE unless the view's types are known and none fits the list kind.
+   */
+  public static function kindMatchesTypes(string $kind, array $types): bool {
+    if (!$types) {
+      return TRUE;
+    }
+    $re = $kind === 'post_list' ? '/news|blog|reflection|article|stor(y|ies)|post/' : '/event|calendar/';
+    foreach ($types as $t) {
+      if (preg_match($re, (string) $t)) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * The content types a D7 views block display filters on (its own filters,
+   * or the default display's), or [] when the view isn't in the database.
+   */
+  public static function viewDisplayTypes(string $view_delta): array {
+    [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
+    $db = self::db();
+    if (!$db->schema()->tableExists('views_display')) {
+      return [];
+    }
+    $rows = $db->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
+      [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    foreach ([$display, 'default'] as $id) {
+      $options = isset($rows[$id]) ? @unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) : NULL;
+      $value = $options['filters']['type']['value'] ?? NULL;
+      if (is_array($value) && $value) {
+        return array_values(array_map('strval', array_keys($value)));
+      }
+    }
+    return [];
+  }
+
+  /**
+   * The YaleSites list a D7 views block becomes, from its name only.
    */
   public static function listBlockFor(string $view_delta): ?string {
     $name = strtolower(explode('-', $view_delta)[0]);
@@ -559,7 +685,9 @@ final class D7Context {
         continue;
       }
       $text = trim(html_entity_decode(strip_tags((string) $custom->body)), " \t\n\r\0\x0B\u{00a0}");
-      if ($text === '' && preg_match_all('/<img\b[^>]*\bsrc="([^"]+)"[^>]*>/i', (string) $custom->body, $m) === 1) {
+      // Round 1 (englishinstitute): a partner logo in the header is not a
+      // banner. Only an image wide enough to span the D7 page counts.
+      if ($text === '' && preg_match_all('/<img\b[^>]*\bsrc="([^"]+)"[^>]*>/i', (string) $custom->body, $m) === 1 && self::stagedImageIsBanner(html_entity_decode($m[1][0]))) {
         preg_match('/\balt="([^"]*)"/i', $m[0][0], $alt);
         $out[] = ['bid' => (string) $b->delta, 'src' => html_entity_decode($m[1][0]), 'alt' => $alt[1] ?? '', 'info' => (string) $custom->info];
       }
