@@ -10,7 +10,11 @@ source:
 process:
   _type: { plugin: spike_type_map, source: type, bundle: post }
   langcode: constants/langcode
-  title: title
+  # Round 4 (ygdp): D7 titles can hold markup ("<i>alls</i>"); D7 drew it,
+  # YaleSites titles are plain text.
+  title:
+    - { plugin: callback, callable: strip_tags, source: title }
+    - { plugin: callback, callable: html_entity_decode }
   status: status
   created: created
   changed: changed

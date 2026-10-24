@@ -172,6 +172,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
 
+    // Round 4 (urbanization): D7's node-embed filter drew [[nid:103]] as the
+    // embedded node. The token never showed as text; it's reported instead.
+    $html = preg_replace_callback('/\[\[nid:(\d+)[^\]]*\]\]/', function ($m) {
+      $this->report("Embedded D7 node not carried over: [[nid:{$m[1]}]]");
+      return '';
+    }, $html);
     $parts = self::splitHtml($html, $this->destDir());
     // Board (POC round 2, konezny): the D7 news image showed on the page;
     // YaleSites posts only use the teaser image in listings, so it leads the body.
@@ -187,6 +193,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     elseif (!empty($this->configuration['lead_image'])) {
       $lead_fid = $row->get($this->configuration['lead_image']);
+    }
+    // Round 4 (urbanization): only when the D7 page shows that image; one site
+    // hid the field, and posts led with another person's photo.
+    if ($lead_fid && (\Drupal::state()->get('ys_migrate_spike.lead_shown', [])[$type] ?? TRUE) === FALSE) {
+      $lead_fid = NULL;
     }
     if ($lead_fid && ($media_id = $this->migratedMediaId((string) $lead_fid))) {
       $media = $this->entityTypeManager->getStorage('media')->load($media_id);
@@ -1117,6 +1128,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $src = $src ?: $source->getAttribute('src');
       }
       return [['type' => 'unsupported', 'tag' => $tag, 'detail' => 'self-hosted file ' . preg_replace('/#.*$/', '', (string) $src)]];
+    }
+    // Round 4 (ygdp): a <style> block in the body never showed as text on D7;
+    // unwrapping it printed raw CSS at the top of five pages.
+    if (in_array($tag, ['style', 'link', 'meta'], TRUE)) {
+      return [];
     }
     if (in_array($tag, self::UNSUPPORTED_TAGS, TRUE)) {
       return [[

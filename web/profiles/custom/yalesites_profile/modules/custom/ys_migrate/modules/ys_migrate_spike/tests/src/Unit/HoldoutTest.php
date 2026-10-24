@@ -196,4 +196,14 @@ class HoldoutTest extends UnitTestCase {
     $this->assertSame('', D7Context::faqHtml([]));
   }
 
+
+  /**
+   * Ygdp: a <style> block in the body is dropped, not printed as text.
+   */
+  public function testStyleBlockDropped(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<style>.tooltip { color: red; }</style><p>Example (1a)</p>');
+    $this->assertStringNotContainsString('tooltip', $parts[0]['html']);
+    $this->assertStringContainsString('Example (1a)', $parts[0]['html']);
+  }
+
 }

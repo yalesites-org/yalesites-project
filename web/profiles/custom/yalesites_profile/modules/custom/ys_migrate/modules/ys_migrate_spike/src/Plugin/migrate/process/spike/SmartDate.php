@@ -40,7 +40,13 @@ class SmartDate extends ProcessPluginBase {
    */
   public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property): array {
     // A list of D7 date items (round 2: every date of a multi-day event).
+    // Round 4 (yibs): only as many as the D7 field allows; a field cut back
+    // to one value keeps old extra values in its table, which D7 never shows.
     if (is_array($value) && array_is_list($value)) {
+      $limit = static::cardinality((string) ($this->configuration['field'] ?? ''));
+      if ($limit > 0) {
+        $value = array_slice($value, 0, $limit);
+      }
       $items = [];
       foreach ($value as $item) {
         if (is_array($item) && !empty($item['value'])) {
@@ -79,6 +85,21 @@ class SmartDate extends ProcessPluginBase {
       'rrule' => NULL,
       'timezone' => $shown,
     ];
+  }
+
+  /**
+   * How many values the D7 field allows (-1 for unlimited, 0 if unknown).
+   */
+  public static function cardinality(string $field): int {
+    if ($field === '') {
+      return 0;
+    }
+    try {
+      return (int) D7Context::db()->query('SELECT cardinality FROM {field_config} WHERE field_name = :f AND deleted = 0', [':f' => $field])->fetchField();
+    }
+    catch (\Exception) {
+      return 0;
+    }
   }
 
   /**
