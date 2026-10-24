@@ -321,6 +321,30 @@ if ($phase === 'post') {
     $out['notes'][] = "Yale-only on D7, kept behind the CAS login: /{$page['path']}";
   }
 
+  // --- Publications with no D7 year (round 3, forscherlab and epe): the
+  // migration leaves YaleSites' "now" default, so pages showed the date of the
+  // migration. D7 showed no date; neither does YaleSites.
+  if ($db->schema()->tableExists('migrate_map_spike_resources')) {
+    $years = [];
+    foreach (['field_year_of_publication', 'field_year'] as $f) {
+      if ($d7->schema()->tableExists("field_data_$f")) {
+        $years += array_flip($d7->query("SELECT entity_id FROM {field_data_$f} WHERE entity_type = 'node' AND {$f}_value IS NOT NULL AND {$f}_value <> ''")->fetchCol());
+      }
+    }
+    $cleared = 0;
+    foreach ($db->query('SELECT sourceid1, destid1 FROM {migrate_map_spike_resources} WHERE destid1 IS NOT NULL')->fetchAllKeyed() as $src => $dest) {
+      if (!isset($years[$src])) {
+        foreach (['node__field_publish_date', 'node_revision__field_publish_date'] as $t) {
+          $db->delete($t)->condition('entity_id', $dest)->execute();
+        }
+        $cleared++;
+      }
+    }
+    if ($cleared) {
+      $out['notes'][] = "$cleared publication(s) had no D7 year: no publish date shown.";
+    }
+  }
+
   // --- Image sizes (round 2, globalscholars): a 17000x11000 photo was too big
   // for the image toolkit, so its media had no width and the page using it
   // crashed. getimagesize() only reads the file header.

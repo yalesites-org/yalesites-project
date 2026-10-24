@@ -7,6 +7,7 @@ use Drupal\migrate\MigrateExecutableInterface;
 use Drupal\migrate\Row;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Location;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\MenuParentVisible;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\SmartDate;
 
@@ -167,6 +168,32 @@ class HoldoutTest extends UnitTestCase {
     $this->assertCount(3, $out);
     $this->assertSame(90, $out[1]['duration']);
     $this->assertSame(60, $out[2]['duration']);
+  }
+
+
+  /**
+   * Developers: code samples in <pre> keep their line breaks.
+   */
+  public function testPreKeepsLineBreaks(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml("<p>Run   this:</p><pre>curl \\\n  https://x.yale.edu/api</pre>");
+    $this->assertStringContainsString("<pre>curl \\\n  https://x.yale.edu/api</pre>", $parts[0]['html']);
+    $this->assertStringContainsString('<p>Run this:</p>', $parts[0]['html']);
+  }
+
+
+  /**
+   * Neuroscience: D7 FAQ field pairs become one Accordion block.
+   */
+  public function testFaqFieldBecomesAccordion(): void {
+    $html = D7Context::faqHtml([
+      ['q' => 'How do I join the major?', 'a' => '<p>Apply any time.</p>'],
+      ['q' => 'Which courses are required?', 'a' => 'NSCI 1600 and NSCI 3200.'],
+    ]);
+    $parts = HtmlToLayoutBuilder::splitHtml($html);
+    $this->assertSame('accordion', $parts[0]['type']);
+    $this->assertCount(2, $parts[0]['items']);
+    $this->assertSame('Which courses are required?', $parts[0]['items'][1]['heading']);
+    $this->assertSame('', D7Context::faqHtml([]));
   }
 
 }

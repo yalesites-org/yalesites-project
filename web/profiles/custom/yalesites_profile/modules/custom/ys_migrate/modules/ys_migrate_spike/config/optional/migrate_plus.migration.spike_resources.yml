@@ -23,30 +23,34 @@ process:
   # Round 5: D7's summary, or the start of the body like D7 listings showed.
   'field_teaser_text/value': { plugin: spike_teaser_text, source: ['body/0/summary', 'body/0/value'] }
   'field_teaser_text/format': constants/basic_html
+  # Round 3 (forscherlab): Yale D7 publications come in two field sets,
+  # field_year_of_publication / field_name_of_the_journal / field_doi_link and
+  # field_year / field_journal / field_link_to_external_story.
   _year:
-    - { plugin: skip_on_empty, source: 'field_year_of_publication/0/value', method: process }
+    - { plugin: null_coalesce, source: ['field_year_of_publication/0/value', 'field_year/0/value'] }
+    - { plugin: skip_on_empty, method: process }
     - { plugin: substr, start: 0, length: 4 }
-  # Round 2 (epe, englishinstitute): no D7 year means no date. Skipping left
-  # YaleSites' default ("now"), so pages showed the migration date.
-  _publish:
+  _journal: { plugin: null_coalesce, source: ['field_name_of_the_journal/0/value', 'field_journal/0/value'] }
+  _link: { plugin: null_coalesce, source: ['field_doi_link/0/url', 'field_link_to_external_story/0/url'] }
+  # No D7 year means no date: site_settings.php clears YaleSites' "now"
+  # default after the migration (round 2 showed the migration date).
+  field_publish_date:
     - { plugin: skip_on_empty, source: '@_year', method: process }
     - { plugin: concat, source: ['@_year', constants/jan1] }
-  field_publish_date:
-    plugin: null_coalesce
-    source: ['@_publish']
-    default_value: null
-  field_journal_publication_name: 'field_name_of_the_journal/0/value'
+  'field_external_source/uri':
+    - { plugin: skip_on_empty, source: '@_link', method: process }
+  field_journal_publication_name: '@_journal'
   field_journal_publication_issue: 'field_issue/0/value'
   'field_citation/value':
     plugin: spike_citation
     source:
       - 'field_authors/0/value'
       - '@_year'
-      - 'field_name_of_the_journal/0/value'
+      - '@_journal'
       - 'field_volume/0/value'
       - 'field_issue/0/value'
       - 'field_pages/0/value'
-      - 'field_doi_link/0/url'
+      - '@_link'
   'field_citation/format': constants/basic_html
   field_media: { plugin: migration_lookup, migration: spike_documents, source: 'field_upload_pdf/0/fid', no_stub: true }
   field_teaser_media: { plugin: migration_lookup, migration: spike_media, source: 'field_publication_image/0/fid', no_stub: true }
