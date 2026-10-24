@@ -147,6 +147,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($bundle === 'page' && $nid !== '' && ($plan = self::listPlan()[$nid] ?? NULL)) {
       $html = $this->listPage($plan, (string) $row->getSourceProperty('title'));
     }
+    // Board 2026-10-24 (Michael): a D7 event's speaker field becomes a
+    // "Speaker:" line at the top of the description, for now.
+    if ($nid !== '' && $bundle === 'event') {
+      try {
+        $html = D7Context::speakerHtml(D7Context::speakers((int) $nid)) . $html;
+      }
+      catch (\Exception) {
+      }
+    }
     // Round 3 (neuroscience): a D7 FAQ field (faqfield) under the body
     // becomes an Accordion block there.
     if ($nid !== '' && $bundle === 'page') {
@@ -170,6 +179,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $header_reusable = [];
     if ($nid !== '' && $bundle === 'page') {
       foreach (D7Context::headerImageBlocks((int) $nid, $type, $is_front) as $hb) {
+        // Board 2026-10-24 (millerlab): a header photo that isn't banner
+        // shaped is an Image block at the top of the page, shown whole.
+        if (($hb['shape'] ?? 'banner') === 'photo') {
+          $html = '<p><img src="' . htmlspecialchars($hb['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($hb['alt'], ENT_QUOTES) . '"></p>' . $html;
+          continue;
+        }
         // Chat board (round 4, sharecenter): the D7 header image spans the
         // page above the title. Only the Banner Section is full width, and it
         // can't hold reusable blocks, so every page gets its own image banner.
@@ -294,7 +309,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $last->set('field_padding_options', 'no_top');
       $last->save();
     }
-    return $bundle === 'page' ? $this->pageSections($content_sections, $is_front, $banner) : $this->bundleSections($bundle, $content_sections);
+    return $bundle === 'page' ? $this->pageSections($content_sections, $is_front, $banner) : $this->bundleSections($bundle, $content_sections, $bundle === 'profile' ? $this->profileButtons($row) : []);
   }
 
   /**
@@ -385,6 +400,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         if ($tid) {
           $fields['field_category'] = [['target_id' => $tid]];
         }
+        // Board 2026-10-24: the entry's authors are the resource's authors.
+        $authors = ResourceAuthors::forText((string) ($e['authors'] ?? ''));
+        $fields['field_authors'] = array_map(static fn($nid) => ['target_id' => $nid], $authors['affiliated']);
+        $fields['field_nonaffiliated_authors'] = $authors['nonaffiliated'];
         // One bad entry is reported, never fatal for the site (round 2).
         try {
           $node = $nodes->create($fields);
@@ -616,8 +635,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $this->report("Block beside the body not carried over (a $bundle): block " . ($title ?: $custom->info));
           continue;
         }
-        $out[] = [$b->pos ?? PHP_INT_MAX, ($title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . $custom->body];
+        $out[] = [$b->pos ?? PHP_INT_MAX, ($title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . $custom->body, $b->mini ?? NULL];
       }
+      $out = self::cardGroups($out);
       // Stable: equal positions (no live page) keep custom blocks first.
       $out = array_merge($out, $extra);
       $i = 0;
@@ -628,6 +648,44 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return implode('', array_column($keyed, 2));
     };
     return $render($around['above'], $markers['above']) . $html . $render($around['below'], $markers['below']);
+  }
+
+  /**
+   * Mini panel blocks that are all cards, as one cards group in place.
+   *
+   * @param array $out
+   *   Each [position, html, mini panel name or NULL], in order.
+   *
+   * @return array
+   *   Each [position, html].
+   */
+  public static function cardGroups(array $out): array {
+    $groups = [];
+    foreach ($out as $i => $o) {
+      if (!empty($o[2])) {
+        $groups[$o[2]][] = $i;
+      }
+    }
+    foreach ($groups as $idx) {
+      if (count($idx) < 2) {
+        continue;
+      }
+      $doc = new \DOMDocument();
+      $all = TRUE;
+      foreach ($idx as $i) {
+        @$doc->loadHTML('<?xml encoding="utf-8"?><div>' . $out[$i][1] . '</div>');
+        $all = $all && self::cardPiece($doc->getElementsByTagName('div')->item(0));
+      }
+      if (!$all) {
+        continue;
+      }
+      $first = array_shift($idx);
+      $out[$first][1] = '<div data-spike-cards="1">' . implode('', array_map(static fn($i) => '<div>' . $out[$i][1] . '</div>', [$first, ...$idx])) . '</div>';
+      foreach ($idx as $i) {
+        unset($out[$i]);
+      }
+    }
+    return array_values(array_map(static fn($o) => [$o[0], $o[1]], $out));
   }
 
   /**
@@ -858,6 +916,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             array_push($blocks, ...$this->blocksFor(['type' => 'image'] + $img, $in_columns));
           }
         }
+        break;
+
+      case 'cards':
+        $items = [];
+        foreach ($part['cards'] as $c) {
+          $items[] = $this->paragraph('custom_card', [
+            'field_heading' => ['value' => htmlspecialchars($c['heading'], ENT_NOQUOTES), 'format' => 'heading_html'],
+            'field_text' => ['value' => $c['text'] !== '' ? '<p>' . htmlspecialchars($c['text'], ENT_NOQUOTES) . '</p>' : '', 'format' => 'heading_html'],
+            'field_link' => ['uri' => self::linkUri($c['href']), 'title' => $c['title']],
+          ]);
+        }
+        $blocks[] = $this->block('custom_cards', 'Custom Cards', ['field_cards' => $items]);
         break;
 
       case 'link_grid':
@@ -1163,6 +1233,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     // Chat board ruling (round 4, stem-perl): two images side by side with no
     // text, fitting the page width, are one picture on D7: merge them.
+    // Board 2026-10-24 (Michael): D7 homepage cards (a mini panel of
+    // heading + line + link blocks, Title IX) become a Custom Cards block.
+    if ($tag === 'div' && $node->hasAttribute('data-spike-cards')) {
+      $cards = [];
+      foreach ($node->childNodes as $child) {
+        if ($child instanceof \DOMElement && ($card = self::cardPiece($child))) {
+          $cards[] = $card;
+        }
+      }
+      if ($cards) {
+        return [['type' => 'cards', 'cards' => $cards]];
+      }
+    }
     if (in_array($tag, ['p', 'div'], TRUE) && ($merged = self::mergedPiece($node))) {
       return [$merged];
     }
@@ -1349,6 +1432,39 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return NULL;
     }
     return ['type' => 'merged', 'images' => array_map(static fn($i) => ['src' => (string) $i->getAttribute('src'), 'alt' => trim((string) $i->getAttribute('alt'))], $imgs)];
+  }
+
+  /**
+   * One D7 card: a heading, an optional short line and exactly one link.
+   *
+   * The link label ("LINK" on Title IX) was never shown; the whole card was
+   * the link. A generic label becomes "Learn more".
+   */
+  public static function cardPiece(\DOMElement $el): ?array {
+    $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', html_entity_decode($t)), " \u{00a0}");
+    $heading = NULL;
+    foreach (['h2', 'h3', 'h4'] as $h) {
+      if ($el->getElementsByTagName($h)->length === 1) {
+        $heading = $el->getElementsByTagName($h)->item(0);
+        break;
+      }
+    }
+    $links = $el->getElementsByTagName('a');
+    if (!$heading || $links->length !== 1 || $el->getElementsByTagName('img')->length > 0) {
+      return NULL;
+    }
+    $a = $links->item(0);
+    $label = $clean($a->textContent);
+    $text = $clean(str_replace([$heading->textContent, $a->textContent], '', $el->textContent));
+    if ($clean($heading->textContent) === '' || mb_strlen($text) > 300) {
+      return NULL;
+    }
+    return [
+      'heading' => $clean($heading->textContent),
+      'text' => $text,
+      'href' => (string) $a->getAttribute('href'),
+      'title' => preg_match('/^(link|more|read more|learn more|click here|here)?$/i', $label) ? 'Learn more' : $label,
+    ];
   }
 
   private static function galleryPiece(\DOMElement $el): ?array {
@@ -2145,10 +2261,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * JPEG); else the extension.
    */
   public static function imageMediaType(string $uri, string $mime = ''): bool {
+    // Only SVG (and non-images) are kept out: SVG broke the render, while
+    // BMP and GIF came over and showed before (dimitrovalab's Rot2.BMP).
     if ($mime !== '' && $mime !== 'application/octet-stream') {
-      return in_array($mime, ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], TRUE);
+      return str_starts_with($mime, 'image/') && !str_contains($mime, 'svg');
     }
-    return (bool) preg_match('#\.(png|jpe?g|gif|webp)$#i', parse_url($uri, PHP_URL_PATH) ?: $uri);
+    return (bool) preg_match('#\.(png|jpe?g|gif|webp|bmp)$#i', parse_url($uri, PHP_URL_PATH) ?: $uri);
   }
 
   /**
@@ -2282,7 +2400,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * The first one-column content section fills the region "content" of the
    * default section labeled "Content Section"; any further sections follow it.
    */
-  private function bundleSections(string $bundle, array $content_sections): array {
+  private function bundleSections(string $bundle, array $content_sections, array $sidebar = []): array {
     $display = $this->entityTypeManager->getStorage('entity_view_display')->load("node.$bundle.default");
     $out = [];
     $placed = FALSE;
@@ -2298,6 +2416,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $first = $content_sections && $content_sections[0]['layout'] === 'layout_onecol' ? array_shift($content_sections) : NULL;
         foreach ($first ? $first['regions']['content'] : [] as $block) {
           $components[] = $this->inlineComponent('content', $block);
+        }
+        // Board 2026-10-24: blocks under the default sidebar blocks (a
+        // profile's contact info).
+        foreach ($sidebar as $block) {
+          $components[] = $this->inlineComponent('sidebar', $block);
         }
         $out[] = new Section($default['layout_id'], $default['layout_settings'], $components, $default['third_party_settings'] ?? []);
         foreach ($content_sections as $cs) {
@@ -2326,6 +2449,34 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return new Section($cs['layout'], ['label' => $cs['layout'] === 'layout_onecol' ? $label : 'Columns'], $components, ['layout_builder_lock' => ['lock' => []]]);
+  }
+
+  /**
+   * A profile's D7 Website and CV links as a button block for its sidebar.
+   *
+   * Board 2026-10-24 (Michael): profile websites go behind a button under
+   * the contact info in the right sidebar; the CV link the same way.
+   */
+  private function profileButtons(Row $row): array {
+    $links = [];
+    $web = trim((string) ($row->getSourceProperty('field_website')[0]['url'] ?? ''));
+    if ($web !== '' && D7Context::userFieldShown('field_website')) {
+      $links[] = ['uri' => self::linkUri(LinkUri::uri($web)), 'title' => 'Website'];
+    }
+    // Luogroup's CV is a link field (a Google Drive URL), not a file.
+    $cv_link = trim((string) ($row->getSourceProperty('field_cv')[0]['url'] ?? ''));
+    if ($cv_link !== '' && D7Context::userFieldShown('field_cv')) {
+      $links[] = ['uri' => self::linkUri(LinkUri::uri($cv_link)), 'title' => 'CV'];
+    }
+    $cv = (string) ($row->getSourceProperty('field_cv')[0]['fid'] ?? '');
+    $uri = $cv !== '' && D7Context::userFieldShown('field_cv') ? D7Context::fileUri((int) $cv) : '';
+    if (str_starts_with($uri, 'public://')) {
+      $rel = substr($uri, strlen('public://'));
+      if ($this->mediaFromStaged('public://' . $this->destDir() . '/' . $rel, 'document', 'field_media_file', '')) {
+        $links[] = ['uri' => 'internal:/sites/default/files/' . $this->destDir() . '/' . implode('/', array_map('rawurlencode', explode('/', $rel))), 'title' => 'CV'];
+      }
+    }
+    return $links ? [$this->block('button_link', 'Button Link', ['field_button_link' => $links])] : [];
   }
 
   /**

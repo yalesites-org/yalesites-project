@@ -92,6 +92,8 @@ if ($phase === 'pre') {
   // Round 4 (urbanization): per type, whether the full D7 page shows the image
   // field at all (FALSE when D7 hides it).
   \Drupal::state()->set('ys_migrate_spike.lead_shown', $probe['leadShown'] ?? []);
+  // Board 2026-10-24: image sizes as live D7 draws them on the homepage.
+  \Drupal::state()->set('ys_migrate_spike.shown_sizes', $probe['shownSizes'] ?? []);
   // Per-site overrides Michael approved (poc/overrides.json), passed in by the runner.
   \Drupal::state()->set('ys_migrate_spike.banner_heading', (string) ($probe['override']['banner_heading'] ?? ''));
 
@@ -331,6 +333,18 @@ if ($phase === 'post') {
     $node = $nid ? \Drupal::entityTypeManager()->getStorage('node')->load($nid) : NULL;
     if (!$node || !$node->hasField('field_login_required')) {
       $out['notes'][] = "Yale-only on D7, not migrated as a page: /{$page['path']}";
+      continue;
+    }
+    // Board 2026-10-24 (Michael): a page behind a D7 page password migrates
+    // unpublished for now, and the log lists each one for the site owner.
+    if (!empty($page['unpublish'])) {
+      $node->set('status', 0);
+      if ($node->hasField('moderation_state')) {
+        $node->set('moderation_state', 'draft');
+      }
+      $node->save();
+      $out['set']["unpublished:node/$nid"] = ['value' => TRUE, 'why' => "D7 /{$page['path']} is behind a page password"];
+      $out['notes'][] = "Password-protected on D7, migrated unpublished: /{$page['path']}";
       continue;
     }
     $node->set('field_login_required', 1)->save();

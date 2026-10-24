@@ -34,6 +34,15 @@ process:
   field_ticket_cost:
     - { plugin: skip_on_empty, source: 'field_admission/0/value', method: process }
     - { plugin: spike_list_label, field: field_admission }
+  # Board 2026-10-24 (Michael): D7 "Open to" becomes Event Audience terms,
+  # matched by name and added when none fits.
+  field_event_audience:
+    plugin: sub_process
+    source: field_open_to
+    process:
+      target_id:
+        - { plugin: spike_list_label, source: value, field: field_open_to }
+        - { plugin: entity_generate, entity_type: taxonomy_term, bundle_key: vid, bundle: event_audience, value_key: name }
   'field_event_cta/uri':
     - { plugin: skip_on_empty, source: 'field_link/0/url', method: process }
     - { plugin: spike_link_uri }

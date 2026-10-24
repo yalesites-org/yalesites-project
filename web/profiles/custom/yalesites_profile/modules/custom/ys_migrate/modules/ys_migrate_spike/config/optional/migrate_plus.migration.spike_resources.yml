@@ -45,6 +45,11 @@ process:
     - { plugin: skip_on_empty, source: '@_link', method: process }
   field_journal_publication_name: '@_journal'
   field_journal_publication_issue: 'field_issue/0/value'
+  # Board 2026-10-24 (Michael): authors are always authors. A name matching a
+  # migrated profile is an Affiliated Author, any other a Non-Affiliated one.
+  _authors: { plugin: null_coalesce, source: ['field_authors/0/value', 'field_author/0/value'] }
+  field_authors: { plugin: spike_resource_authors, source: '@_authors', part: affiliated }
+  field_nonaffiliated_authors: { plugin: spike_resource_authors, source: '@_authors', part: nonaffiliated }
   'field_citation/value':
     plugin: spike_citation
     source:
@@ -68,3 +73,4 @@ destination:
   default_bundle: resource
 migration_dependencies:
   required: [spike_media, spike_documents]
+  optional: [spike_profiles]

@@ -46,3 +46,5 @@ destination:
   default_bundle: page
 migration_dependencies:
   required: [spike_media, spike_documents]
+  # Board 2026-10-24: citation list pages match their authors to profiles.
+  optional: [spike_profiles]
