@@ -47,7 +47,7 @@ process:
   _extra:
     plugin: spike_extra_fields
     source: [nid, type]
-    skip: [field_date, field_author, field_link_to_external_story, field_teaser_text, field_summary]
+    skip: [field_date, field_author, field_link_to_external_story, field_teaser_text, field_summary, field_publication_date, field_publish_date]
   field_tags:
     - { plugin: get, source: '@_extra/tags' }
     - { plugin: skip_on_empty, method: process }

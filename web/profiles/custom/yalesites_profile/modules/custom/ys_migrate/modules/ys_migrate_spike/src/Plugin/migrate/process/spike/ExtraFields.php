@@ -33,18 +33,25 @@ class ExtraFields extends ProcessPluginBase {
   /**
    * Field types that read as a line of text.
    */
-  private const TEXT_TYPES = ['text', 'text_long', 'text_with_summary', 'link_field', 'email'];
+  private const TEXT_TYPES = ['text', 'text_long', 'text_with_summary', 'link_field', 'email', 'list_text', 'list_integer', 'number_integer', 'datetime', 'date', 'datestamp'];
 
   /**
    * {@inheritdoc}
    */
   public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property) {
     [$nid, $type] = array_pad((array) $value, 2, '');
+    // Profiles (Michael, 2026-10-24 evening): the D7 user's fields, all as
+    // lines above the bio, terms included (they aren't post topics there).
+    $entity = (string) ($this->configuration['entity_type'] ?? 'node');
+    if ($entity === 'user') {
+      $type = 'user';
+    }
+    $profile = $entity === 'user';
     $out = ['top' => '', 'bottom' => '', 'tags' => []];
     try {
       $db = D7Context::db();
-      $instances = $db->query("SELECT i.field_name, i.data, c.type FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
-        WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0", [':b' => (string) $type])->fetchAll();
+      $instances = $db->query("SELECT i.field_name, i.data, c.type, c.data cdata FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+        WHERE i.entity_type = :e AND i.bundle = :b AND i.deleted = 0", [':e' => $entity, ':b' => (string) $type])->fetchAll();
     }
     catch (\Exception) {
       return $out;
@@ -64,6 +71,8 @@ class ExtraFields extends ProcessPluginBase {
         'type' => $i->type,
         'label' => ($data['display']['default']['label'] ?? 'above') === 'hidden' ? '' : trim((string) ($data['label'] ?? '')),
         'weight' => (int) ($data['display']['default']['weight'] ?? 0),
+        'entity' => $entity,
+        'allowed' => (@unserialize((string) $i->cdata, ['allowed_classes' => FALSE]) ?: [])['settings']['allowed_values'] ?? [],
       ];
     }
     usort($fields, static fn($a, $b) => $a['weight'] <=> $b['weight']);
@@ -80,13 +89,13 @@ class ExtraFields extends ProcessPluginBase {
       if ($f['type'] === 'taxonomy_term_reference') {
         // An author kept as a term (environment-review's authorslug) is the
         // byline, not a topic.
-        if (!self::isByline($f)) {
+        if (!$profile && !self::isByline($f)) {
           array_push($out['tags'], ...$values);
           continue;
         }
         $values = array_map(static fn($v) => htmlspecialchars($v, ENT_NOQUOTES), $values);
       }
-      $out[self::isByline($f) ? 'top' : 'bottom'] .= self::line($f['label'], $values);
+      $out[$profile || self::isByline($f) ? 'top' : 'bottom'] .= self::line($f['label'], $values);
     }
     $out['tags'] = array_values(array_unique($out['tags']));
     return $out;
@@ -101,7 +110,7 @@ class ExtraFields extends ProcessPluginBase {
     $n = $f['name'];
     if ($f['type'] === 'taxonomy_term_reference') {
       $names = $db->query("SELECT t.name FROM {{$table}} d JOIN {taxonomy_term_data} t ON t.tid = d.{$n}_tid
-        WHERE d.entity_type = 'node' AND d.entity_id = :n AND d.deleted = 0 ORDER BY d.delta", [':n' => $nid])->fetchCol();
+        WHERE d.entity_type = :e AND d.entity_id = :n AND d.deleted = 0 ORDER BY d.delta", [':n' => $nid, ':e' => $f['entity'] ?? 'node'])->fetchCol();
       return array_values(array_filter(array_map(static fn($t) => trim(preg_replace('/[\s\x{00a0}]+/u', ' ', (string) $t)), $names)));
     }
     if ($f['type'] === 'entityreference') {
@@ -109,7 +118,7 @@ class ExtraFields extends ProcessPluginBase {
       // person node; D7 showed its title.
       $data = @unserialize((string) $db->query('SELECT data FROM {field_config} WHERE field_name = :f', [':f' => $n])->fetchField(), ['allowed_classes' => FALSE]) ?: [];
       $target = (string) ($data['settings']['target_type'] ?? 'node');
-      $ids = $db->query("SELECT {$n}_target_id FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol();
+      $ids = $db->query("SELECT {$n}_target_id FROM {{$table}} WHERE entity_type = :e AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid, ':e' => $f['entity'] ?? 'node'])->fetchCol();
       if (!$ids || !in_array($target, ['node', 'user'], TRUE)) {
         return [];
       }
@@ -119,7 +128,7 @@ class ExtraFields extends ProcessPluginBase {
       return array_values(array_filter(array_map(static fn($id) => isset($labels[$id]) ? htmlspecialchars((string) $labels[$id], ENT_NOQUOTES) : '', $ids)));
     }
     if ($f['type'] === 'link_field') {
-      $rows = $db->query("SELECT {$n}_url AS url, {$n}_title AS title FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchAll();
+      $rows = $db->query("SELECT {$n}_url AS url, {$n}_title AS title FROM {{$table}} WHERE entity_type = :e AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid, ':e' => $f['entity'] ?? 'node'])->fetchAll();
       return array_values(array_filter(array_map(static function ($r) {
         $url = trim((string) $r->url);
         if ($url === '') {
@@ -130,7 +139,20 @@ class ExtraFields extends ProcessPluginBase {
       }, $rows)));
     }
     $col = $f['type'] === 'email' ? "{$n}_email" : "{$n}_value";
-    $vals = $db->query("SELECT $col FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol();
+    if (in_array($f['type'], ['list_text', 'list_integer'], TRUE)) {
+      // A list field shows its label for the stored key.
+      $keys = $db->query("SELECT $col FROM {{$table}} WHERE entity_type = :e AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid, ':e' => $f['entity'] ?? 'node'])->fetchCol();
+      return array_values(array_filter(array_map(static fn($k) => htmlspecialchars((string) ($f['allowed'][$k] ?? $k), ENT_NOQUOTES), $keys)));
+    }
+    if (in_array($f['type'], ['datetime', 'date', 'datestamp'], TRUE)) {
+      $dates = $db->query("SELECT $col FROM {{$table}} WHERE entity_type = :e AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid, ':e' => $f['entity'] ?? 'node'])->fetchCol();
+      return array_values(array_filter(array_map(static function ($d) {
+        $ts = is_numeric($d) ? (int) $d : strtotime((string) $d);
+        // A year-only date ("Year joined") shows as the year.
+        return $ts ? (preg_match('/-01-01([ T]00:00:00)?$/', (string) $d) ? date('Y', $ts) : date('F j, Y', $ts)) : '';
+      }, $dates)));
+    }
+    $vals = $db->query("SELECT $col FROM {{$table}} WHERE entity_type = :e AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid, ':e' => $f['entity'] ?? 'node'])->fetchCol();
     return array_values(array_filter(array_map(static fn($v) => self::inline((string) $v), $vals), static fn($v) => $v !== ''));
   }
 

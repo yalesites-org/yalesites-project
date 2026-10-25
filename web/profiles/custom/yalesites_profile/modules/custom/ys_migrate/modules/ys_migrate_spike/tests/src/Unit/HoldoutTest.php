@@ -8,6 +8,7 @@ use Drupal\migrate\Row;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Location;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\EventCta;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExternalRedirect;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExtraFields;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\FieldShown;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\FrontOnly;
@@ -647,6 +648,17 @@ class HoldoutTest extends UnitTestCase {
     $params = json_decode(HtmlToLayoutBuilder::resourceViewParams('', 5), TRUE);
     $this->assertSame(['limit', 5], [$params['display'], $params['limit']]);
     $this->assertSame('all', json_decode(HtmlToLayoutBuilder::resourceViewParams(), TRUE)['display']);
+  }
+
+  /**
+   * Michael (showcase, rotc): a menu link D7 redirected off-site goes there.
+   */
+  public function testExternalRedirectTarget(): void {
+    $this->assertTrue(ExternalRedirect::isExternal('http://afrotc.yalecollege.yale.edu'));
+    $this->assertTrue(ExternalRedirect::isExternal('https://nrotc.yalecollege.yale.edu/'));
+    // A D7 redirect to its own path stays an internal link.
+    $this->assertFalse(ExternalRedirect::isExternal('user/2'));
+    $this->assertFalse(ExternalRedirect::isExternal('node/15'));
   }
 
 }

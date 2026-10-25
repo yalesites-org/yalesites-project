@@ -94,6 +94,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Blocks a 70/30 sidebar accepts (page allow-list); others are reported.
    */
+  /**
+   * Blocks that read as a band: a good last block, flush to the footer.
+   */
+  private const BANNER_LIKE = ['callout', 'cta_banner', 'quick_links'];
+
   private const SIDEBAR_BLOCKS = ['text', 'image', 'video', 'divider', 'pull_quote', 'link_grid'];
 
   /**
@@ -340,6 +345,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $last = $last_region ? end($last_region) : NULL;
     if ($last && $last->bundle() === 'text') {
       $last->set('field_padding_options', 'no_top');
+      $last->save();
+    }
+    // Michael (showcase, privacy): a banner-like last block sits flush to the
+    // footer, in a color other than the footer's.
+    if ($last && in_array($last->bundle(), self::BANNER_LIKE, TRUE)) {
+      self::closeOnBanner($last, (string) \Drupal::config('ys_themes.theme_settings')->get('footer_theme'));
       $last->save();
     }
     return $bundle === 'page' ? $this->pageSections($content_sections, $is_front, $banner) : $this->bundleSections($bundle, $content_sections, $bundle === 'profile' ? $this->profileButtons($row) : []);
@@ -617,6 +628,25 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return $blocks;
+  }
+
+  /**
+   * A banner-like last block: no bottom padding, not the footer's color.
+   *
+   * Callout and CTA Banner colors (one to six) share the footer's theme
+   * names (one to five); a block in the footer's color takes the next one.
+   */
+  public static function closeOnBanner(object $block, string $footer_theme): void {
+    if ($block->hasField('field_padding_options')) {
+      $block->set('field_padding_options', 'no_bottom');
+    }
+    if ($block->hasField('field_style_color')) {
+      $color = (string) ($block->get('field_style_color')->value ?: 'one');
+      if ($footer_theme !== '' && $color === $footer_theme) {
+        $order = ['one', 'two', 'three', 'four', 'five', 'six'];
+        $block->set('field_style_color', $order[(array_search($color, $order, TRUE) + 1) % count($order)]);
+      }
+    }
   }
 
   /**

@@ -33,9 +33,11 @@ process:
     - { plugin: get, source: '@_node_uri' }
   # Old node paths fail route validation; they only matter when no page matched.
   _other_uri: { plugin: link_uri, source: link_path, validate_route: false }
+  # Michael (showcase, rotc): a page D7 redirected off-site links there.
+  _external: { plugin: spike_external_redirect, source: link_path }
   'link/uri':
     plugin: null_coalesce
-    source: ['@_node_uri_checked', '@_other_uri']
+    source: ['@_external', '@_node_uri_checked', '@_other_uri']
   weight: weight
   expanded: expanded
   enabled: { plugin: default_value, default_value: 1 }
