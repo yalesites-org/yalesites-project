@@ -769,6 +769,111 @@ if ($phase === 'post') {
     }
   }
 
+  // --- Menu links to D7 Views pages (Michael, live look 2026-10-24, music):
+  // "News", "Calendar" and "People" in the main menu pointed at D7 Views
+  // pages, lists D7 built on the fly, so nothing migrated there and the
+  // YaleSites links were 404s. Each becomes a page at the same path, titled
+  // with the menu link's own words, holding a View block of the same kind.
+  $alias_manager = \Drupal::service('path_alias.manager');
+  $view_pages = 0;
+  $page_display = \Drupal::entityTypeManager()->getStorage('entity_view_display')->load('node.page.default');
+  $default_sections = $page_display ? (array) $page_display->getThirdPartySetting('layout_builder', 'sections', []) : [];
+  foreach (\Drupal::entityTypeManager()->getStorage('menu_link_content')->loadByProperties(['menu_name' => 'main']) as $link) {
+    $uri = (string) $link->get('link')->uri;
+    if (!preg_match('#^(base|internal):/?([a-z0-9_\-/]+)$#i', $uri, $lm)) {
+      continue;
+    }
+    $path = trim($lm[2], '/');
+    if ($path === '' || $alias_manager->getPathByAlias("/$path") !== "/$path" || \Drupal::service('path.validator')->isValid($path)) {
+      continue;
+    }
+    $row = $d7->query("SELECT v.name, v.base_table, d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid
+      WHERE d.display_plugin = 'page' AND d.display_options LIKE :p", [':p' => '%s:4:"path";s:' . strlen($path) . ':"' . $path . '"%'])->fetchObject();
+    if (!$row) {
+      // A "default tab" display answers its parent path too (music's
+      // /calendar is calendar/upcoming-event).
+      foreach ($d7->query("SELECT v.name, v.base_table, d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid
+        WHERE d.display_plugin = 'page' AND d.display_options LIKE :p", [':p' => '%"path";s:%:"' . $path . '/%'])->fetchAll() as $cand) {
+        $o = @unserialize((string) $cand->display_options, ['allowed_classes' => FALSE]) ?: [];
+        if (($o['menu']['type'] ?? '') === 'default tab' && dirname((string) ($o['path'] ?? '')) === $path) {
+          $row = $cand;
+          break;
+        }
+      }
+    }
+    // A wildcard display (music's people/% with a people-type argument)
+    // answers any one-word child path.
+    if (!$row && str_contains($path, '/')) {
+      $row = $d7->query("SELECT v.name, v.base_table, d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid
+        WHERE d.display_plugin = 'page' AND d.display_options LIKE :p", [':p' => '%s:' . (strlen(dirname($path)) + 2) . ':"' . dirname($path) . '/%"%'])->fetchObject() ?: NULL;
+    }
+    if (!$row) {
+      continue;
+    }
+    $kind = $row->base_table === 'users' || preg_match('/people|faculty|staff|directory|profile/', (string) $row->name)
+      ? 'profiles' : (D7Context::listBlockFor((string) $row->name . '-' . $row->id) ?? D7Context::listBlockFor((string) $row->name));
+    if (!$kind) {
+      $out['notes'][] = "Menu link \"{$link->label()}\" points at the D7 Views page /$path ({$row->name}), which has no YaleSites list kind: left as is.";
+      continue;
+    }
+    // A people page filtered by its last path word ("faculty") uses the
+    // affiliation term of that name, when there is one.
+    $filter = '';
+    // English: the D7 view filters by people types ("Adjunct Professors and
+    // Senior Lecturers", "Full & Part time Lecturers"); the affiliation terms
+    // with those names are the filter.
+    if ($kind === 'profiles') {
+      $opts = @unserialize((string) $row->display_options, ['allowed_classes' => FALSE]) ?: [];
+      $wanted = [];
+      foreach ((array) ($opts['filters'] ?? []) as $f) {
+        if (preg_match('/people_type|affiliation|position|role/', (string) ($f['field'] ?? '')) && is_array($f['value'] ?? NULL)) {
+          $wanted = array_merge($wanted, array_map('strval', array_keys($f['value'])));
+        }
+      }
+      if ($wanted) {
+        $tids = \Drupal::entityQuery('taxonomy_term')->accessCheck(FALSE)->condition('vid', 'affiliation')->condition('name', $wanted, 'IN')->execute();
+        $filter = implode(',', $tids);
+      }
+    }
+    if ($filter === '' && $kind === 'profiles' && str_contains($path, '/')) {
+      $word = basename($path);
+      $terms = \Drupal::entityTypeManager()->getStorage('taxonomy_term')->loadByProperties(['vid' => 'affiliation']);
+      $slug = static fn(string $x): string => rtrim(trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($x)), '-'), 's');
+      foreach ($terms as $t) {
+        if ($slug($t->label()) === $slug($word)) {
+          $filter = (string) $t->id();
+        }
+      }
+    }
+    $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+      'type' => 'view',
+      'info' => $link->label(),
+      'reusable' => FALSE,
+      'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams($kind, $filter, '', $kind === 'event_list' ? D7Context::eventPeriod("{$row->name}-{$row->id}") : '')],
+    ]);
+    $block->save();
+    $page = $nodes->create(['type' => 'page', 'title' => $link->label(), 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
+    $page->set('layout_builder__layout', array_merge($default_sections, [
+      new Section('layout_onecol', ['label' => 'Content Section'], [
+        new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+          'id' => 'inline_block:view',
+          'label' => $link->label(),
+          'provider' => 'layout_builder',
+          'label_display' => FALSE,
+          'view_mode' => 'full',
+          'block_revision_id' => $block->getRevisionId(),
+          'context_mapping' => [],
+        ]),
+      ], ['layout_builder_lock' => ['lock' => []]]),
+    ]));
+    $page->set('path', ['alias' => "/$path", 'pathauto' => 0]);
+    $page->save();
+    $link->set('link', ['uri' => 'entity:node/' . $page->id()] + ($link->get('link')->first()?->getValue() ?? []));
+    $link->save();
+    $view_pages++;
+    $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 Views page /$path: a YaleSites page there now holds a View block ($kind" . ($filter !== '' ? ", affiliation {$filter}" : '') . ').';
+  }
+
   // --- Share buttons on posts, when D7 showed ShareThis (board, konezny).
   // Placed as a block, or shown on posts by ShareThis's own per-type setting.
   $share = $d7->query("SELECT COUNT(*) FROM {block} WHERE theme = :t AND status = 1 AND module = 'sharethis'", [':t' => $theme])->fetchField();
