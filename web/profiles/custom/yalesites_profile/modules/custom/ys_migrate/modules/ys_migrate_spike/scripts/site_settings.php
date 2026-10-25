@@ -847,6 +847,14 @@ if ($phase === 'post') {
     if (!$row) {
       continue;
     }
+    // The page title is D7's: the menu link's words, else the view's title
+    // (greenchemistry had a menu link with no text). Neither: skip, logged.
+    $row_opts = @unserialize((string) $row->display_options, ['allowed_classes' => FALSE]) ?: [];
+    $page_title = trim((string) $link->label()) !== '' ? trim((string) $link->label()) : trim(strip_tags((string) ($row_opts['title'] ?? '')));
+    if ($page_title === '') {
+      $out['notes'][] = "Menu link to the D7 Views page /$path has no text and the view no title: no page made.";
+      continue;
+    }
     $kind = $row->base_table === 'users' || preg_match('/people|faculty|staff|directory|profile/', (string) $row->name)
       ? 'profiles' : (D7Context::listBlockFor((string) $row->name . '-' . $row->id) ?? D7Context::listBlockFor((string) $row->name));
     if (!$kind) {
@@ -884,17 +892,17 @@ if ($phase === 'post') {
     }
     $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
       'type' => 'view',
-      'info' => $link->label(),
+      'info' => $page_title,
       'reusable' => FALSE,
       'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams($kind, $filter, '', $kind === 'event_list' ? D7Context::eventPeriod("{$row->name}-{$row->id}") : '')],
     ]);
     $block->save();
-    $page = $nodes->create(['type' => 'page', 'title' => $link->label(), 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
+    $page = $nodes->create(['type' => 'page', 'title' => $page_title, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
     $page->set('layout_builder__layout', array_merge($default_sections, [
       new Section('layout_onecol', ['label' => 'Content Section'], [
         new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
           'id' => 'inline_block:view',
-          'label' => $link->label(),
+          'label' => $page_title,
           'provider' => 'layout_builder',
           'label_display' => FALSE,
           'view_mode' => 'full',
