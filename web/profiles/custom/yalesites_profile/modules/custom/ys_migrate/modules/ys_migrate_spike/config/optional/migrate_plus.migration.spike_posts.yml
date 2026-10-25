@@ -9,6 +9,9 @@ source:
   constants: { langcode: en, zero: 0, basic_html: basic_html }
 process:
   _type: { plugin: spike_type_map, source: type, bundle: post }
+  # Night-calls board (Michael, 2026-10-25): an item that is mainly a link to
+  # a report PDF comes over as a Resource instead (spike_report_resources).
+  _report_check: { plugin: spike_report_pdf, source: [title, 'body/0/value'] }
   langcode: constants/langcode
   # Round 4 (ygdp): D7 titles can hold markup ("<i>alls</i>"); D7 drew it,
   # YaleSites titles are plain text.

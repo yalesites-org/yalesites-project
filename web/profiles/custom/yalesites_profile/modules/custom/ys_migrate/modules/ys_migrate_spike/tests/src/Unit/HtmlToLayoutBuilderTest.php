@@ -305,4 +305,59 @@ class HtmlToLayoutBuilderTest extends UnitTestCase {
     $this->assertNull(HtmlToLayoutBuilder::srcToUri('https://example.com/elsewhere.png', 'd7'));
   }
 
+  /**
+   * A short notice of links becomes an Inline Message piece (privacy's NEWS).
+   *
+   * @covers ::noticeHtml
+   * @covers ::splitHtml
+   */
+  public function testShortNoticeBecomesInlineMessage(): void {
+    $body = '<p class="intro"><a href="/sites/default/files/files/Notice.pdf"><strong>Information on Use of AI Assistants</strong></a></p>'
+      . '<p class="intro"><strong>Check out our new brief <a href="/sites/default/files/files/v.mp4">video</a> on data retention!</strong></p>';
+    $marked = HtmlToLayoutBuilder::noticeHtml('NEWS', $body);
+    $this->assertNotNull($marked);
+    $parts = HtmlToLayoutBuilder::splitHtml($marked);
+    $this->assertSame(['notice'], array_column($parts, 'type'));
+    $this->assertSame('NEWS', $parts[0]['heading']);
+    $this->assertStringContainsString('Information on Use of AI Assistants', $parts[0]['html']);
+    $this->assertStringContainsString('v.mp4', $parts[0]['html']);
+  }
+
+  /**
+   * Anything more than a few short linked lines is not a notice.
+   *
+   * @covers ::noticeHtml
+   */
+  public function testNotANotice(): void {
+    $this->assertNull(HtmlToLayoutBuilder::noticeHtml('', '<p>Welcome to the office.</p>'));
+    $this->assertNull(HtmlToLayoutBuilder::noticeHtml('', '<p><a href="/a">A</a></p><p>No link here.</p>'));
+    $this->assertNull(HtmlToLayoutBuilder::noticeHtml('', '<p><img src="/x.png"> <a href="/a">A</a></p>'));
+    $this->assertNull(HtmlToLayoutBuilder::noticeHtml('', '<ul><li><a href="/a">A</a></li></ul>'));
+    $this->assertNull(HtmlToLayoutBuilder::noticeHtml('', '<p><a href="/a">A</a> ' . str_repeat('word ', 100) . '</p>'));
+    $this->assertNull(HtmlToLayoutBuilder::noticeHtml('', str_repeat('<p><a href="/a">A</a></p>', 4)));
+  }
+
+  /**
+   * An icon under 100 pixels beside its own words is a tiny icon; others not.
+   *
+   * @covers ::isTinyIcon
+   */
+  public function testTinyIconBesideWords(): void {
+    $img = static function (string $html): \DOMElement {
+      $doc = new \DOMDocument();
+      @$doc->loadHTML('<?xml encoding="utf-8"?><div>' . $html . '</div>');
+      return $doc->getElementsByTagName('img')->item(0);
+    };
+    $lock = static fn(string $uri): array => [58, 73];
+    $big = static fn(string $uri): array => [600, 400];
+    $this->assertTrue(HtmlToLayoutBuilder::isTinyIcon($img('<div><img alt="Confidential" src="/sites/default/files/images/lock-icon-2.jpg"><div>Not required to report</div></div>'), 'd7', $lock));
+    $this->assertFalse(HtmlToLayoutBuilder::isTinyIcon($img('<div><img src="/sites/default/files/images/an-icon.jpg"><div>Caption</div></div>'), 'd7', $big));
+    $this->assertFalse(HtmlToLayoutBuilder::isTinyIcon($img('<p><img src="/sites/default/files/images/lock.jpg"></p>'), 'd7', $lock));
+    $this->assertFalse(HtmlToLayoutBuilder::isTinyIcon($img('<p><a href="/x"><img src="/sites/default/files/images/lock.jpg"></a> Facebook</p>'), 'd7', $lock));
+    $this->assertTrue(HtmlToLayoutBuilder::isTinyIcon($img('<p><img src="/elsewhere/phone-icon.png" width="20" height="20"> Call us</p>'), 'd7', static fn() => NULL));
+    // English: a small book cover beside its title is content, not an icon.
+    $this->assertFalse(HtmlToLayoutBuilder::isTinyIcon($img('<p><img src="http://yalepress.yale.edu/yupbooks/images/full13/9780300194470.jpg" width="60" height="90"> The Book Title</p>'), 'd7', static fn() => NULL));
+    $this->assertFalse(HtmlToLayoutBuilder::isTinyIcon($img('<p><img src="/sites/default/files/unknown-icon.png"> Text</p>'), 'd7', static fn() => NULL));
+  }
+
 }
