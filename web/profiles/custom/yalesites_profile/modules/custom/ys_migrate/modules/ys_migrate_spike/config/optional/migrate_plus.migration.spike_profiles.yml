@@ -49,11 +49,20 @@ process:
   field_affiliation:
     - { plugin: callback, callable: ucfirst, source: 'field_people_type/0/value' }
     - { plugin: entity_generate, entity_type: taxonomy_term, bundle_key: vid, bundle: affiliation, value_key: name }
+  # Michael (2026-10-24 evening): D7 profile fields with no YaleSites field
+  # (office, lab, year, specialization, research areas, ORCID and lab links)
+  # are labeled lines above the bio: D7's own labels, only fields D7 showed.
+  _extra:
+    plugin: spike_extra_fields
+    source: [uid]
+    entity_type: user
+    skip: [field_firstname, field_lastname, field_title, field_department, field_email, field_phone, field_address, field_people_image, field_people_type, field_bio, field_website, field_cv]
   layout_builder__layout:
     plugin: spike_html_to_layout_builder
     source: 'field_bio/0/value'
     file_dest_dir: d7
     bundle: profile
+    extra_fields: true
 destination:
   plugin: entity:node
   default_bundle: profile

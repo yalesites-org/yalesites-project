@@ -525,11 +525,39 @@ if ($phase === 'post') {
       }));
     }
   }
+  // Michael (showcase, titleix): a footer block in the PHP code format that
+  // printed other blocks (module_invoke('menu_block', 'block_view', '5'),
+  // the contact block, the social menu) stands for those blocks, in order.
+  $expanded = [];
+  foreach ($blocks as $b) {
+    $row = $b->module === 'block' ? $d7->query('SELECT body, format FROM {block_custom} WHERE bid = :d', [':d' => $b->delta])->fetchObject() : NULL;
+    if ($row && $row->format === 'php_code' && preg_match_all("/module_invoke\\(\\s*'([a-z_]+)'\\s*,\\s*'block_view'\\s*,\\s*'([^']+)'/", (string) $row->body, $calls, PREG_SET_ORDER)) {
+      foreach ($calls as $c) {
+        $expanded[] = (object) ['module' => $c[1], 'delta' => $c[2], 'title' => '<none>', 'region' => $b->region, 'weight' => $b->weight];
+      }
+      $out['notes'][] = "Footer block {$b->delta} ran PHP to print other blocks; those blocks came over instead (" . implode(', ', array_map(static fn($c) => "{$c[1]}:{$c[2]}", $calls)) . ').';
+      continue;
+    }
+    $expanded[] = $b;
+  }
+  $blocks = $expanded;
+  // The Yale wordmark and the "Accessibility at Yale · Privacy policy ·
+  // Copyright" line: the YaleSites footer shows its own (titleix showed both
+  // twice, the wordmark as a bare link arrow).
+  $platform_dupes = static function (string $html) use (&$out): string {
+    $html = preg_replace('#<a\b[^>]*>\s*(<span[^>]*>\s*)?<img\b[^>]*(yale[_ -]?university|yale[_-]?logo|wordmark)[^>]*>\s*(</span>\s*)?</a>#i', '', $html, -1, $n1);
+    $html = preg_replace('#<p\b[^>]*>(?:(?!</p>).)*(Accessibility at Yale|Privacy policy)(?:(?!</p>).)*(Copyright|&copy;|\x{00a9})(?:(?!</p>).)*</p>#isu', '', $html, -1, $n2);
+    $html = preg_replace('#<p\b[^>]*>\s*(&nbsp;)?\s*</p>#i', '', $html);
+    if ($n1 + $n2) {
+      $out['notes'][] = 'Footer text: left out the Yale wordmark and the accessibility, privacy and copyright line the YaleSites footer already shows.';
+    }
+    return trim($html);
+  };
   $texts = [];
   $columns = [];
   $logos = [];
   $msg = $var('footer_message_msg');
-  $msg_html = is_array($msg) ? trim((string) ($msg['value'] ?? '')) : trim((string) $msg);
+  $msg_html = $platform_dupes(is_array($msg) ? trim((string) ($msg['value'] ?? '')) : trim((string) $msg));
   $placed_message = FALSE;
   foreach ($blocks as $b) {
     if ($b->module === 'footer_message') {
@@ -546,6 +574,7 @@ if ($phase === 'post') {
       // Round 6 (isaacslab): a footer block holding the Google Analytics
       // <script> printed the code as text; D7 ran it, never showed it.
       $body = preg_replace('#<(script|style|noscript)\b.*?</\1>#is', '', $body);
+      $body = $platform_dupes($body);
       // Michael (2026-10-24): a pasted newsletter signup form (environment-
       // review's Mailchimp embed) can't work on YaleSites. Drop the form and
       // the heading that labels it, and say so; a person decides.
@@ -596,6 +625,14 @@ if ($phase === 'post') {
       $menu = $b->module === 'menu' ? $b->delta : (string) ($var("menu_block_{$b->delta}_parent") ?: '');
       $menu = explode(':', $menu)[0];
       $rows = $d7->query("SELECT link_title, link_path FROM {menu_links} WHERE menu_name = :m AND hidden = 0 AND depth = 1 ORDER BY weight", [':m' => $menu])->fetchAll();
+      // Michael (showcase, titleix): D7 hides links to unpublished or
+      // deleted pages (titleix's footer menu showed 6 of 28 top links).
+      $rows = array_values(array_filter($rows, static function ($r) use ($d7): bool {
+        if (!preg_match('#^node/(\d+)$#', (string) $r->link_path, $nm)) {
+          return TRUE;
+        }
+        return (bool) $d7->query('SELECT status FROM {node} WHERE nid = :n', [':n' => $nm[1]])->fetchField();
+      }));
       if ($rows) {
         $col = ['heading' => $b->title !== '<none>' ? (string) $b->title : '', 'links' => []];
         foreach ($rows as $r) {
