@@ -91,10 +91,13 @@ class SmartDate extends ProcessPluginBase {
     $tz = new \DateTimeZone(static::storedZone($settings, $shown));
     $start = (new \DateTime($value['value'], $tz))->getTimestamp();
     $end = !empty($value['value2']) ? (new \DateTime($value['value2'], $tz))->getTimestamp() : $start;
-    // Day round 18 (eall): D7 showed only a start time when it had no end;
-    // an invented one-hour end showed the wrong time (no-new-content rule).
-    if ($end < $start) {
-      $end = $start;
+    // Michael (2026-10-24 evening): a D7 event with no end time gets a
+    // one-hour end, because YaleSites shows a wrong time for an event whose
+    // end equals its start (platform bug, drafted). The end isn't from D7, so
+    // each one is logged for a person to check.
+    if ($end <= $start) {
+      $end = $start + 3600;
+      $migrate_executable->saveMessage('Event has no end time on D7: a one-hour end was added, check it (' . $value['value'] . ')', 3);
     }
     return [
       'value' => $start,

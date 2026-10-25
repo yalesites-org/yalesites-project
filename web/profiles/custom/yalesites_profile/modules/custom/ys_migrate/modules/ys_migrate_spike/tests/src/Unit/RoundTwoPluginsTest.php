@@ -35,15 +35,15 @@ class RoundTwoPluginsTest extends UnitTestCase {
   }
 
   /**
-   * A D7 event with no end shows only its start (day round 18, eall).
+   * A D7 event with no end gets a one-hour end (Michael, 2026-10-24 evening).
    *
-   * It used to get an invented one-hour end, which showed a wrong end time
-   * (no-new-content rule).
+   * YaleSites shows a wrong time for an event whose end equals its start;
+   * each added end is logged in the migration log for a person to check.
    */
-  public function testSmartDateNoEndKeepsStartOnly(): void {
+  public function testSmartDateNoEndIsOneHour(): void {
     $v = $this->transform(new SmartDate([], 'spike_smartdate', []), ['value' => '2024-03-05 18:00:00', 'value2' => NULL]);
-    $this->assertSame(0, $v['duration']);
-    $this->assertSame($v['value'], $v['end_value']);
+    $this->assertSame(60, $v['duration']);
+    $this->assertSame($v['value'] + 3600, $v['end_value']);
   }
 
   /**
