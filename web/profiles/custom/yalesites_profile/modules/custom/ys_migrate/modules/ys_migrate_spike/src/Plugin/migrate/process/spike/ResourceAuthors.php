@@ -31,6 +31,19 @@ class ResourceAuthors extends ProcessPluginBase {
   public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property) {
     $lines = static::lines($value);
     if (($this->configuration['part'] ?? '') === 'text') {
+      // Day round 18 (history): the faculty author named by a D7 user
+      // reference leads the citation, as D7 showed it above the other authors.
+      if (!empty($this->configuration['professor'])) {
+        $uids = array_filter(array_map(static fn($i) => (int) ($i['target_id'] ?? 0), (array) $row->getSourceProperty($this->configuration['professor'])));
+        $nids = static::profilesForUsers($uids);
+        $names = [];
+        foreach ($nids ? \Drupal::entityTypeManager()->getStorage('node')->loadMultiple($nids) : [] as $node) {
+          if (!in_array($node->label(), $lines, TRUE)) {
+            $names[] = $node->label();
+          }
+        }
+        $lines = array_merge($names, $lines);
+      }
       return implode(', ', $lines);
     }
     $split = static::forText($lines);

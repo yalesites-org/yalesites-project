@@ -819,7 +819,11 @@ final class D7Context {
     if (!$types) {
       return TRUE;
     }
-    $re = $kind === 'post_list' ? '/news|blog|reflection|article|stor(y|ies)|post/' : '/event|calendar/';
+    $re = match ($kind) {
+      'post_list' => '/news|blog|reflection|article|stor(y|ies)|post/',
+      'resources' => '/publication|biblio|resource|book|paper|citation/',
+      default => '/event|calendar/',
+    };
     foreach ($types as $t) {
       if (preg_match($re, (string) $t)) {
         return TRUE;
@@ -832,6 +836,22 @@ final class D7Context {
    * The content types a D7 views block display filters on (its own filters,
    * or the default display's), or [] when the view isn't in the database.
    */
+  /**
+   * How many items a D7 views display shows ("some" or "full" pager), or 0.
+   */
+  public static function viewItemsPerPage(string $view_delta): int {
+    [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
+    $rows = self::db()->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
+      [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    foreach ([$display, 'default'] as $id) {
+      $options = isset($rows[$id]) ? @unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) : NULL;
+      if (isset($options['pager']['options']['items_per_page'])) {
+        return (int) $options['pager']['options']['items_per_page'];
+      }
+    }
+    return 0;
+  }
+
   public static function viewDisplayTypes(string $view_delta): array {
     [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
     $db = self::db();
@@ -907,6 +927,8 @@ final class D7Context {
     return match (TRUE) {
       (bool) preg_match('/news|blog|reflection|article|stor(y|ies)/', $name) => 'post_list',
       (bool) preg_match('/calendar|event/', $name) => 'event_list',
+      // Day round 18 (bell-lab): a publications list is a Resource View.
+      (bool) preg_match('/publication|biblio/', $name) => 'resources',
       default => NULL,
     };
   }

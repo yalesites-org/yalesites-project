@@ -1012,6 +1012,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * only when D7 showed upcoming events.
    */
   private static function homepageListTail(bool $is_front, string $kind, string $delta, int $nid): string {
+    // Day round 18 (bell-lab): a D7 publications list keeps its own item
+    // count and "All Publications" link, on any page.
+    if ($kind === 'resources') {
+      $count = 0;
+      try {
+        $count = D7Context::viewItemsPerPage($delta);
+      }
+      catch (\Exception) {
+      }
+      $more = D7Context::moreLink($nid, D7Context::blockCssId('views', $delta));
+      return '|' . ($count ?: '') . '|' . ($more ? str_replace('|', '', $more['href']) . '|' . str_replace('|', '', htmlspecialchars($more['text'], ENT_NOQUOTES)) : '|');
+    }
     if (!$is_front || ($kind === 'event_list' && D7Context::eventPeriod($delta) !== 'future')) {
       return '';
     }
@@ -1301,7 +1313,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             'field_text' => ['value' => $part['html'], 'format' => 'basic_html'],
             'field_style_position' => $part['position'] === 'right' ? 'right' : 'left',
             'field_style_variation' => 'floated',
-          ]);
+          ] + (!empty($part['caption']) ? [
+            // Day round 18 (eeb, history, eall): the Yale D7 theme shows a
+            // floated image's title as its caption.
+            'field_caption' => ['value' => '<p>' . htmlspecialchars($part['caption'], ENT_NOQUOTES) . '</p>', 'format' => 'restricted_html'],
+          ] : []));
         }
         else {
           $this->report("Wrapped image not found among migrated media: {$part['src']}");
@@ -1348,7 +1364,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         if ($part['bundle'] === 'resources') {
           // Round 6: citations are Resources; Resource View, condensed (Michael:
           // Resource View is the exception to "prefer the View block").
-          $blocks[] = $this->block('resource_view', 'Resource View', ['field_view_resource_params' => ['params' => self::resourceViewParams($part['filter'] ?? '')]] + $heading);
+          $blocks[] = $this->block('resource_view', 'Resource View', ['field_view_resource_params' => ['params' => self::resourceViewParams($part['filter'] ?? '', (int) ($part['limit'] ?? 0))]] + $heading);
+          if (!empty($part['more'])) {
+            $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['more']['href']), 'title' => $part['more']['text']]]]);
+          }
           break;
         }
         // Chat board ruling (round 4): lists use the View block, preferred
@@ -1373,7 +1392,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         break;
 
       case 'flat_wrapped':
-        array_push($blocks, ...$this->blocksFor(['type' => 'image', 'src' => $part['src'], 'alt' => $part['alt']], TRUE));
+        array_push($blocks, ...$this->blocksFor(['type' => 'image', 'src' => $part['src'], 'alt' => $part['alt'], 'caption' => $part['caption'] ?? ''], TRUE));
         if ($part['html'] !== '') {
           $blocks[] = $this->textBlock($part['html']);
         }
@@ -1752,6 +1771,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         'type' => 'wrapped',
         'src' => $img['src'],
         'alt' => $img['alt'],
+        'caption' => $img['caption'] ?? '',
         'position' => $img['float'],
         'html' => $inner === '' ? '' : "<$tag$attrs>$inner</$tag>",
       ],
@@ -2122,7 +2142,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Resource View block params: condensed, newest first, one category or all.
    */
-  public static function resourceViewParams(string $filter = ''): string {
+  public static function resourceViewParams(string $filter = '', int $limit = 0): string {
     return json_encode([
       'view_mode' => 'condensed',
       'filters' => ['types' => ['resource'], 'terms_include' => $filter !== '' ? [(int) $filter] : NULL, 'terms_exclude' => NULL],
@@ -2134,8 +2154,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       'custom_vocab_included_terms' => NULL,
       'operator' => '+',
       'sort_by' => 'field_publish_date:DESC',
-      'display' => 'all',
-      'limit' => 0,
+      'display' => $limit ? 'limit' : 'all',
+      'limit' => $limit,
       'offset' => 0,
       'show_current_entity' => 0,
       'pinned_to_top' => 0,
@@ -2759,7 +2779,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     $dir = dirname($uri);
     $file_system->prepareDirectory($dir, FileSystemInterface::CREATE_DIRECTORY);
-    $file_system->copy($staged, $uri, FileExists::Replace);
+    // Day round 18 (yalemusic): browsers show a BMP, but YaleSites image
+    // styles can't resize one, so it showed broken. The same picture as PNG.
+    if ($bundle === 'image' && (str_contains($mime, 'bmp') || preg_match('/\.bmp$/i', $uri)) && function_exists('imagecreatefrombmp')
+      && ($gd = @imagecreatefrombmp($real))) {
+      $uri = preg_replace('/\.bmp$/i', '', $uri) . '.png';
+      imagepng($gd, $file_system->realpath($uri) ?: $uri);
+      imagedestroy($gd);
+    }
+    else {
+      $file_system->copy($staged, $uri, FileExists::Replace);
+    }
     $file = $this->entityTypeManager->getStorage('file')->create(['uri' => $uri, 'status' => 1, 'uid' => 1]);
     $file->save();
     // Round 7 (egyptology): an alt text over the field's 512 characters was a

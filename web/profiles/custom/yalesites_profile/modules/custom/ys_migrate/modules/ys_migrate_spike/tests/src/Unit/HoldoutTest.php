@@ -174,7 +174,8 @@ class HoldoutTest extends UnitTestCase {
     $out = $plugin->transform($items, $executable, $row, 'field_event_date');
     $this->assertCount(3, $out);
     $this->assertSame(90, $out[1]['duration']);
-    $this->assertSame(60, $out[2]['duration']);
+    // Day round 18: no end on D7, no invented end.
+    $this->assertSame(0, $out[2]['duration']);
   }
 
   /**
@@ -578,6 +579,8 @@ class HoldoutTest extends UnitTestCase {
     // A hidden D7 label stays hidden: no label is invented.
     $this->assertSame('<p>By Jane Doe</p>', ExtraFields::line('', ['By Jane Doe']));
     $this->assertSame('<p><strong>Citation:</strong> A; B</p>', ExtraFields::line('Citation:', ['A', 'B']));
+    // Day round 18 (reflections): no "By: By".
+    $this->assertSame('<p>By Teresa Berger</p>', ExtraFields::line('By', ['By Teresa Berger']));
     $this->assertSame('Smith et al. <a href="https://doi.org/1">Original Paper</a> 2019', ExtraFields::inline('<p>Smith et al. <a href="https://doi.org/1">Original Paper</a></p><div>2019</div>'));
     $this->assertTrue(ExtraFields::isByline(['name' => 'field_authorslug', 'label' => 'Author']));
     $this->assertFalse(ExtraFields::isByline(['name' => 'field_image_credit', 'label' => 'Image credit']));
@@ -632,6 +635,18 @@ class HoldoutTest extends UnitTestCase {
     $this->assertTrue(EventCta::isRegistration('field_link_to_external_story', 'Register Here'));
     $this->assertFalse(EventCta::isRegistration('field_contact_name', 'Contact'));
     $this->assertFalse(EventCta::isRegistration('field_link_to_external_story', 'External Link'));
+  }
+
+  /**
+   * Day round 18 (bell-lab): a D7 publications list block is a Resource View.
+   */
+  public function testPublicationsListIsResourceView(): void {
+    $this->assertSame('resources', D7Context::listBlockFor('publications-block_2'));
+    $this->assertTrue(D7Context::kindMatchesTypes('resources', ['publications']));
+    $this->assertFalse(D7Context::kindMatchesTypes('resources', ['news']));
+    $params = json_decode(HtmlToLayoutBuilder::resourceViewParams('', 5), TRUE);
+    $this->assertSame(['limit', 5], [$params['display'], $params['limit']]);
+    $this->assertSame('all', json_decode(HtmlToLayoutBuilder::resourceViewParams(), TRUE)['display']);
   }
 
 }

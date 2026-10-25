@@ -36,7 +36,11 @@ process:
     - { plugin: substr, start: 0, length: 10 }
   'field_external_source/uri': 'field_link_to_external_story/0/url'
   # Board (round 3, reimaginingchurch): the D7 byline ("By Max Sklar").
-  field_author: 'field_author/0/value'
+  # Day round 18 (reflections): the D7 value often starts "By ", and the
+  # YaleSites byline adds its own ("By: By ...").
+  field_author:
+    - { plugin: skip_on_empty, source: 'field_author/0/value', method: process }
+    - { plugin: str_replace, regex: true, search: '/^\s*by[:\s]+/i', replace: '' }
   # Day board (Michael, 2026-10-24): D7 fields shown on the post with no
   # YaleSites field become labeled lines in the body, and D7 topic tags become
   # post tags (environment-review: author, citation, image credit, tags).
