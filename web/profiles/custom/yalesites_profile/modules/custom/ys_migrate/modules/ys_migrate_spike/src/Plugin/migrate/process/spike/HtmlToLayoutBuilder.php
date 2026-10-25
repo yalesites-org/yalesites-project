@@ -2113,7 +2113,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       'filters' => [
         'types' => [$event ? 'event' : ($people ? 'profile' : 'post')],
         // Round 6: a directory list is the profiles with one affiliation term.
-        'terms_include' => $filter !== '' ? [(int) $filter] : NULL,
+        // A comma list is several terms (a D7 people page of several types).
+        'terms_include' => $filter !== '' ? array_map('intval', explode(',', $filter)) : NULL,
         'terms_exclude' => NULL,
         'event_time_period' => $event ? ($period ?: 'future') : NULL,
       ],
