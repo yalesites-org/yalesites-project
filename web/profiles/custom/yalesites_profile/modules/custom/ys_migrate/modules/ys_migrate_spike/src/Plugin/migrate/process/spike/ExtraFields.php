@@ -147,6 +147,12 @@ class ExtraFields extends ProcessPluginBase {
    * One labeled line: "<strong>Label:</strong> value; value".
    */
   public static function line(string $label, array $values): string {
+    // Day round 18 (reflections): "By" + "By Teresa Berger" read "By: By".
+    // A value that already starts with the label shows on its own.
+    $label = rtrim($label, ': ');
+    if ($label !== '' && $values && stripos(ltrim(strip_tags((string) $values[0])), $label) === 0) {
+      $label = '';
+    }
     return '<p>' . ($label !== '' ? '<strong>' . htmlspecialchars(rtrim($label, ': '), ENT_NOQUOTES) . ':</strong> ' : '') . implode('; ', $values) . '</p>';
   }
 

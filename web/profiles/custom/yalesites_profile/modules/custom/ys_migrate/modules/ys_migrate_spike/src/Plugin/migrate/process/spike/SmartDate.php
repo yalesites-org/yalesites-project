@@ -39,6 +39,22 @@ class SmartDate extends ProcessPluginBase {
    * {@inheritdoc}
    */
   public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property): array {
+    // Day round 18 (environmentalhistory): sites name the date field
+    // differently; take the first of `fields` this event has. The plugin is
+    // reused across rows, so the field is chosen afresh on every top call.
+    if (!empty($this->configuration['fields']) && is_array($value) && array_is_list($value) || empty($value)) {
+      $this->configuration['field_default'] ??= $this->configuration['field'] ?? '';
+      $this->configuration['field'] = $this->configuration['field_default'];
+      if (empty($value)) {
+        foreach ((array) ($this->configuration['fields'] ?? []) as $f) {
+          if ($v = $row->getSourceProperty($f)) {
+            $this->configuration['field'] = $f;
+            $value = $v;
+            break;
+          }
+        }
+      }
+    }
     // A list of D7 date items (round 2: every date of a multi-day event).
     // Round 4 (yibs): only as many as the D7 field allows; a field cut back
     // to one value keeps old extra values in its table, which D7 never shows.
@@ -75,8 +91,10 @@ class SmartDate extends ProcessPluginBase {
     $tz = new \DateTimeZone(static::storedZone($settings, $shown));
     $start = (new \DateTime($value['value'], $tz))->getTimestamp();
     $end = !empty($value['value2']) ? (new \DateTime($value['value2'], $tz))->getTimestamp() : $start;
-    if ($end <= $start) {
-      $end = $start + 3600;
+    // Day round 18 (eall): D7 showed only a start time when it had no end;
+    // an invented one-hour end showed the wrong time (no-new-content rule).
+    if ($end < $start) {
+      $end = $start;
     }
     return [
       'value' => $start,

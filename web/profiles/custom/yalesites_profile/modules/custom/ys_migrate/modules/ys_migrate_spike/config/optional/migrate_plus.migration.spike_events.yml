@@ -28,7 +28,7 @@ process:
   'field_teaser_text/value': { plugin: spike_teaser_text, source: ['body/0/summary', 'body/0/value'] }
   'field_teaser_text/format': constants/basic_html
   # Round 2: every D7 date comes over (epe's lecture series ran three days).
-  field_event_date: { plugin: spike_smartdate, source: field_event_time, field: field_event_time, timezone: America/New_York }
+  field_event_date: { plugin: spike_smartdate, source: field_event_time, field: field_event_time, fields: [field_event_time, field_date, field_event_date], timezone: America/New_York }
   # Round 5 (mlk, celebratewomen, yale-smithsonian): D7 "Admission" (a list
   # field: the label D7 showed) and the event's own link ("View Event Page").
   field_ticket_cost:
