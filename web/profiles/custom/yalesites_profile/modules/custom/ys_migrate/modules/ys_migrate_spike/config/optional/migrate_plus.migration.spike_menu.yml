@@ -18,7 +18,7 @@ process:
     - { plugin: skip_on_empty, method: process }
     - { plugin: get, source: '@_parts' }
     - { plugin: extract, index: [1], default: '' }
-    - { plugin: migration_lookup, migration: [spike_pages, spike_posts, spike_events, spike_resources], no_stub: true }
+    - { plugin: migration_lookup, migration: [spike_pages, spike_posts, spike_events, spike_resources, spike_report_resources], no_stub: true }
   _from_user:
     - { plugin: static_map, source: '@_parts/0', map: { user: user }, default_value: '' }
     - { plugin: skip_on_empty, method: process }
@@ -53,4 +53,4 @@ destination:
   bundle: menu_link_content
 migration_dependencies:
   required: [spike_pages]
-  optional: [spike_posts, spike_events, spike_resources, spike_profiles]
+  optional: [spike_posts, spike_events, spike_resources, spike_report_resources, spike_profiles]

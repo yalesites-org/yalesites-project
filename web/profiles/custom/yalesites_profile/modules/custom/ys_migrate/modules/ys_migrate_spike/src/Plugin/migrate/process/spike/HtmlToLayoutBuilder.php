@@ -967,7 +967,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $this->report("Block beside the body not carried over ({$b->module}): " . (trim((string) $b->title) ?: $b->delta));
     }
-    $render = function (array $rows, array $extra) use ($bundle, $is_front): string {
+    $render = function (array $rows, array $extra, bool $above = FALSE) use ($bundle, $is_front): string {
       $out = [];
       foreach ($rows as $b) {
         $custom = D7Context::customBlock((string) $b->delta);
@@ -989,6 +989,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           || $this->toCallouts($title === '<none>' ? '' : $title, (string) $custom->body))) {
           continue;
         }
+        // Night-calls board (Michael, 2026-10-25): a short notice at the top
+        // of a page becomes an Inline Message.
+        if ($above && ($notice = self::noticeHtml($title === '<none>' ? '' : $title, (string) $custom->body))) {
+          $out[] = [$b->pos ?? PHP_INT_MAX, $notice, NULL];
+          continue;
+        }
         $out[] = [$b->pos ?? PHP_INT_MAX, ($title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . $custom->body, $b->mini ?? NULL];
       }
       $out = self::cardGroups($out, $is_front);
@@ -1001,7 +1007,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       usort($keyed, static fn ($a, $b) => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
       return implode('', array_column($keyed, 2));
     };
-    return $render($around['above'], $markers['above']) . $html . $render($around['below'], $markers['below']);
+    return $render($around['above'], $markers['above'], TRUE) . $html . $render($around['below'], $markers['below']);
   }
 
   /**
@@ -1084,7 +1090,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $run = [];
       foreach ([...array_keys($out), NULL] as $i) {
         $card = FALSE;
-        if ($i !== NULL && empty($out[$i][2])) {
+        if ($i !== NULL && empty($out[$i][2]) && !str_contains($out[$i][1], 'data-spike-notice')) {
           @$doc->loadHTML('<?xml encoding="utf-8"?><div>' . $out[$i][1] . '</div>');
           $card = (bool) self::cardPiece($doc->getElementsByTagName('div')->item(0));
         }
@@ -1421,6 +1427,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $blocks[] = $this->block('pull_quote', 'Pull Quote', $fields);
         break;
 
+      case 'notice':
+        $fields = ['field_text' => ['value' => $this->ensureDocuments($part['html']), 'format' => 'basic_html']];
+        if ($part['heading'] !== '') {
+          $fields['field_heading'] = ['value' => htmlspecialchars($part['heading'], ENT_NOQUOTES), 'format' => 'heading_html'];
+        }
+        $blocks[] = $this->block('inline_message', 'Inline Message', $fields);
+        $this->report('D7 notice became an Inline Message: ' . ($part['heading'] ?: 'untitled'));
+        break;
+
       case 'flat_wrapped':
         array_push($blocks, ...$this->blocksFor(['type' => 'image', 'src' => $part['src'], 'alt' => $part['alt'], 'caption' => $part['caption'] ?? ''], TRUE));
         if ($part['html'] !== '') {
@@ -1668,6 +1683,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       if (preg_match('#^image/[a-z]+;base64,#i', trim((string) $node->getAttribute('src')))) {
         return [];
       }
+      // Night-calls board (Michael, 2026-10-25): an icon under 100 pixels
+      // beside its own words (Title IX's lock by "Confidential") is left out
+      // and logged; YaleSites would show it full width
+      // (yalesites-org/YaleSites-Internal#1954).
+      if (self::isTinyIcon($node, $dest_dir)) {
+        return [['type' => 'unsupported', 'tag' => 'img', 'detail' => 'icon under 100 pixels beside its own words, left out: ' . $node->getAttribute('src')]];
+      }
       return [self::imagePiece($node)];
     }
     if ($tag === 'iframe') {
@@ -1702,6 +1724,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // text, fitting the page width, are one picture on D7: merge them.
     // Board 2026-10-24 (Michael): D7 homepage cards (a mini panel of
     // heading + line + link blocks, Title IX) become a Custom Cards block.
+    // Night-calls board (Michael, 2026-10-25): a short notice above the body
+    // (marker from withContentBlocks) becomes an Inline Message.
+    if ($tag === 'div' && $node->hasAttribute('data-spike-notice')) {
+      $kids = self::mergeText(self::walkChildren($node, $dest_dir));
+      if ($kids && !array_filter($kids, static fn($k) => $k['type'] !== 'text')) {
+        return [['type' => 'notice', 'heading' => (string) $node->getAttribute('data-spike-notice'), 'html' => implode('', array_column($kids, 'html'))]];
+      }
+      return $kids;
+    }
     if ($tag === 'div' && $node->hasAttribute('data-spike-cards')) {
       $cards = [];
       foreach ($node->childNodes as $child) {
@@ -1902,6 +1933,117 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return NULL;
     }
     return ['type' => 'merged', 'images' => array_map(static fn($i) => ['src' => (string) $i->getAttribute('src'), 'alt' => trim((string) $i->getAttribute('alt'))], $imgs)];
+  }
+
+  /**
+   * A short D7 notice, marked for an Inline Message; NULL when it isn't one.
+   *
+   * Night-calls board (Michael, 2026-10-25): a hand-typed block that only
+   * links to a page or file (privacy's "NEWS": a PDF and a video) is a notice,
+   * not news. Real news items are nodes and never come through here. A notice
+   * is 1 to 3 short paragraphs, each with a link, and nothing else: no images,
+   * lists, tables, headings or embeds.
+   */
+  public static function noticeHtml(string $title, string $body): ?string {
+    if (trim($body) === '' || preg_match('/<(img|iframe|table|ul|ol|h[1-6]|form|script|video|object|embed)\b/i', $body)) {
+      return NULL;
+    }
+    $doc = new \DOMDocument();
+    libxml_use_internal_errors(TRUE);
+    $doc->loadHTML('<?xml encoding="utf-8"?><div id="n">' . $body . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    $root = $doc->getElementById('n');
+    $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', html_entity_decode($t)), " \u{00a0}");
+    if (!$root || mb_strlen($clean($root->textContent)) > 400) {
+      return NULL;
+    }
+    $paras = 0;
+    foreach (iterator_to_array($root->childNodes) as $child) {
+      if ($child instanceof \DOMText && $clean($child->textContent) === '') {
+        continue;
+      }
+      if (!$child instanceof \DOMElement || !in_array(strtolower($child->tagName), ['p', 'div'], TRUE)) {
+        return NULL;
+      }
+      if ($clean($child->textContent) === '') {
+        continue;
+      }
+      if (!$child->getElementsByTagName('a')->length || ++$paras > 3) {
+        return NULL;
+      }
+    }
+    return $paras ? '<div data-spike-notice="' . htmlspecialchars($title, ENT_QUOTES) . '">' . $body . '</div>' : NULL;
+  }
+
+  /**
+   * TRUE for an icon under 100 pixels that sits beside its own words.
+   *
+   * An icon is an image D7 named or classed as one ("icon" in its file name
+   * or class).
+   *
+   * The size comes from the tag (width/height or style) or, when D7 gave
+   * none, from the staged file. A linked image or one alone in its paragraph
+   * is not an icon beside words. $sizer is for tests.
+   */
+  public static function isTinyIcon(\DOMElement $img, string $dest_dir, ?callable $sizer = NULL): bool {
+    $parent = $img->parentNode;
+    if (!$parent instanceof \DOMElement || strtolower($parent->tagName) === 'a') {
+      return FALSE;
+    }
+    // Only images D7 named or styled as icons (lock-icon-2.jpg): small book
+    // covers beside their titles (english) are content, not icons.
+    if (!preg_match('/icon/i', basename((string) parse_url((string) $img->getAttribute('src'), PHP_URL_PATH)) . ' ' . $img->getAttribute('class'))) {
+      return FALSE;
+    }
+    $words = trim(preg_replace('/\s+/u', ' ', html_entity_decode($parent->textContent)), " \u{00a0}");
+    if ($words === '') {
+      return FALSE;
+    }
+    $dim = static function (string $a) use ($img): int {
+      return (int) $img->getAttribute($a) ?: (preg_match('/(?:^|;)\s*' . $a . '\s*:\s*(\d+)px/i', (string) $img->getAttribute('style'), $m) ? (int) $m[1] : 0);
+    };
+    [$w, $h] = [$dim('width'), $dim('height')];
+    if (!$w || !$h) {
+      $sizer ??= [self::class, 'imageSize'];
+      $uri = self::srcToUri((string) $img->getAttribute('src'), $dest_dir);
+      $size = $uri ? $sizer($uri, (string) $img->getAttribute('src')) : NULL;
+      if (!$size) {
+        return FALSE;
+      }
+      [$w, $h] = [$w ?: (int) $size[0], $h ?: (int) $size[1]];
+    }
+    return $w > 0 && $h > 0 && $w < 100 && $h < 100;
+  }
+
+  /**
+   * An image's [width, height]: the staged file, else the live D7 image.
+   *
+   * Images D7 doesn't track as files (Title IX's lock icon) aren't staged;
+   * they are read from the live site, like externalImage() copies them.
+   */
+  public static function imageSize(string $uri, string $src = ''): ?array {
+    static $cache = [];
+    if (!\Drupal::hasContainer()) {
+      return NULL;
+    }
+    if (!array_key_exists($uri, $cache)) {
+      $cache[$uri] = NULL;
+      $fs = \Drupal::service('file_system');
+      foreach ([$uri, preg_replace('#^public://[^/]+/#', 'public://d7_source/', $uri)] as $u) {
+        if (($path = $fs->realpath($u)) && is_file($path) && ($size = @getimagesize($path))) {
+          return $cache[$uri] = $size;
+        }
+      }
+      $host = (string) \Drupal::state()->get('ys_migrate_spike.host', '');
+      $url = preg_match('#^https?://#i', $src) ? $src : ($host !== '' ? 'https://' . $host . '/' . ltrim((string) parse_url($src, PHP_URL_PATH), '/') : '');
+      try {
+        $body = $url !== '' ? (string) \Drupal::httpClient()->get(html_entity_decode($url), ['timeout' => 15, 'headers' => ['User-Agent' => 'YaleSites D7 migration POC (read-only)']])->getBody() : '';
+        $cache[$uri] = ($body !== '' ? @getimagesizefromstring($body) : FALSE) ?: NULL;
+      }
+      catch (\Exception) {
+      }
+    }
+    return $cache[$uri];
   }
 
   /**

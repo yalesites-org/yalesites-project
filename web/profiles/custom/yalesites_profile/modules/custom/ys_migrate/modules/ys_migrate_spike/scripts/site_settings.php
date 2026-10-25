@@ -806,6 +806,55 @@ if ($phase === 'post') {
     }
   }
 
+  // --- Menu links to D7 taxonomy term pages (night-calls board, Michael,
+  // 2026-10-25, environment-review): they leave the menu, the posts tagged
+  // with those topics get the same post categories, and the parent's listing
+  // page gets a View with a Category filter (below).
+  $menu_links = \Drupal::entityTypeManager()->getStorage('menu_link_content');
+  $topic_parents = [];
+  $topics = [];
+  foreach ($menu_links->loadByProperties(['menu_name' => 'main']) as $link) {
+    if (!preg_match('#^(?:base|internal):/?taxonomy/term/(\d+)$#', (string) $link->get('link')->uri, $tm)) {
+      continue;
+    }
+    $name = (string) ($d7->query('SELECT name FROM {taxonomy_term_data} WHERE tid = :t', [':t' => $tm[1]])->fetchField() ?: $link->label());
+    $topics[$name] = TRUE;
+    $parent = (string) $link->getParentId();
+    if ($parent !== '') {
+      $topic_parents[$parent] = TRUE;
+    }
+    // Its children (rare) move up to its parent.
+    foreach ($menu_links->loadByProperties(['menu_name' => 'main', 'parent' => $link->getPluginId()]) as $child) {
+      $child->set('parent', $parent)->save();
+    }
+    $link->delete();
+  }
+  if ($topics) {
+    $tagged = 0;
+    $terms = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+    $category = static function (string $name) use ($terms): int {
+      $found = $terms->loadByProperties(['vid' => 'post_category', 'name' => $name]);
+      $term = $found ? reset($found) : $terms->create(['vid' => 'post_category', 'name' => $name]);
+      $term->isNew() && $term->save();
+      return (int) $term->id();
+    };
+    foreach ($nodes->loadByProperties(['type' => 'post']) as $post) {
+      $add = [];
+      foreach ($post->get('field_tags')->referencedEntities() as $tag) {
+        if (isset($topics[$tag->label()])) {
+          $add[] = $category($tag->label());
+        }
+      }
+      if ($add) {
+        $have = array_column($post->get('field_category')->getValue(), 'target_id');
+        $post->set('field_category', array_map(static fn($t) => ['target_id' => $t], array_values(array_unique(array_merge(array_map('intval', $have), $add)))));
+        $post->save();
+        $tagged++;
+      }
+    }
+    $out['notes'][] = sprintf('Main menu links to %d D7 topic (taxonomy term) pages left out (night-calls board); %d post(s) got those topics as post categories for a Category filter.', count($topics), $tagged);
+  }
+
   // --- Menu links to D7 Views pages (Michael, live look 2026-10-24, music):
   // "News", "Calendar" and "People" in the main menu pointed at D7 Views
   // pages, lists D7 built on the fly, so nothing migrated there and the
@@ -890,11 +939,20 @@ if ($phase === 'post') {
         }
       }
     }
+    $params = HtmlToLayoutBuilder::viewParams($kind, $filter, '', $kind === 'event_list' ? D7Context::eventPeriod("{$row->name}-{$row->id}") : '');
+    // Night-calls board (2026-10-25): a listing whose D7 menu item had topic
+    // links under it gets the Category filter in their place.
+    $with_topics = $kind === 'post_list' && isset($topic_parents['menu_link_content:' . $link->uuid()]);
+    if ($with_topics) {
+      $decoded = json_decode($params, TRUE);
+      $decoded['exposed_filter_options'] = ['show_category_filter' => 'show_category_filter'];
+      $params = json_encode($decoded);
+    }
     $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
       'type' => 'view',
       'info' => $page_title,
       'reusable' => FALSE,
-      'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams($kind, $filter, '', $kind === 'event_list' ? D7Context::eventPeriod("{$row->name}-{$row->id}") : '')],
+      'field_view_params' => ['params' => $params],
     ]);
     $block->save();
     $page = $nodes->create(['type' => 'page', 'title' => $page_title, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
@@ -916,7 +974,7 @@ if ($phase === 'post') {
     $link->set('link', ['uri' => 'entity:node/' . $page->id()] + ($link->get('link')->first()?->getValue() ?? []));
     $link->save();
     $view_pages++;
-    $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 Views page /$path: a YaleSites page there now holds a View block ($kind" . ($filter !== '' ? ", affiliation {$filter}" : '') . ').';
+    $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 Views page /$path: a YaleSites page there now holds a View block ($kind" . ($filter !== '' ? ", affiliation {$filter}" : '') . ($with_topics ? ', with a Category filter for its topics' : '') . ').';
   }
 
   // --- Share buttons on posts, when D7 showed ShareThis (board, konezny).
@@ -972,6 +1030,17 @@ if ($phase === 'post') {
       [$tree, $title] = [$title['tree'], $title['title']];
     }
     else {
+      // Night-calls board (Michael, 2026-10-25, english): no collection when
+      // the main menu already shows the whole section (three levels or
+      // fewer); deeper sections keep theirs.
+      $root = $d7->query('SELECT menu_name, depth FROM {menu_links} WHERE mlid = :m', [':m' => $root_mlid])->fetchAssoc();
+      if ($root && $root['menu_name'] === 'main-menu') {
+        $deepest = (int) $d7->query('SELECT MAX(depth) FROM {menu_links} WHERE p' . (int) $root['depth'] . ' = :m AND hidden = 0', [':m' => $root_mlid])->fetchField();
+        if ($deepest <= 3) {
+          $out['notes'][] = "Section menu \"$title\": the main menu shows the whole section ($deepest levels), so no content collection was made (night-calls board).";
+          continue;
+        }
+      }
       $tree = D7Context::sectionTree((int) $root_mlid);
     }
     $root_new = $tree ? $lookup('migrate_map_spike_pages', $tree[0]['nid']) : NULL;
