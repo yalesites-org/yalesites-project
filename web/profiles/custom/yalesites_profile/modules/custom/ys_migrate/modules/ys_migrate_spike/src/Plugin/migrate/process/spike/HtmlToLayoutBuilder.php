@@ -921,6 +921,31 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       if ($kind && $live !== NULL && !in_array(D7Context::blockCssId('views', (string) $b->delta), $live, TRUE)) {
         continue;
       }
+      // Hub feedback (2026-10-27, Title IX coordinators): a page can hold
+      // several people lists, each for its own role and section. Michael's
+      // P6: lead people (a small group) as a list, everyone else as cards.
+      if ($kind === 'profiles') {
+        [$groups, $count] = D7Context::personViewGroups((string) $b->delta);
+        $tids = [];
+        foreach ($groups as $names) {
+          $ids = $names ? \Drupal::entityQuery('taxonomy_term')->accessCheck(FALSE)->condition('vid', 'affiliation')->condition('name', $names, 'IN')->execute() : [];
+          // One value of a filter is a term; several are any of them, which
+          // the View block can't mix with "all of", so the first stands in.
+          if ($ids) {
+            $tids[] = reset($ids);
+          }
+        }
+        $key = 'profiles:' . implode('&', $tids);
+        if (isset($placed[$key]) || !$count) {
+          continue;
+        }
+        $placed[$key] = TRUE;
+        $title = trim((string) $b->title);
+        $markers[$b->side ?? ($b->region === 'content' || in_array($b->region, D7Context::BELOW_REGIONS, TRUE) ? 'below' : 'above')][]
+          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:profiles:' . implode('&', $tids) . ':' . ($count <= 3 ? 'list_item' : 'card') . '|'
+          . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES)) . ']]</p>'];
+        continue;
+      }
       if ($kind && isset($placed[$kind])) {
         continue;
       }
@@ -2301,7 +2326,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         'types' => [$event ? 'event' : ($people ? 'profile' : 'post')],
         // Round 6: a directory list is the profiles with one affiliation term.
         // A comma list is several terms (a D7 people page of several types).
-        'terms_include' => $filter !== '' ? array_map('intval', explode(',', $filter)) : NULL,
+        // Hub feedback (2026-10-27, Title IX): '&' between terms means all of them.
+        'terms_include' => $filter !== '' ? array_map('intval', preg_split('/[,&]/', $filter)) : NULL,
         'terms_exclude' => NULL,
         'event_time_period' => $event ? ($period ?: 'future') : NULL,
       ],
@@ -2316,7 +2342,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       'category_filter_label' => NULL,
       'category_included_terms' => NULL,
       'custom_vocab_included_terms' => NULL,
-      'operator' => '+',
+      'operator' => str_contains($filter, '&') ? ',' : '+',
       'sort_by' => $people ? 'field_last_name:ASC' : ($event ? 'field_event_date:DESC' : 'field_publish_date:DESC'),
       'display' => $people ? 'all' : ($limit ? 'limit' : 'pager'),
       'limit' => $limit ?: 10,

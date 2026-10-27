@@ -17,7 +17,7 @@ use Drupal\migrate\Row;
  * field_coordinator_title, field_coordinator_email, field_contact_phone_number,
  * field_coordinator_image), so the fields are picked by type and name.
  * Source: [nid, type]; configuration "part": position, email, phone, photo,
- * group or used (the D7 fields picked, for the extra fields step to skip).
+ * groups (every role or section value, as affiliation names) or used.
  */
 #[MigrateProcess(id: 'spike_person_node', handle_multiples: TRUE)]
 class PersonNode extends ProcessPluginBase {
@@ -36,6 +36,15 @@ class PersonNode extends ProcessPluginBase {
     $pick = self::picks((string) $type);
     if ($part === 'used') {
       return array_values(array_filter($pick));
+    }
+    if ($part === 'groups') {
+      $names = [];
+      foreach (self::groupFields((string) $type) as $field) {
+        foreach (D7Context::db()->query("SELECT * FROM {field_data_$field} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => (int) $nid]) as $r) {
+          $names[] = self::groupName($field, $r->{"{$field}_tid"} ?? $r->{"{$field}_value"} ?? NULL);
+        }
+      }
+      return array_values(array_unique(array_filter($names)));
     }
     $field = $pick[$part] ?? NULL;
     if (!$field) {
@@ -61,6 +70,30 @@ class PersonNode extends ProcessPluginBase {
       $v = $info['settings']['allowed_values'][$v] ?? $v;
     }
     return is_string($v) ? trim(strip_tags(html_entity_decode($v))) : $v;
+  }
+
+  /**
+   * The role and section fields that group a person type's people.
+   */
+  public static function groupFields(string $type): array {
+    return D7Context::db()->query("SELECT i.field_name FROM {field_config_instance} i JOIN {field_config} c USING (field_name)
+      WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0 AND c.type IN ('list_text', 'taxonomy_term_reference')
+      AND i.field_name REGEXP 'section|role|type|group|category'", [':b' => $type])->fetchCol();
+  }
+
+  /**
+   * A grouping field value as D7 showed it: a term name or a list label.
+   */
+  public static function groupName(string $field, $value): ?string {
+    if ($value === NULL || $value === '') {
+      return NULL;
+    }
+    $db = D7Context::db();
+    if ($db->schema()->fieldExists("field_data_$field", "{$field}_tid")) {
+      return $db->query('SELECT name FROM {taxonomy_term_data} WHERE tid = :t', [':t' => (int) $value])->fetchField() ?: NULL;
+    }
+    $info = @unserialize((string) $db->query('SELECT data FROM {field_config} WHERE field_name = :f', [':f' => $field])->fetchField(), ['allowed_classes' => FALSE]) ?: [];
+    return trim(strip_tags((string) ($info['settings']['allowed_values'][$value] ?? $value))) ?: NULL;
   }
 
   /**
