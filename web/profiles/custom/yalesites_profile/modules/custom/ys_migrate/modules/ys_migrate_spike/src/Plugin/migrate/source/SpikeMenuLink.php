@@ -39,6 +39,10 @@ class SpikeMenuLink extends MenuLink {
     if (isset($this->configuration['menu_name'])) {
       $query->condition('ml.menu_name', (array) $this->configuration['menu_name'], 'IN');
     }
+    // Michael (hub feedback 2026-10-27, privacy and bell lab): a "Home" link
+    // to the front page is dropped; the site title already links home. One
+    // with children stays, so its children keep their parent.
+    $query->where("NOT ([ml].[link_path] = '<front>' AND [ml].[has_children] = 0)");
     $query->leftJoin('menu_links', 'pl', '[ml].[plid] = [pl].[mlid]');
     $query->addField('pl', 'link_path', 'parent_link_path');
     $query->orderBy('ml.depth');
