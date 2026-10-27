@@ -799,9 +799,19 @@ final class D7Context {
    * Event Lists. "Reflections" and blogs migrate as posts.
    */
   public static function listKindFor(string $view_delta): ?string {
+    $view_delta = self::viewDelta($view_delta);
     $kind = self::listBlockFor($view_delta);
     if ($kind === NULL) {
-      return NULL;
+      // Hub feedback (2026-10-27, Title IX): a view of a person type that
+      // became profiles is a profile list, whatever the view is called.
+      try {
+        $types = self::viewDisplayTypes($view_delta);
+      }
+      catch (\Exception) {
+        return NULL;
+      }
+      $map = \Drupal::state()->get('ys_migrate_spike.type_map', []);
+      return $types && !array_diff(array_map(static fn($t) => $map[$t] ?? '', $types), ['profile']) ? 'profiles' : NULL;
     }
     try {
       $types = self::viewDisplayTypes($view_delta);
@@ -810,6 +820,62 @@ final class D7Context {
       return $kind;
     }
     return self::kindMatchesTypes($kind, $types) ? $kind : NULL;
+  }
+
+  /**
+   * A views block delta as "view-display".
+   *
+   * Hub feedback (2026-10-27, Title IX): D7 stores a block whose view and
+   * display names run past 32 characters under an md5 hash, listed in the
+   * views_block_hashes variable.
+   */
+  public static function viewDelta(string $delta): string {
+    if (!preg_match('/^[0-9a-f]{32}$/', $delta)) {
+      return $delta;
+    }
+    static $hashes;
+    $hashes ??= (array) (self::variable('views_block_hashes') ?: []);
+    return (string) ($hashes[$delta] ?? $delta);
+  }
+
+  /**
+   * The role and section values a D7 people view filters on, as YaleSites
+   * affiliation names, and how many D7 people it shows.
+   *
+   * @return array{0: string[], 1: int}
+   */
+  public static function personViewGroups(string $view_delta): array {
+    $view_delta = self::viewDelta($view_delta);
+    [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
+    $db = self::db();
+    $rows = $db->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
+      [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    $filters = [];
+    foreach (['default', $display] as $id) {
+      $o = isset($rows[$id]) ? (@unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) ?: []) : [];
+      if (isset($o['filters'])) {
+        $filters = $o['filters'];
+      }
+    }
+    $names = [];
+    $query = $db->select('node', 'n')->condition('n.status', 1)->condition('n.type', self::viewDisplayTypes($view_delta) ?: ['-'], 'IN');
+    foreach ($filters as $f) {
+      $field = preg_replace('/_(tid|value)$/', '', (string) ($f['field'] ?? ''));
+      if (!str_starts_with($field, 'field_') || !is_array($f['value'] ?? NULL) || !$f['value']) {
+        continue;
+      }
+      $values = array_keys($f['value']);
+      $group = [];
+      foreach ($values as $v) {
+        $group[] = PersonNode::groupName($field, $v);
+      }
+      $names[] = array_values(array_filter($group));
+      $col = $db->schema()->fieldExists("field_data_$field", "{$field}_tid") ? "{$field}_tid" : "{$field}_value";
+      $alias = $query->join("field_data_$field", NULL, "%alias.entity_id = n.nid AND %alias.entity_type = 'node'");
+      $query->condition("$alias.$col", $values, 'IN');
+    }
+    $count = (int) $query->countQuery()->execute()->fetchField();
+    return [$names, $count];
   }
 
   /**
@@ -853,6 +919,7 @@ final class D7Context {
   }
 
   public static function viewDisplayTypes(string $view_delta): array {
+    $view_delta = self::viewDelta($view_delta);
     [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
     $db = self::db();
     if (!$db->schema()->tableExists('views_display')) {

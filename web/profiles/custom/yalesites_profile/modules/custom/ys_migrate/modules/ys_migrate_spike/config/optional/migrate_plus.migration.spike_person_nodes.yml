@@ -35,8 +35,9 @@ process:
   # A D7 section or role field groups the people (Title IX: university vs
   # deputy coordinators), the way people types do for D7 accounts.
   field_affiliation:
-    - { plugin: spike_person_node, source: [nid, type], part: group }
+    - { plugin: spike_person_node, source: [nid, type], part: groups }
     - { plugin: skip_on_empty, method: process }
+    - { plugin: multiple_values }
     - { plugin: entity_generate, entity_type: taxonomy_term, bundle_key: vid, bundle: affiliation, value_key: name }
   _extra:
     plugin: spike_extra_fields
