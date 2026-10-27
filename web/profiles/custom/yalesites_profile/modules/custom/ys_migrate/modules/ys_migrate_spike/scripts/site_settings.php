@@ -893,7 +893,17 @@ if ($phase === 'post') {
       $row = $d7->query("SELECT v.name, v.base_table, d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid
         WHERE d.display_plugin = 'page' AND d.display_options LIKE :p", [':p' => '%s:' . (strlen(dirname($path)) + 2) . ':"' . dirname($path) . '/%"%'])->fetchObject() ?: NULL;
     }
+    // A view defined in code (a Yale D7 feature module, as instrumentation's
+    // news) has no views_display row. When D7 had no node at the path and its
+    // last word names a list kind, the path is that view's page (hub feedback
+    // 2026-10-27: /news was a 404).
+    if (!$row && !$d7->query("SELECT 1 FROM {url_alias} WHERE alias = :a", [':a' => $path])->fetchField()
+      && D7Context::listBlockFor(basename($path))) {
+      $row = (object) ['name' => basename($path), 'base_table' => 'node', 'id' => 'page', 'display_options' => ''];
+      $out['notes'][] = "Menu link \"{$link->label()}\" points at /$path, a D7 view defined in code (no views_display row): treated as a " . basename($path) . " list.";
+    }
     if (!$row) {
+      $out['notes'][] = "Menu link \"{$link->label()}\" points at /$path: no D7 node, alias or Views page there, so no page made.";
       continue;
     }
     // The page title is D7's: the menu link's words, else the view's title
@@ -906,6 +916,68 @@ if ($phase === 'post') {
     }
     $kind = $row->base_table === 'users' || preg_match('/people|faculty|staff|directory|profile/', (string) $row->name)
       ? 'profiles' : (D7Context::listBlockFor((string) $row->name . '-' . $row->id) ?? D7Context::listBlockFor((string) $row->name));
+    // Michael's FAQ ruling (2026-10-23, hub feedback 2026-10-27: Title IX's
+    // /faq was a 404): a D7 FAQ list becomes a page of Accordion items, one
+    // per published FAQ node, and each FAQ's own URL redirects to it.
+    $faq_types = $d7->query("SELECT DISTINCT type FROM {node} WHERE status = 1 AND type LIKE '%faq%'")->fetchCol();
+    if (!$kind && $faq_types && preg_match('/faq|question/i', $row->name . ' ' . $path)) {
+      $sorts = array_keys((array) ($row_opts['sorts'] ?? []));
+      $order = in_array('title', $sorts, TRUE) ? 'n.title ASC' : (in_array('created', $sorts, TRUE) ? 'n.created DESC' : 'n.sticky DESC, n.nid ASC');
+      $faqs = $d7->query("SELECT n.nid, n.title, b.body_value FROM {node} n
+        LEFT JOIN {field_data_body} b ON b.entity_type = 'node' AND b.entity_id = n.nid AND b.deleted = 0
+        WHERE n.status = 1 AND n.type IN (:t[]) ORDER BY $order", [':t[]' => $faq_types])->fetchAll();
+      $paragraphs = \Drupal::entityTypeManager()->getStorage('paragraph');
+      $items = [];
+      foreach ($faqs as $faq) {
+        $answer = trim((string) $faq->body_value);
+        $text = $paragraphs->create(['type' => 'text', 'field_text' => ['value' => preg_match('/^\s*</', $answer) ? $answer : "<p>$answer</p>", 'format' => 'basic_html']]);
+        $text->save();
+        $item = $paragraphs->create([
+          'type' => 'accordion_item',
+          'field_heading' => ['value' => trim(strip_tags(html_entity_decode((string) $faq->title))), 'format' => 'heading_html'],
+          'field_content' => [['target_id' => $text->id(), 'target_revision_id' => $text->getRevisionId()]],
+        ]);
+        $item->save();
+        $items[] = ['target_id' => $item->id(), 'target_revision_id' => $item->getRevisionId()];
+      }
+      if ($items) {
+        $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+          'type' => 'accordion', 'info' => $page_title, 'reusable' => FALSE, 'field_accordion_items' => $items,
+        ]);
+        $block->save();
+        $page = $nodes->create(['type' => 'page', 'title' => $page_title, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
+        $page->set('layout_builder__layout', array_merge($default_sections, [
+          new Section('layout_onecol', ['label' => 'Content Section'], [
+            new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+              'id' => 'inline_block:accordion',
+              'label' => $page_title,
+              'provider' => 'layout_builder',
+              'label_display' => FALSE,
+              'view_mode' => 'full',
+              'block_revision_id' => $block->getRevisionId(),
+              'context_mapping' => [],
+            ]),
+          ], ['layout_builder_lock' => ['lock' => []]]),
+        ]));
+        $page->set('path', ['alias' => "/$path", 'pathauto' => 0]);
+        $page->save();
+        $link->set('link', ['uri' => 'entity:node/' . $page->id()] + ($link->get('link')->first()?->getValue() ?? []));
+        $link->save();
+        $redirects = \Drupal::entityTypeManager()->getStorage('redirect');
+        $moved = 0;
+        foreach ($faqs as $faq) {
+          foreach ($d7->query("SELECT alias FROM {url_alias} WHERE source = :s", [':s' => "node/{$faq->nid}"])->fetchCol() as $alias) {
+            if (!$redirects->loadByProperties(['redirect_source__path' => $alias])) {
+              $redirects->create(['redirect_source' => ['path' => $alias], 'redirect_redirect' => ['uri' => 'entity:node/' . $page->id()], 'status_code' => 301])->save();
+              $moved++;
+            }
+          }
+        }
+        $view_pages++;
+        $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 FAQ list /$path: a YaleSites page there now holds an Accordion of " . count($items) . " FAQs ($moved old FAQ URLs redirect to it).";
+        continue;
+      }
+    }
     if (!$kind) {
       $out['notes'][] = "Menu link \"{$link->label()}\" points at the D7 Views page /$path ({$row->name}), which has no YaleSites list kind: left as is.";
       continue;
