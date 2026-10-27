@@ -1554,6 +1554,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
 
     self::shiftH1($doc, $root);
     self::divParagraphs($doc, $root);
+    self::numberedParagraphs($doc, $root);
+    self::invertedCapsHeaders($root);
     self::listItemParagraphs($root);
     self::boldParagraphsToHeadings($doc, $root);
     self::definitionLists($doc, $root);
@@ -2432,7 +2434,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           continue;
         }
         if ($tag === 'p' && self::isBoldOnly($child)) {
-          self::rename($doc, $child, 'h' . min(4, $last ? $last + 1 : 2), TRUE);
+          // Hub feedback (2026-10-27, environment review former staff): three
+          // or more bold lines in a row are a list of names, not headings.
+          $run = [$child];
+          foreach ([-1, 1] as $dir) {
+            for ($n = $child; ($n = self::elementSibling($n, $dir)) && strtolower($n->tagName) === 'p' && self::isBoldOnly($n, TRUE);) {
+              $run[] = $n;
+            }
+          }
+          if (count($run) < 3) {
+            self::rename($doc, $child, 'h' . min(4, $last ? $last + 1 : 2), TRUE);
+          }
           continue;
         }
         if (in_array($tag, ['div', 'section', 'article'], TRUE)) {
@@ -2453,6 +2465,108 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * Board (POC round 2, saga FAQ): paragraphs written as <div>s, with
    * <div>&nbsp;</div> spacers, ran together once the divs were unwrapped.
    */
+  /**
+   * Paragraphs numbered by hand ("1)", "2.", "(a)") as a real ordered list.
+   *
+   * Hub feedback (2026-10-27, privacy advisory council): text pasted from
+   * Word was a run of paragraphs with typed numbers, indented by inline
+   * margins. YaleSites drops the margins, so the list lost its shape. Two or
+   * more numbered paragraphs in a row become an <ol>; lettered ones under a
+   * number become a nested list.
+   */
+  /**
+   * Table header cells typed with caps lock inverted, in title case.
+   *
+   * Hub feedback (2026-10-27, andover newton job board): "OrgANIZATION/cOMPANY
+   * nAME" showed as capitals on D7, whose theme uppercased table headers.
+   * YaleSites shows the text as typed.
+   */
+  private static function invertedCapsHeaders(\DOMElement $root): void {
+    foreach ($root->getElementsByTagName('th') as $th) {
+      $xpath = new \DOMXPath($th->ownerDocument);
+      foreach ($xpath->query('.//text()', $th) as $t) {
+        if (preg_match('/\b[a-z][A-Z]{2,}|[a-z]{2,}[A-Z]{3,}/', $t->nodeValue)) {
+          $t->nodeValue = ucwords(strtolower($t->nodeValue), " /-(");
+        }
+      }
+    }
+  }
+
+  private static function numberedParagraphs(\DOMDocument $doc, \DOMElement $root): void {
+    $marker = static function (\DOMElement $p): ?array {
+      $text = ltrim(str_replace("\u{a0}", ' ', $p->textContent));
+      if (preg_match('/^(\(?\d{1,2}[.)])\s+\S/u', $text, $m)) {
+        return [0, $m[1]];
+      }
+      if (preg_match('/^(\(?(?:[a-h]|i{1,3}|iv|vi{0,3})\))\s+\S/u', $text, $m)) {
+        return [1, $m[1]];
+      }
+      return NULL;
+    };
+    // Removes the typed marker, then the spaces after it, across text nodes.
+    $strip = static function (\DOMElement $el, string $token): void {
+      $xpath = new \DOMXPath($el->ownerDocument);
+      $todo = $token;
+      foreach ($xpath->query('.//text()', $el) as $t) {
+        $v = preg_replace('/^[\s\x{a0}]+/u', '', $t->nodeValue);
+        if ($todo !== '') {
+          if (!str_starts_with($v, $todo)) {
+            if ($v === '') {
+              $t->nodeValue = '';
+              continue;
+            }
+            break;
+          }
+          $v = substr($v, strlen($todo));
+          $todo = '';
+        }
+        $v = preg_replace('/^[\s\x{a0}]+/u', '', $v);
+        $t->nodeValue = $v;
+        if ($v !== '') {
+          break;
+        }
+      }
+    };
+    $kids = array_values(array_filter(iterator_to_array($root->childNodes), static fn($n) => !($n instanceof \DOMText && trim($n->textContent) === '')));
+    for ($i = 0; $i < count($kids); $i++) {
+      $run = [];
+      for ($j = $i; $j < count($kids) && $kids[$j] instanceof \DOMElement && $kids[$j]->tagName === 'p' && ($mk = $marker($kids[$j])); $j++) {
+        if (!$run && $mk[0] !== 0) {
+          break;
+        }
+        $run[] = [$kids[$j], $mk];
+      }
+      if (count(array_filter($run, static fn($r) => $r[1][0] === 0)) < 2) {
+        continue;
+      }
+      $ol = $doc->createElement('ol');
+      $kids[$i]->parentNode->insertBefore($ol, $kids[$i]);
+      $li = NULL;
+      $sub = NULL;
+      foreach ($run as [$p, [$level, $token]]) {
+        $strip($p, $token);
+        $item = $doc->createElement('li');
+        while ($p->firstChild) {
+          $item->appendChild($p->firstChild);
+        }
+        if ($level === 0) {
+          $ol->appendChild($item);
+          [$li, $sub] = [$item, NULL];
+        }
+        else {
+          if (!$sub) {
+            $sub = $doc->createElement('ol');
+            $sub->setAttribute('type', 'a');
+            $li->appendChild($sub);
+          }
+          $sub->appendChild($item);
+        }
+        $p->parentNode->removeChild($p);
+      }
+      $i = $j - 1;
+    }
+  }
+
   private static function divParagraphs(\DOMDocument $doc, \DOMElement $root): void {
     $block = ['p', 'div', 'ul', 'ol', 'dl', 'table', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'iframe', 'section', 'figure', 'hr', 'form', 'video'];
     $divs = iterator_to_array($root->getElementsByTagName('div'));
@@ -2504,31 +2618,60 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    *
    */
-  private static function isBoldOnly(\DOMElement $p): bool {
-    $elements = [];
-    foreach ($p->childNodes as $n) {
-      if ($n instanceof \DOMText && trim($n->wholeText, " \t\n\r\0\x0B\u{00a0}") !== '') {
-        return FALSE;
-      }
-      if ($n instanceof \DOMElement) {
-        $elements[] = $n;
-      }
-    }
-    if (count($elements) !== 1 || !in_array(strtolower($elements[0]->tagName), ['strong', 'b'], TRUE)) {
-      return FALSE;
-    }
+  private static function isBoldOnly(\DOMElement $p, bool $any_next = FALSE): bool {
     // Board (POC round 2, stem-perl): a bold link or URL on its own line is a
     // link, not a heading.
-    if ($elements[0]->getElementsByTagName('a')->length || preg_match('#^\s*(https?://|www\.)#i', $p->textContent)) {
+    if ($p->getElementsByTagName('a')->length || $p->getElementsByTagName('img')->length || preg_match('#^\s*(https?://|www\.)#i', $p->textContent)) {
       return FALSE;
     }
-    $len = mb_strlen(trim($p->textContent));
+    // Every word is bold. Hub feedback (2026-10-27, andover newton strategic
+    // plan): the bold can sit inside italics or spans, and a section number
+    // ("I.", "2)") in front of it can be plain.
+    $xpath = new \DOMXPath($p->ownerDocument);
+    $bold = 0;
+    $first = TRUE;
+    foreach ($xpath->query('.//text()', $p) as $t) {
+      $v = trim($t->nodeValue, " \t\n\r\0\x0B\u{00a0}");
+      if ($v === '') {
+        continue;
+      }
+      $in_bold = FALSE;
+      for ($a = $t->parentNode; $a && $a !== $p; $a = $a->parentNode) {
+        if ($a instanceof \DOMElement && in_array(strtolower($a->tagName), ['strong', 'b'], TRUE)) {
+          $in_bold = TRUE;
+        }
+      }
+      if ($in_bold) {
+        $bold++;
+      }
+      elseif (!preg_match('/^[.):\-\x{2013}]+$/u', $v) && !($first && preg_match('/^\(?([IVXLC]+|\d{1,2}|[A-H])[.)]?$/', $v))) {
+        return FALSE;
+      }
+      $first = FALSE;
+    }
+    if (!$bold) {
+      return FALSE;
+    }
+    $text = trim(str_replace("\u{a0}", ' ', $p->textContent));
+    $len = mb_strlen($text);
+    $numbered = (bool) preg_match('/^\(?([IVXLC]+|\d{1,2}|[A-H])[.)]\s/', $text);
     $next = $p->nextSibling;
     while ($next && $next instanceof \DOMText && trim($next->wholeText) === '') {
       $next = $next->nextSibling;
     }
-    return $len > 3 && $len < 90 && $next !== NULL;
+    return $len > 3 && $len < ($numbered ? 160 : 90) && ($any_next || $next !== NULL);
   }
+
+  /**
+   * The previous (-1) or next (1) element sibling, skipping blank text.
+   */
+  private static function elementSibling(\DOMNode $n, int $dir): ?\DOMElement {
+    do {
+      $n = $dir < 0 ? $n->previousSibling : $n->nextSibling;
+    } while ($n && !$n instanceof \DOMElement && trim($n->textContent) === '');
+    return $n instanceof \DOMElement ? $n : NULL;
+  }
+
 
   /**
    * Pattern ruling: <dl> becomes bold terms with their text.
@@ -2723,9 +2866,28 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * An old-style Google Maps iframe (maps.google.com/maps?q=...&output=embed)
+   * as the google.com/maps/embed?pb= form the Embed block accepts.
+   *
+   * Hub feedback (2026-10-27, music /contact): the D7 map came over as a
+   * placeholder link. Google itself redirects the old form to this one.
+   */
+  public static function modernMapEmbed(string $code): string {
+    return preg_replace_callback('#src=(["\'])(https?:)?//(maps|www)\.google\.com/maps\?([^"\']*)\1#i', static function (array $m): string {
+      parse_str(html_entity_decode($m[4]), $q);
+      $place = trim((string) ($q['q'] ?? $q['hnear'] ?? ''));
+      if ($place === '' || ($q['output'] ?? '') !== 'embed') {
+        return $m[0];
+      }
+      return 'src=' . $m[1] . 'https://www.google.com/maps/embed?pb=!1m2!2m1!1s' . rawurlencode($place) . $m[1];
+    }, $code) ?? $code;
+  }
+
+  /**
    * Creates an Embed block, or NULL when no ys_embed source matches the code.
    */
   private function embedBlock(string $code): ?BlockContentInterface {
+    $code = self::modernMapEmbed($code);
     $manager = \Drupal::service('plugin.manager.embed_source');
     $source = $manager->loadPluginByCode($code);
     if (!$source || $source->getPluginId() === 'broken') {
