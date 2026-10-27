@@ -1115,6 +1115,19 @@ if ($phase === 'post') {
       }
       $tree = D7Context::sectionTree((int) $root_mlid);
     }
+    // Michael (hub feedback 2026-10-27, music and bell lab): a section menu
+    // that repeats what the main menu already shows is one navigation too
+    // many. D7 showed both (the sidebar block and the header menu), so the
+    // main menu wins: no collection when 80%+ of the section's pages are in
+    // the main menu's first three levels.
+    $in_main ??= array_flip(array_map(static fn($p) => (int) substr($p, 5), $d7->query(
+      "SELECT link_path FROM {menu_links} WHERE menu_name = 'main-menu' AND hidden = 0 AND depth <= 3 AND link_path LIKE 'node/%'")->fetchCol()));
+    $section_nids = array_filter(array_map(static fn($i) => (int) ($i['nid'] ?? 0), $tree ?: []));
+    $repeated = count(array_filter($section_nids, static fn($n) => isset($in_main[$n])));
+    if (count($section_nids) > 1 && $repeated / count($section_nids) >= 0.8) {
+      $out['notes'][] = "Section menu \"$title\": $repeated of " . count($section_nids) . " pages are already in the main menu, so no content collection was made (hub feedback 2026-10-27).";
+      continue;
+    }
     $root_new = $tree ? $lookup('migrate_map_spike_pages', $tree[0]['nid']) : NULL;
     if (!$root_new) {
       $out['notes'][] = "Section menu \"$title\" has no migrated landing page: no collection made.";
@@ -1254,6 +1267,32 @@ if ($phase === 'post') {
       \Drupal\Core\Cache\Cache::invalidateTags(['rendered', 'block_content_view']);
       $out['notes'][] = "Links to the live D7 site ($own): $moved now point at the migrated page" . ($stale ? '; ' . count($stale) . ' point at pages that did not migrate and still go to the old site: ' . implode(', ', array_slice(array_keys($stale), 0, 10)) . (count($stale) > 10 ? ', ...' : '') : '') . '.';
     }
+  }
+
+  // --- Sparse teaser images (Michael, hub feedback 2026-10-27, music and
+  // instrumentation): a list where most items have no teaser image shows a
+  // row of empty image slots, so its teaser images go off.
+  $with_image = [];
+  foreach (['post', 'event', 'resource'] as $type) {
+    $total = (int) $db->query("SELECT COUNT(*) FROM {node_field_data} WHERE status = 1 AND type = :t", [':t' => $type])->fetchField();
+    $imaged = $db->schema()->tableExists('node__field_teaser_media') ? (int) $db->query("SELECT COUNT(DISTINCT n.nid) FROM {node_field_data} n
+      JOIN {node__field_teaser_media} m ON m.entity_id = n.nid WHERE n.status = 1 AND n.type = :t", [':t' => $type])->fetchField() : 0;
+    $with_image[$type] = $total ? $imaged / $total : 1.0;
+  }
+  $blocks = \Drupal::entityTypeManager()->getStorage('block_content');
+  $off = [];
+  foreach ($blocks->loadByProperties(['type' => 'view']) as $block) {
+    $params = json_decode((string) $block->get('field_view_params')->params, TRUE) ?: [];
+    $types = (array) ($params['filters']['types'] ?? []);
+    $share = $types ? min(array_map(static fn($t) => $with_image[$t] ?? 1.0, $types)) : 1.0;
+    if (!empty($params['field_options']['show_thumbnail']) && $share < 0.5) {
+      unset($params['field_options']['show_thumbnail']);
+      $block->set('field_view_params', ['params' => json_encode($params)])->save();
+      $off[] = sprintf('%s (%d%% of %s items have one)', $block->label(), round($share * 100), implode('/', $types));
+    }
+  }
+  if ($off) {
+    $out['notes'][] = 'Teaser images turned off on lists where most items have none: ' . implode('; ', $off) . '.';
   }
 }
 
