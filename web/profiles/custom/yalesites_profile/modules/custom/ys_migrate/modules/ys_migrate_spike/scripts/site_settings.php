@@ -1205,6 +1205,56 @@ if ($phase === 'post') {
       $out['notes'][] = "D7 homepage lands on /$landed, not the front page node: check the YaleSites homepage by hand.";
     }
   }
+
+  // --- Links to the site's own live D7 domain (Michael, hub feedback
+  // 2026-10-27, english): once the site moves they'd point at the old site.
+  // A link whose page migrated becomes a relative link; one whose page didn't
+  // is left as is and listed at the top of the build log.
+  $own = strtolower((string) \Drupal::state()->get('ys_migrate_spike.host', ''));
+  if ($own !== '') {
+    $alias_manager = \Drupal::service('path_alias.manager');
+    $validator = \Drupal::service('path.validator');
+    $redirects = \Drupal::entityTypeManager()->getStorage('redirect');
+    $bare = preg_quote(preg_replace('/^www\./', '', $own), '#');
+    $pattern = '#https?://(?:www\.)?' . $bare . '(/[^"\'\s<>?\#]*)?([?\#][^"\'\s<>]*)?#i';
+    $moved = 0;
+    $stale = [];
+    $local = static function (array $m) use ($alias_manager, $validator, $redirects, &$moved, &$stale): ?string {
+      $p = '/' . trim(rawurldecode($m[1] ?? ''), '/');
+      if ($p === '/' || $alias_manager->getPathByAlias($p) !== $p || $validator->isValid(ltrim($p, '/'))
+        || $redirects->loadByProperties(['redirect_source__path' => ltrim($p, '/')])) {
+        $moved++;
+        return $p . ($m[2] ?? '');
+      }
+      $stale[$p] = TRUE;
+      return NULL;
+    };
+    foreach (['block_content__field_text', 'block_content_revision__field_text'] as $table) {
+      if (!$db->schema()->tableExists($table)) {
+        continue;
+      }
+      $rows = $db->query("SELECT entity_id, revision_id, delta, field_text_value FROM {{$table}} WHERE field_text_value LIKE :h",
+        [':h' => '%' . $db->escapeLike(preg_replace('/^www\./', '', $own)) . '%'])->fetchAll();
+      foreach ($rows as $r) {
+        $new = preg_replace_callback('#(href=["\'])' . substr($pattern, 1, -2) . '#i',
+          static fn($m) => ($l = $local(array_slice($m, 1))) !== NULL ? $m[1] . $l : $m[0], (string) $r->field_text_value);
+        if ($new !== $r->field_text_value) {
+          $db->update($table)->fields(['field_text_value' => $new])
+            ->condition('entity_id', $r->entity_id)->condition('revision_id', $r->revision_id)->condition('delta', $r->delta)->execute();
+        }
+      }
+    }
+    foreach (\Drupal::entityTypeManager()->getStorage('menu_link_content')->loadMultiple() as $link) {
+      $uri = (string) $link->get('link')->uri;
+      if (preg_match($pattern, $uri, $m) && $m[0] === $uri && ($l = $local($m)) !== NULL) {
+        $link->set('link', ['uri' => 'internal:' . $l] + ($link->get('link')->first()?->getValue() ?? []))->save();
+      }
+    }
+    if ($moved || $stale) {
+      \Drupal\Core\Cache\Cache::invalidateTags(['rendered', 'block_content_view']);
+      $out['notes'][] = "Links to the live D7 site ($own): $moved now point at the migrated page" . ($stale ? '; ' . count($stale) . ' point at pages that did not migrate and still go to the old site: ' . implode(', ', array_slice(array_keys($stale), 0, 10)) . (count($stale) > 10 ? ', ...' : '') : '') . '.';
+    }
+  }
 }
 
 print json_encode($out) . "\n";
