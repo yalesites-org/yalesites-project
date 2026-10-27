@@ -1,0 +1,56 @@
+id: spike_person_nodes
+label: 'SPIKE D7 person nodes to profiles'
+migration_group: ys_spike
+migration_tags: ['Drupal 7', 'spike']
+dependencies: { enforced: { module: [ys_migrate_spike] } }
+source:
+  # Michael's ruling R3 (hub feedback 2026-10-27, Title IX coordinators): D7
+  # person, people, staff and coordinator nodes become profiles. The site
+  # settings step maps those types to "profile".
+  plugin: d7_node
+  constants: { langcode: en, zero: 0, basic_html: basic_html, empty: '' }
+process:
+  _type: { plugin: spike_type_map, source: type, bundle: profile }
+  langcode: constants/langcode
+  _names: { plugin: get, source: [title, constants/empty, constants/empty] }
+  title: { plugin: spike_person_name, source: '@_names', part: title }
+  field_first_name: { plugin: spike_person_name, source: '@_names', part: first }
+  field_last_name: { plugin: spike_person_name, source: '@_names', part: last }
+  status: status
+  created: created
+  changed: changed
+  uid: constants/admin_uid
+  moderation_state:
+    plugin: static_map
+    source: status
+    map: { 0: draft, 1: published }
+  'path/pathauto': constants/zero
+  field_position: { plugin: spike_person_node, source: [nid, type], part: position }
+  field_email: { plugin: spike_person_node, source: [nid, type], part: email }
+  field_telephone: { plugin: spike_person_node, source: [nid, type], part: phone }
+  _photo:
+    - { plugin: spike_person_node, source: [nid, type], part: photo }
+    - { plugin: skip_on_empty, method: process }
+  field_media: { plugin: migration_lookup, migration: spike_media, source: '@_photo', no_stub: true }
+  # A D7 section or role field groups the people (Title IX: university vs
+  # deputy coordinators), the way people types do for D7 accounts.
+  field_affiliation:
+    - { plugin: spike_person_node, source: [nid, type], part: group }
+    - { plugin: skip_on_empty, method: process }
+    - { plugin: entity_generate, entity_type: taxonomy_term, bundle_key: vid, bundle: affiliation, value_key: name }
+  _extra:
+    plugin: spike_extra_fields
+    source: [nid, type]
+    entity_type: node
+    profile: true
+  layout_builder__layout:
+    plugin: spike_html_to_layout_builder
+    source: 'body/0/value'
+    file_dest_dir: d7
+    bundle: profile
+    extra_fields: true
+destination:
+  plugin: entity:node
+  default_bundle: profile
+migration_dependencies:
+  required: [spike_media, spike_documents]
