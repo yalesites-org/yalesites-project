@@ -46,7 +46,8 @@ class ExtraFields extends ProcessPluginBase {
     if ($entity === 'user') {
       $type = 'user';
     }
-    $profile = $entity === 'user';
+    // Hub feedback (2026-10-27): person nodes become profiles too.
+    $profile = $entity === 'user' || !empty($this->configuration['profile']);
     $out = ['top' => '', 'bottom' => '', 'tags' => []];
     try {
       $db = D7Context::db();
@@ -57,6 +58,9 @@ class ExtraFields extends ProcessPluginBase {
       return $out;
     }
     $skip = array_merge(['body'], (array) ($this->configuration['skip'] ?? []));
+    if (!empty($this->configuration['profile']) && $entity === 'node') {
+      $skip = array_merge($skip, array_values(array_filter(PersonNode::picks((string) $type))));
+    }
     $fields = [];
     foreach ($instances as $i) {
       $data = @unserialize((string) $i->data, ['allowed_classes' => FALSE]) ?: [];

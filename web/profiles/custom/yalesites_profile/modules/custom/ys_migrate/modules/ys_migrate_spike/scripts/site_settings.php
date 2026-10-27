@@ -105,9 +105,17 @@ if ($phase === 'pre') {
     if (preg_match('/^(news|blog|blogs?_post|reflections?|articles?|stor(y|ies))$/', $type)) {
       $map[$type] = 'post';
     }
+    // Michael's ruling R3 (hub feedback 2026-10-27, Title IX coordinators): a
+    // node type for people becomes profiles, when it has a person's fields.
+    elseif (preg_match('/^(person|persons|people|staff|faculty|team|members?|directory|profiles?)$|_(person|people|staff|faculty|coordinators?|members?|directory)$|^(staff|faculty|people)_/', $type)) {
+      $pick = \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PersonNode::picks($type);
+      if ($pick['position'] || $pick['email'] || $pick['photo']) {
+        $map[$type] = 'profile';
+      }
+    }
   }
   \Drupal::state()->set('ys_migrate_spike.type_map', $map + ['news' => 'post']);
-  $out['set']['state:type_map'] = ['value' => $map, 'why' => 'D7 types that read as posts'];
+  $out['set']['state:type_map'] = ['value' => $map, 'why' => 'D7 types that read as posts or profiles'];
   $handled = array_merge(['page', 'event', 'publications', 'rotating_feature', 'rotating_header_image', 'slideshow'], array_keys($map));
   foreach ($types as $type => $n) {
     if (!in_array($type, $handled, TRUE) && !isset($map[$type])) {
