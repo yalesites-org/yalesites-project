@@ -958,6 +958,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           continue;
         }
       }
+      // Michael (chat 2026-10-27, andovernewton): homepage news is always a
+      // dynamic news list, even when D7 hand-picked the items in a field.
+      $field = $b->module === 'fieldblock' ? (D7Context::fieldblockField((string) $b->delta) ?? []) : [];
+      if ($is_front && $bundle === 'page' && $field && preg_match('/news/', (string) ($field[3] ?? '')) && !isset($placed['post_list'])) {
+        $placed['post_list'] = TRUE;
+        $title = trim((string) $b->title);
+        $more = D7Context::moreLink($nid, D7Context::blockCssId('fieldblock', (string) $b->delta));
+        $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][]
+          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:post_list:|' . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES))
+          . '|3|' . ($more ? str_replace('|', '', $more['href']) . '|' . str_replace('|', '', htmlspecialchars($more['text'], ENT_NOQUOTES)) : '|') . ']]</p>'];
+        $this->report("Homepage news D7 hand-picked ({$field[3]}) became a news list of the latest posts; the hand-picked teaser text is not shown.");
+        continue;
+      }
       // Day round 16 (andovernewton): a fieldblock shows a field of this node.
       if ($b->module === 'fieldblock' && $bundle === 'page' && ($chunk = D7Context::fieldblockHtml($nid, (string) $b->delta, trim((string) $b->title))) !== '') {
         $more = D7Context::moreLink($nid, D7Context::blockCssId('fieldblock', (string) $b->delta));
