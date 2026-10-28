@@ -107,7 +107,11 @@ if ($phase === 'pre') {
     }
     // Michael's ruling R3 (hub feedback 2026-10-27, Title IX coordinators): a
     // node type for people becomes profiles, when it has a person's fields.
-    elseif (preg_match('/^(person|persons|people|staff|faculty|team|members?|directory|profiles?)$|_(person|people|staff|faculty|coordinators?|members?|directory)$|^(staff|faculty|people)_/', $type)) {
+    // Overnight regression (2026-10-28): the prefix rule also caught
+    // faculty_interest_groups (yalesite801, affinity groups) and
+    // faculty_staff_and_families_overv (yalesite48, overview pages).
+    elseif (preg_match('/^(person|persons|people|staff|faculty|team|members?|directory|profiles?)$|_(person|people|staff|faculty|coordinators?|members?|directory)(_\d{4})?$|^(staff|faculty|people)_/', $type)
+      && !preg_match('/group|overv|interest|page|resource|news|event|program|course|landing|info/', $type)) {
       $pick = \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PersonNode::picks($type);
       if ($pick['position'] || $pick['email'] || $pick['photo']) {
         $map[$type] = 'profile';
