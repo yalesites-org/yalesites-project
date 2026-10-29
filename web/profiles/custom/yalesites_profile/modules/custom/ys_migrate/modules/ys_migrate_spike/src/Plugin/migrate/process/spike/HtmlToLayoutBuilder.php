@@ -169,6 +169,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // Board rulings (POC round 2): sidebars come over on pages; the homepage
     // gets its image banner.
     $sidebar = $nid !== '' ? $this->sidebarFor((int) $nid, $type, $bundle, $is_front) : [];
+    if ($is_front && $bundle === 'page') {
+      $html = $this->logosToFooter($html);
+    }
     if ($nid !== '') {
       $html = $this->withContentBlocks($html, (int) $nid, $type, $bundle, $is_front);
     }
@@ -694,6 +697,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       if (!$custom) {
         continue;
       }
+      if ($is_front && ($custom->body = $this->logosToFooter((string) $custom->body)) === '') {
+        continue;
+      }
       $label = $label ?: '';
       if ($is_front && ($this->toFooter($label, (string) $custom->body) || $this->toCallouts($label, (string) $custom->body))) {
         continue;
@@ -763,6 +769,94 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     \Drupal::state()->set('ys_migrate_spike.footer_contact', $stash);
     $this->report('Homepage contact block moved to the site footer: ' . ($title ?: 'untitled'));
     return TRUE;
+  }
+
+  /**
+   * Sends partner or school logos on the homepage to the site footer.
+   *
+   * Batch-2 calls board (Michael, 2026-10-29, Yale-Smithsonian): a logo D7
+   * placed as homepage content goes to the footer's logo slot, not the body.
+   * The site settings step adds them to the footer logos. Yale's own logo is
+   * left out: the YaleSites footer already shows the Yale wordmark.
+   *
+   * @return string
+   *   The HTML without those paragraphs; '' when nothing else was left.
+   */
+  private function logosToFooter(string $html): string {
+    $found = self::footerLogos($html, (string) \Drupal::state()->get('ys_migrate_spike.host', ''));
+    if (!$found['logos'] && !$found['yale']) {
+      return $html;
+    }
+    if ($found['logos']) {
+      $stash = \Drupal::state()->get('ys_migrate_spike.footer_logos', []);
+      \Drupal::state()->set('ys_migrate_spike.footer_logos', array_merge($stash, $found['logos']));
+      $this->report('Homepage logo moved to the site footer logos: ' . implode(', ', array_map(static fn($l) => $l['alt'] ?: basename($l['src']), $found['logos'])));
+    }
+    if ($found['yale']) {
+      $this->report('Homepage Yale logo left out (the YaleSites footer shows the Yale wordmark)');
+    }
+    return $found['html'];
+  }
+
+  /**
+   * Paragraphs that hold only logos (partner or school), and the HTML without.
+   *
+   * A logo: an image whose file name or alt says "logo", or a small image
+   * (200px or less) linking to an outside site. A paragraph qualifies only
+   * when every image in it is a logo and it has no text of its own.
+   *
+   * @return array
+   *   'logos' (each src, alt, url), 'yale' (count of Yale's own logos left
+   *   out) and 'html' ('' when only rules and empty paragraphs are left).
+   */
+  public static function footerLogos(string $html, string $own_host = ''): array {
+    $none = ['logos' => [], 'yale' => 0, 'html' => $html];
+    if (!preg_match('/<img\b/i', $html)) {
+      return $none;
+    }
+    $doc = new \DOMDocument();
+    libxml_use_internal_errors(TRUE);
+    $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    $xp = new \DOMXPath($doc);
+    $logos = [];
+    $yale = 0;
+    foreach (iterator_to_array($xp->query('//*[@id="spike-root"]//p[.//img] | //*[@id="spike-root"]/div[.//img]')) as $p) {
+      if (!$p->parentNode || trim(preg_replace('/[\s\x{00a0}|\x{00b7}]+/u', '', $p->textContent)) !== '' || $xp->query('.//*[not(self::img or self::a or self::span or self::br or self::strong or self::em)]', $p)->length) {
+        continue;
+      }
+      $found = [];
+      foreach ($xp->query('.//img', $p) as $img) {
+        $src = (string) $img->getAttribute('src');
+        $alt = trim((string) $img->getAttribute('alt'));
+        $link = $xp->query('ancestor::a[1]', $img)->item(0);
+        $href = $link ? trim((string) $link->getAttribute('href')) : '';
+        preg_match_all('/(?:^|[\s;])(width|height)\s*[:=]\s*"?(\d+)/i', $img->getAttribute('style') . ' width=' . $img->getAttribute('width') . ' height=' . $img->getAttribute('height'), $dims, PREG_SET_ORDER);
+        $size = $dims ? max(array_map(static fn($d) => (int) $d[2], $dims)) : 0;
+        $named = (bool) preg_match('/\blogos?\b|[_\-]logos?\b|\blogos?[_\-]/i', rawurldecode(basename((string) parse_url($src, PHP_URL_PATH))) . ' ' . $alt);
+        if (!$named && !($size > 0 && $size <= 200 && $href !== '' && self::isExternal($href, $own_host))) {
+          continue 2;
+        }
+        $own = preg_match('#^(https?:)?//(www\.)?yale\.edu/?$#i', $href) || preg_match('/yale[_ -]?(univ|university|logo|wordmark)/i', rawurldecode(basename((string) parse_url($src, PHP_URL_PATH))) . ' ' . $alt);
+        $found[] = $own ? NULL : ['src' => $src, 'alt' => $alt, 'url' => $href];
+      }
+      if (!$found) {
+        continue;
+      }
+      $yale += count(array_filter($found, 'is_null'));
+      $logos = array_merge($logos, array_values(array_filter($found)));
+      $p->parentNode->removeChild($p);
+    }
+    if (!$logos && !$yale) {
+      return $none;
+    }
+    $root = $doc->getElementById('spike-root');
+    $out = '';
+    foreach ($root->childNodes as $child) {
+      $out .= $doc->saveHTML($child);
+    }
+    $rest = preg_replace('#<hr\b[^>]*>|<p\b[^>]*>(\s|&nbsp;|\x{00a0})*</p>#iu', '', $out);
+    return ['logos' => $logos, 'yale' => $yale, 'html' => trim(strip_tags($rest, '<img><iframe><video><audio><object><embed><table><form>')) === '' ? '' : $out];
   }
 
   /**
@@ -1111,6 +1205,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       foreach ($rows as $b) {
         $custom = D7Context::customBlock((string) $b->delta);
         if (!$custom) {
+          continue;
+        }
+        if ($is_front && $bundle === 'page' && ($custom->body = $this->logosToFooter((string) $custom->body)) === '') {
           continue;
         }
         if (!empty($custom->php)) {

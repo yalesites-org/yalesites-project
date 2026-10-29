@@ -65,4 +65,44 @@ class BatchTwoCallsTest extends UnitTestCase {
     $this->assertSame(1.0, HtmlToLayoutBuilder::firstPageImageShare([], 10));
   }
 
+  /**
+   * Yale-Smithsonian's homepage block: Yale's logo and the Smithsonian's.
+   *
+   * @covers ::footerLogos
+   */
+  public function testHomepagePartnerLogoGoesToTheFooter(): void {
+    $html = '<hr /> <p><a href="http://www.yale.edu"><img alt="yale logo" src="/sites/default/files/images/yaleuniv-blue.png" style="width:150px; height:60px; float:left" width="150" height="60" /></a> '
+      . '<a href="http://www.si.edu"><img alt="smithsonian logo" src="/sites/default/files/images/SI%20logo_75.png" style="width:75px; height:75px; float:right" width="75" height="75" /></a></p>';
+    $found = HtmlToLayoutBuilder::footerLogos($html, 'yale-smithsonian.yale.edu');
+    $this->assertSame([['src' => '/sites/default/files/images/SI%20logo_75.png', 'alt' => 'smithsonian logo', 'url' => 'http://www.si.edu']], $found['logos']);
+    $this->assertSame(1, $found['yale']);
+    $this->assertSame('', $found['html']);
+    // An unnamed small image linking to an outside org counts too; the rest of
+    // the body stays.
+    $found = HtmlToLayoutBuilder::footerLogos('<p>Welcome.</p><p><a href="https://www.si.edu"><img src="/files/si.png" width="90" height="90" alt="Smithsonian"></a></p>', 'x.yale.edu');
+    $this->assertCount(1, $found['logos']);
+    $this->assertStringContainsString('Welcome.', $found['html']);
+    $this->assertStringNotContainsString('si.png', $found['html']);
+  }
+
+  /**
+   * A logo beside text, a photo, or a small image linking inside stays put.
+   *
+   * @covers ::footerLogos
+   */
+  public function testImagesThatAreNotLoneLogosStay(): void {
+    $cases = [
+      '<p><img src="/files/partner-logo.png" alt="Partner logo"> Our partner since 2010.</p>',
+      '<p><a href="https://www.si.edu"><img src="/files/field-trip.jpg" width="800" height="500" alt="Students at the museum"></a></p>',
+      '<p><a href="/about"><img src="/files/icon.png" width="60" height="60" alt="About"></a></p>',
+      '<p>No images here.</p>',
+    ];
+    foreach ($cases as $html) {
+      $found = HtmlToLayoutBuilder::footerLogos($html, 'x.yale.edu');
+      $this->assertSame([], $found['logos'], $html);
+      $this->assertSame(0, $found['yale'], $html);
+      $this->assertSame($html, $found['html']);
+    }
+  }
+
 }
