@@ -35,4 +35,29 @@ class TypeMap extends ProcessPluginBase {
     return $value;
   }
 
+  /**
+   * The D7 types a site's board ruling leaves out, with the handoff note.
+   *
+   * Open-calls board (Michael, 2026-10-29, babysitting-directory): a type
+   * the board left out for one site (poc/overrides.json "leave_out_types",
+   * type => what it holds) doesn't migrate, and the owner is asked first.
+   *
+   * @param array $types
+   *   Published D7 node counts by type.
+   * @param array $override
+   *   The site's overrides (poc/overrides.json).
+   *
+   * @return string[]
+   *   The site note, by type left out; only types the site has.
+   */
+  public static function leftOut(array $types, array $override): array {
+    $notes = [];
+    foreach ((array) ($override['leave_out_types'] ?? []) as $type => $what) {
+      if (isset($types[$type])) {
+        $notes[$type] = sprintf('Left out on purpose: D7 content type "%s" (%d published%s). Talk to the owner first.', $type, $types[$type], is_string($what) && $what !== '' ? ', ' . $what : '');
+      }
+    }
+    return $notes;
+  }
+
 }
