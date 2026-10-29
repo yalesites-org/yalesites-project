@@ -177,6 +177,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     // Day round 16 (legacy.yalesites): insert_block / insert_view tokens.
     $html = $this->inlineBlockTokens($html);
+    // Batch-2 calls board (Michael, 2026-10-29, homepage-items-as-events):
+    // dated homepage items that read as events become Events plus an Event
+    // View in their place.
+    if ($is_front && $bundle === 'page' && ($plan = self::homepageEventPlan($html))) {
+      $html = $this->homepageEvents($plan);
+    }
     // Round 6 (chat): a D7 page that lists people or citations becomes
     // Profiles or Resources plus list blocks; lines that don't parse stay as
     // text and are reported. The plan comes from poc/detect_lists.py.
@@ -767,6 +773,182 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $term->save();
     }
     return (int) $term->id();
+  }
+
+  /**
+   * Creates the Events of a homepage event plan; returns the new homepage HTML.
+   *
+   * Homepage board (homepage-events-list): the homepage shows an events
+   * list only when D7 showed upcoming events. Past-only items stay as text.
+   */
+  private function homepageEvents(array $plan): string {
+    if (max(array_column($plan['entries'], 'start')) < \Drupal::time()->getRequestTime()) {
+      $this->report(sprintf('Homepage items that read as events (%d) are all past: kept as text, no events list (homepage-events-list ruling)', count($plan['entries'])));
+      return $plan['original'];
+    }
+    $nodes = $this->entityTypeManager->getStorage('node');
+    $made = 0;
+    $kept = '';
+    foreach ($plan['entries'] as $e) {
+      $fields = [
+        'type' => 'event',
+        'title' => mb_substr($e['title'], 0, 255),
+        'field_event_date' => [
+          'value' => $e['start'],
+          'end_value' => $e['end'],
+          'duration' => intdiv($e['end'] - $e['start'], 60),
+          'timezone' => 'America/New_York',
+        ],
+        'status' => 1,
+        'moderation_state' => 'published',
+        'uid' => 1,
+      ];
+      if ($e['href'] !== '') {
+        $fields['field_event_cta'] = ['uri' => self::linkUri($e['href']), 'title' => 'More information'];
+      }
+      if ($e['description'] !== '') {
+        $fields['field_teaser_text'] = ['value' => '<p>' . htmlspecialchars($e['description'], ENT_NOQUOTES) . '</p>', 'format' => 'basic_html'];
+      }
+      try {
+        $node = $nodes->create($fields);
+        $text = $e['description'] !== '' ? [['layout' => 'layout_onecol', 'regions' => ['content' => [$this->textBlock('<p>' . htmlspecialchars($e['description'], ENT_NOQUOTES) . '</p>')]]]] : [];
+        $node->set('layout_builder__layout', $this->bundleSections('event', $text));
+        $node->save();
+        $made++;
+      }
+      catch (\Throwable $t) {
+        $this->report('Homepage item not saved as an event (' . mb_substr($t->getMessage(), 0, 80) . '): ' . $e['title']);
+        $kept .= $e['html'];
+      }
+    }
+    $this->report(sprintf('Homepage items that read as events (homepage-items-as-events ruling): %d events created, shown in an upcoming Event View in their place; their format and place were not in D7, so check them', $made));
+    return str_replace('<p>[[spike:events]]</p>', ($made ? '<p>[[spike:event_list:@future||3||]]</p>' : '') . $kept, $plan['html']);
+  }
+
+  /**
+   * The homepage items that read as events, or NULL.
+   *
+   * Batch-2 calls board (Michael, 2026-10-29, Yale College Science): dated
+   * homepage lines become Events. Conservative: a run of 3+ lines in a row,
+   * each a bold or linked title first, then exactly one date ("Friday,
+   * October 2, 2026") and a time span ("4:00-5:00pm"). Deadlines ("due",
+   * "deadline") and repeating dates ("every", "each", "beginning") are not
+   * events and stay as text. Two such runs is left alone.
+   *
+   * @param string $html
+   *   The homepage HTML.
+   * @param string $zone
+   *   The timezone the dates are in.
+   *
+   * @return array|null
+   *   entries (title, start, end as timestamps, href, description, html);
+   *   html (the page with the run replaced by <p>[[spike:events]]</p>);
+   *   original (the page as it was).
+   */
+  public static function homepageEventPlan(string $html, string $zone = 'America/New_York'): ?array {
+    $months = 'January|February|March|April|May|June|July|August|September|October|November|December';
+    if (!preg_match('/\b(?:' . $months . ')\s+\d{1,2},?\s+\d{4}\b/', $html)) {
+      return NULL;
+    }
+    $doc = new \DOMDocument();
+    libxml_use_internal_errors(TRUE);
+    $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    $root = $doc->getElementById('spike-root');
+    $clean = static fn(string $t): string => trim(preg_replace('/[\s\x{00a0}]+/u', ' ', $t));
+    $date_re = '/(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,?\s+)?(' . $months . ')\s+(\d{1,2}),?\s+(\d{4})/';
+    $time_re = '/(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?\.?\s*[-\x{2013}\x{2014}]\s*(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?/iu';
+    $item = static function (\DOMElement $p) use ($clean, $date_re, $time_re, $zone): ?array {
+      $lead = $p->firstChild;
+      while ($lead && $clean($lead->textContent) === '') {
+        $lead = $lead->nextSibling;
+      }
+      if (!$lead instanceof \DOMElement || !in_array($lead->nodeName, ['strong', 'b', 'a'], TRUE)) {
+        return NULL;
+      }
+      $text = $clean($p->textContent);
+      $title = trim($clean($lead->textContent), " ,:;\u{2013}-");
+      if (mb_strlen($title) < 3 || mb_strlen($title) > 200 || preg_match('/\b(deadline|due|every|each|beginning|starting)\b/i', $text)
+        || preg_match_all($date_re, $text, $dates, PREG_SET_ORDER) !== 1 || preg_match('/\d{4}/', $title)) {
+        return NULL;
+      }
+      $after = substr($text, strpos($text, $dates[0][0]) + strlen($dates[0][0]));
+      if (!preg_match($time_re, $after, $t)) {
+        return NULL;
+      }
+      $end_ap = strtolower($t[6]);
+      $start_ap = strtolower($t[3] ?? '') ?: ((int) $t[1] % 12 > (int) $t[4] % 12 && $end_ap === 'p' ? 'a' : $end_ap);
+      $hour = static fn(string $h, string $ap): int => (int) $h % 12 + ($ap === 'p' ? 12 : 0);
+      $day = sprintf('%04d-%02d-%02d', $dates[0][3], date('n', strtotime($dates[0][1] . ' 1 2000')), $dates[0][2]);
+      $tz = new \DateTimeZone($zone);
+      $start = (new \DateTime(sprintf('%s %02d:%02d', $day, $hour($t[1], $start_ap), (int) ($t[2] ?: 0)), $tz))->getTimestamp();
+      $end = (new \DateTime(sprintf('%s %02d:%02d', $day, $hour($t[4], $end_ap), (int) ($t[5] ?: 0)), $tz))->getTimestamp();
+      if ($end <= $start) {
+        return NULL;
+      }
+      // What the line says besides its title, date and time.
+      $rest = str_replace([$clean($lead->textContent), $dates[0][0], $t[0]], '', $text);
+      $rest = trim(preg_replace('/^[\s,.:;\x{2013}-]+|[\s,.:;\x{2013}-]+$/u', '', $rest));
+      $href = '';
+      foreach ($p->getElementsByTagName('a') as $a) {
+        $href = trim((string) $a->getAttribute('href'));
+        break;
+      }
+      return [
+        'title' => $title,
+        'start' => $start,
+        'end' => $end,
+        'href' => html_entity_decode($href),
+        'description' => str_word_count($rest) >= 3 ? $rest : '',
+        'html' => $p->ownerDocument->saveHTML($p),
+      ];
+    };
+    $runs = [];
+    $run = [];
+    $walk = static function (\DOMElement $el) use (&$walk, &$runs, &$run, $item, $clean): void {
+      foreach (iterator_to_array($el->childNodes) as $c) {
+        if (!$c instanceof \DOMElement) {
+          if ($clean($c->textContent) !== '' && $run) {
+            $runs[] = $run;
+            $run = [];
+          }
+          continue;
+        }
+        if ($c->nodeName === 'p' && $clean($c->textContent) === '') {
+          continue;
+        }
+        if ($c->nodeName === 'p' && ($e = $item($c))) {
+          $run[] = [$c, $e];
+          continue;
+        }
+        if ($run) {
+          $runs[] = $run;
+          $run = [];
+        }
+        if (in_array($c->nodeName, ['div', 'section'], TRUE)) {
+          $walk($c);
+        }
+      }
+      if ($run) {
+        $runs[] = $run;
+        $run = [];
+      }
+    };
+    $walk($root);
+    $runs = array_values(array_filter($runs, static fn($r) => count($r) >= 3));
+    if (count($runs) !== 1) {
+      return NULL;
+    }
+    $marker = $doc->createElement('p', '[[spike:events]]');
+    $runs[0][0][0]->parentNode->insertBefore($marker, $runs[0][0][0]);
+    foreach ($runs[0] as [$p]) {
+      $p->parentNode->removeChild($p);
+    }
+    $out = '';
+    foreach ($root->childNodes as $c) {
+      $out .= $doc->saveHTML($c);
+    }
+    return ['entries' => array_column($runs[0], 1), 'html' => trim($out), 'original' => $html];
   }
 
   /**
