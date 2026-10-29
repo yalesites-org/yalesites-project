@@ -275,4 +275,79 @@ class BatchTwoCallsTest extends UnitTestCase {
     }
   }
 
+  /**
+   * YIBS /hutchinson-fellows as D7 has it: a mentor under several clusters.
+   */
+  private static function hutchinsonBody(): string {
+    $person = static fn(string $name, string $title): string => '<table><tr><td><img alt="" src="/sites/default/files/images/x.png"></td><td><p><strong>' . $name . '</strong></p><p><em>' . $title . '</em></p></td></tr></table>';
+    return '<p>The Hutchinson Environmental Program supports postdoctoral fellows.</p><h2>2025 - 2027 Research Clusters</h2><dl class="ckeditor-accordion">'
+      . '<dt>Cluster VII - Infectious diseases</dt><dd><p>Health and climate.</p><h3><strong>Affiliated Faculty</strong></h3>'
+      . $person('Vanessa Ezenwa', 'Professor') . $person('Eli Fenichel', 'Professor') . '</dd>'
+      . '<dt>Cluster VIII - Marine coastal ecosystems</dt><dd><p>Oceans.</p>' . $person('Martha Mu<span>&ntilde;</span>oz', 'Assistant Professor') . '</dd></dl>'
+      . '<h2>2024 - 2026 Research Clusters</h2><dl class="ckeditor-accordion">'
+      . '<dt>Cluster II - Trophic Ecology of African Savannas&nbsp;</dt><dd><p>Savannas.</p>' . $person('Vanessa&nbsp;Ezenwa', 'Professor') . $person('Carla Staver', 'Associate Director') . '</dd></dl>'
+      . '<h2>Meet our current Hutchinson Postdoctoral Associates</h2>';
+  }
+
+  /**
+   * Hutchinson fellows: each cluster's people, a person in several clusters.
+   *
+   * @covers ::accordionClusters
+   */
+  public function testAccordionClustersListTheirPeople(): void {
+    $entries = HtmlToLayoutBuilder::mergePeople([
+      ['name' => 'Vanessa Ezenwa'], ['name' => 'Eli Fenichel'], ['name' => 'Martha Muñoz'],
+      ['name' => 'Vanessa Ezenwa'], ['name' => 'Carla Staver'],
+    ]);
+    $clusters = HtmlToLayoutBuilder::accordionClusters(self::hutchinsonBody(), $entries);
+    $this->assertSame([
+      'Cluster VII - Infectious diseases' => [0, 1],
+      'Cluster VIII - Marine coastal ecosystems' => [2],
+      'Cluster II - Trophic Ecology of African Savannas' => [0, 3],
+    ], $clusters);
+  }
+
+  /**
+   * Not an accordion people page: no clusters, so one directory as before.
+   *
+   * @covers ::accordionClusters
+   */
+  public function testNoClustersWithoutAnAccordionOfPeople(): void {
+    $entries = [['name' => 'Vanessa Ezenwa'], ['name' => 'Carla Staver']];
+    // No accordion at all.
+    $this->assertSame([], HtmlToLayoutBuilder::accordionClusters('<p><strong>Vanessa Ezenwa</strong></p><p><strong>Carla Staver</strong></p>', $entries));
+    // One cluster only.
+    $this->assertSame([], HtmlToLayoutBuilder::accordionClusters('<dl><dt>Cluster I</dt><dd><p>Vanessa Ezenwa</p><p>Carla Staver</p></dd></dl>', $entries));
+    // Someone on the list is in no cluster.
+    $this->assertSame([], HtmlToLayoutBuilder::accordionClusters('<dl><dt>Cluster I</dt><dd><p>Vanessa Ezenwa</p></dd><dt>Cluster II</dt><dd><p>Vanessa Ezenwa</p></dd></dl><p>Carla Staver</p>', $entries));
+    // A name inside a longer name is not that person.
+    $this->assertSame([], HtmlToLayoutBuilder::accordionClusters('<dl><dt>A</dt><dd><p>Carla Staverson</p><p>Vanessa Ezenwa</p></dd><dt>B</dt><dd><p>Vanessa Ezenwa</p></dd></dl>', $entries));
+  }
+
+  /**
+   * Each cluster's View goes at the end of its own section.
+   *
+   * @covers ::withClusterMarkers
+   */
+  public function testClusterViewsSitUnderTheirHeadings(): void {
+    // The page text as the list plan leaves it: accordion titles as h3s.
+    $html = '<h2>2025 - 2027 Research Clusters</h2><h3>Cluster VII - Infectious diseases</h3><p>Health and climate.</p>'
+      . '<h3>Cluster VIII - Marine coastal ecosystems</h3><p>Oceans.</p><h3><strong>Affiliated&nbsp;Faculty</strong></h3>'
+      . '<h2>2024 - 2026 Research Clusters</h2><h3>Cluster II - Trophic Ecology of African Savannas&nbsp;</h3><p>Savannas.</p>';
+    $out = HtmlToLayoutBuilder::withClusterMarkers($html, [
+      'Cluster VII - Infectious diseases' => '[A]',
+      'Cluster VIII - Marine coastal ecosystems' => '[B]',
+      'Cluster II - Trophic Ecology of African Savannas' => '[C]',
+    ]);
+    $this->assertSame('<h2>2025 - 2027 Research Clusters</h2><h3>Cluster VII - Infectious diseases</h3><p>Health and climate.</p>[A]'
+      . '<h3>Cluster VIII - Marine coastal ecosystems</h3><p>Oceans.</p><h3><strong>Affiliated&nbsp;Faculty</strong></h3>[B]'
+      . '<h2>2024 - 2026 Research Clusters</h2><h3>Cluster II - Trophic Ecology of African Savannas&nbsp;</h3><p>Savannas.</p>[C]', $out);
+    // After the last panel, the heading that followed the D7 accordion ends it.
+    $this->assertSame(['2024 - 2026 Research Clusters', 'Meet our current Hutchinson Postdoctoral Associates'], HtmlToLayoutBuilder::accordionEnds(self::hutchinsonBody() . '<p>x</p>'));
+    $tail = '<h3>Cluster II</h3><p>Savannas.</p><h3><a href="/fellows"><strong>Meet our current Hutchinson Postdoctoral&nbsp;Associates</strong></a></h3>';
+    $this->assertSame('<h3>Cluster II</h3><p>Savannas.</p>[C]' . substr($tail, 35), HtmlToLayoutBuilder::withClusterMarkers($tail, ['Cluster II' => '[C]'], ['Meet our current Hutchinson Postdoctoral Associates']));
+    // A cluster whose heading isn't on the page: no per-cluster Views.
+    $this->assertNull(HtmlToLayoutBuilder::withClusterMarkers($html, ['Cluster VII - Infectious diseases' => '[A]', 'Cluster IX - Missing' => '[X]']));
+  }
+
 }
