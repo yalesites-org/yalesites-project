@@ -84,6 +84,7 @@ if ($phase === 'pre') {
   \Drupal::state()->delete('ys_migrate_spike.collections');
   \Drupal::state()->delete('ys_migrate_spike.reusable');
   \Drupal::state()->delete('ys_migrate_spike.footer_contact');
+  \Drupal::state()->delete('ys_migrate_spike.footer_logos');
   // Local POC only: PHP warnings stay in the log, not on the page, so board
   // screenshots show what visitors see (production hides them too). The atomic
   // resource-thumbnail warning they showed is platform ticket 01.
@@ -668,6 +669,15 @@ if ($phase === 'post') {
       $out['notes'][] = 'Homepage contact block moved to the footer text (homepage board).';
     }
   }
+  // Batch-2 calls board (Michael, 2026-10-29, Yale-Smithsonian): partner or
+  // school logos on the homepage (the converter set them aside) join the
+  // footer logos.
+  foreach (\Drupal::state()->get('ys_migrate_spike.footer_logos', []) as $logo) {
+    if (!in_array($logo['src'], array_column($logos, 'src'), TRUE)) {
+      $logos[] = $logo;
+      $out['notes'][] = 'Homepage logo moved to the footer logos: ' . ($logo['alt'] ?: basename($logo['src'])) . '.';
+    }
+  }
   if (!$placed_message && trim(strip_tags($msg_html)) !== '') {
     $out['notes'][] = 'D7 has a footer message that is not placed on the live site: skipped.';
   }
@@ -732,8 +742,11 @@ if ($phase === 'post') {
       $media->save();
       $logo_values[] = ['logo' => (string) $media->id(), 'logo_url' => $logo['url'] ? $fix_url($logo['url']) : ''];
     }
+    if (count($logo_values) > 2) {
+      $out['notes'][] = sprintf('Footer has %d logos; the footer settings form holds 2, so an editor sees only the first 2 there (all show on the site).', count($logo_values));
+    }
     if ($logo_values) {
-      $set('ys_core.footer_settings', 'content.logos', $logo_values, 'images in D7 footer blocks');
+      $set('ys_core.footer_settings', 'content.logos', $logo_values, 'images in D7 footer blocks and homepage logos');
     }
   }
   else {
