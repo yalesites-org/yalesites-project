@@ -181,7 +181,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // Profiles or Resources plus list blocks; lines that don't parse stay as
     // text and are reported. The plan comes from poc/detect_lists.py.
     if ($bundle === 'page' && $nid !== '' && ($plan = self::listPlan()[$nid] ?? NULL)) {
-      $html = $this->listPage($plan, (string) $row->getSourceProperty('title'));
+      $html = $this->listPage($plan, (string) $row->getSourceProperty('title'), $html);
     }
     // Batch-2 calls board (Michael, 2026-10-29): a page that is mainly a list
     // of titled documents becomes Resources plus a Resource View the same way.
@@ -393,7 +393,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Creates the Profiles or Resources of a list page; returns its new body HTML.
    */
-  private function listPage(array $plan, string $title = ''): string {
+  private function listPage(array $plan, string $title = '', string $body = ''): string {
     $nodes = $this->entityTypeManager->getStorage('node');
     $markers = '';
     if ($plan['kind'] === 'people') {
@@ -412,10 +412,24 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // Hub batch 2 (yibs hutchinson-fellows): a mentor listed under three
       // clusters became three profiles. One person is one profile.
       $plan['entries'] = self::mergePeople($plan['entries']);
-      foreach ($plan['entries'] as $e) {
+      // Batch-2 calls board (Michael, 2026-10-29, accordion-people-view-per-
+      // cluster): on an accordion people page each cluster gets its own
+      // profile View. Each person carries an affiliation term per cluster
+      // they are listed under (the profile View's category filter).
+      $clusters = self::accordionClusters($body, $plan['entries']);
+      $cluster_tids = [];
+      foreach (array_keys($clusters) as $cluster) {
+        $cluster_tids[$cluster] = $this->term('affiliation', mb_substr($cluster, 0, 255));
+      }
+      foreach ($plan['entries'] as $n => $e) {
         $aff = $e['affiliation'] ?? 'Current';
         $terms[$aff] ??= $this->term('affiliation', $aff);
         $affiliation = array_merge([['target_id' => $terms[$aff]]], $page_tid ? [['target_id' => $page_tid]] : []);
+        foreach ($clusters as $cluster => $members) {
+          if (in_array($n, $members, TRUE)) {
+            $affiliation[] = ['target_id' => $cluster_tids[$cluster]];
+          }
+        }
         // Hub batch 2 (history staff: "are these profiles on this site?"):
         // someone who already has a profile (a D7 account or person node, or
         // an earlier list page) keeps it. It joins this page's directory, and
@@ -452,6 +466,23 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $bio = !empty($e['bio']) ? [['layout' => 'layout_onecol', 'regions' => ['content' => [$this->textBlock($e['bio'])]]]] : [];
         $node->set('layout_builder__layout', $this->bundleSections('profile', $bio));
         $node->save();
+      }
+      if ($clusters) {
+        $cluster_markers = [];
+        foreach ($clusters as $cluster => $members) {
+          $photos = count(array_filter($members, static fn($n) => !empty($plan['entries'][$n]['photo'])));
+          $mode = $photos >= 0.5 * count($members) ? 'card' : 'list_item';
+          $cluster_markers[$cluster] = '<p>[[spike:profiles:' . $cluster_tids[$cluster] . ':' . $mode . '|]]</p>';
+        }
+        $out = self::withClusterMarkers(($plan['intro_html'] ?? '') . ($plan['rest_html'] ?? ''), $cluster_markers, self::accordionEnds($body));
+        if ($out !== NULL) {
+          $this->report(sprintf('People list page (accordion-people-view-per-cluster ruling): %d profiles, one profile View per cluster (%d clusters), each filtered by its cluster\'s affiliation term', count($plan['entries']), count($clusters)));
+          foreach ($plan['misses'] as $miss) {
+            $this->report('List line not parsed, kept as text: ' . $miss);
+          }
+          return $out;
+        }
+        $this->report('Accordion people page: a cluster heading was not found, so the page has one directory instead of a View per cluster');
       }
       foreach (['Current' => 'Current', 'Alumni' => 'Alumni'] as $aff => $heading) {
         if (isset($terms[$aff])) {
@@ -728,6 +759,164 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $term->save();
     }
     return (int) $term->id();
+  }
+
+  /**
+   * The people of each accordion cluster on a people list page.
+   *
+   * Batch-2 calls board (Michael, 2026-10-29, YIBS /hutchinson-fellows): an
+   * accordion (<dt> title, <dd> panel) per research cluster, each listing
+   * its mentors. A person is in a cluster when their name is in its panel;
+   * one person can be in several. Conservative: two or more clusters with
+   * people, and every entry in at least one; otherwise none.
+   *
+   * @param string $html
+   *   The D7 page body.
+   * @param array $entries
+   *   The people list entries (merged, one per person).
+   *
+   * @return array
+   *   Cluster title => entry indexes, in page order. Empty when it doesn't fit.
+   */
+  public static function accordionClusters(string $html, array $entries): array {
+    if (!$entries || stripos($html, '<dt') === FALSE) {
+      return [];
+    }
+    $norm = static fn(string $t): string => mb_strtolower(trim(preg_replace('/[\s\x{00a0}]+/u', ' ', html_entity_decode($t, ENT_QUOTES | ENT_HTML5))));
+    $doc = new \DOMDocument();
+    libxml_use_internal_errors(TRUE);
+    $doc->loadHTML('<?xml encoding="utf-8"?><div>' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    $clusters = [];
+    $in = [];
+    foreach ($doc->getElementsByTagName('dt') as $dt) {
+      $title = trim(preg_replace('/[\s\x{00a0}]+/u', ' ', $dt->textContent));
+      $dd = $dt->nextSibling;
+      while ($dd && !($dd instanceof \DOMElement)) {
+        $dd = $dd->nextSibling;
+      }
+      if ($title === '' || !$dd || strtolower($dd->nodeName) !== 'dd') {
+        continue;
+      }
+      $panel = ' ' . $norm(self::blockText($dd)) . ' ';
+      $members = [];
+      foreach ($entries as $n => $e) {
+        $name = $norm((string) ($e['name'] ?? ''));
+        if ($name !== '' && preg_match('/(?<![\p{L}])' . preg_quote($name, '/') . '(?![\p{L}])/u', $panel)) {
+          $members[] = $n;
+          $in[$n] = TRUE;
+        }
+      }
+      if ($members) {
+        $clusters[$title] = $members;
+      }
+    }
+    return count($clusters) >= 2 && count($in) === count($entries) ? $clusters : [];
+  }
+
+  /**
+   * The text of the first heading after each accordion (<dl>), if any.
+   *
+   * The list plan turns accordion titles into headings, so the end of the
+   * last panel is only known from the D7 page: the heading after the <dl>
+   * ("Meet our current Hutchinson Postdoctoral Associates").
+   *
+   * @return string[]
+   *   Heading texts.
+   */
+  public static function accordionEnds(string $html): array {
+    if (stripos($html, '<dl') === FALSE) {
+      return [];
+    }
+    $doc = new \DOMDocument();
+    libxml_use_internal_errors(TRUE);
+    $doc->loadHTML('<?xml encoding="utf-8"?><div>' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    $ends = [];
+    foreach ($doc->getElementsByTagName('dl') as $dl) {
+      for ($n = $dl->nextSibling; $n; $n = $n->nextSibling) {
+        if (!$n instanceof \DOMElement) {
+          continue;
+        }
+        if (preg_match('/^h[1-6]$/i', $n->nodeName)) {
+          $ends[] = $n->textContent;
+          break;
+        }
+        if (in_array(strtolower($n->nodeName), ['dl', 'table', 'ul', 'ol'], TRUE)) {
+          break;
+        }
+      }
+    }
+    return $ends;
+  }
+
+  /**
+   * An element's text with a space between block elements.
+   *
+   * textContent runs "<p>Faculty</p><p>Vanessa Ezenwa</p>" together into
+   * "FacultyVanessa Ezenwa"; inline tags ("Mu<span>ñ</span>oz") stay joined.
+   */
+  private static function blockText(\DOMNode $node): string {
+    if ($node instanceof \DOMText) {
+      return $node->wholeText;
+    }
+    $text = '';
+    foreach ($node->childNodes as $c) {
+      $text .= self::blockText($c);
+    }
+    $inline = !$node instanceof \DOMElement || in_array(strtolower($node->nodeName), ['a', 'span', 'strong', 'b', 'em', 'i', 'u', 'sup', 'sub', 'font', 'small'], TRUE);
+    return $inline ? $text : " $text ";
+  }
+
+  /**
+   * A people page's text with each cluster's profile View under its heading.
+   *
+   * The cluster's View goes at the end of its section: before the next
+   * cluster heading, the next h1/h2, the heading after the accordion
+   * ($stops), or the end of the page.
+   *
+   * @param string $html
+   *   The page's text (accordion titles are headings).
+   * @param array $markers
+   *   Cluster title => list marker HTML.
+   * @param string[] $stops
+   *   Texts of headings that end a section (see accordionEnds()).
+   *
+   * @return string|null
+   *   The HTML, or NULL when a cluster's heading isn't there.
+   */
+  public static function withClusterMarkers(string $html, array $markers, array $stops = []): ?string {
+    $norm = static fn(string $t): string => mb_strtolower(trim(preg_replace('/[\s\x{00a0}]+/u', ' ', html_entity_decode(strip_tags($t), ENT_QUOTES | ENT_HTML5))));
+    $titles = [];
+    foreach (array_keys($markers) as $title) {
+      $titles[$norm((string) $title)] = (string) $title;
+    }
+    $stops = array_flip(array_map($norm, $stops));
+    preg_match_all('#<h([1-6])\b[^>]*>(.*?)</h\1>#is', $html, $m, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+    $at = [];
+    $open = NULL;
+    foreach ($m as $h) {
+      $cluster = $titles[$norm($h[2][0])] ?? NULL;
+      if ($open !== NULL && ($cluster !== NULL || (int) $h[1][0] <= 2 || isset($stops[$norm($h[2][0])]))) {
+        $at[$open] = $h[0][1];
+        $open = NULL;
+      }
+      if ($cluster !== NULL && !isset($at[$cluster])) {
+        $open = $cluster;
+      }
+    }
+    if ($open !== NULL) {
+      $at[$open] = strlen($html);
+    }
+    if (count($at) !== count($markers)) {
+      return NULL;
+    }
+    // From the end, so earlier offsets stay right.
+    arsort($at);
+    foreach ($at as $cluster => $offset) {
+      $html = substr_replace($html, $markers[$cluster], $offset, 0);
+    }
+    return $html;
   }
 
   /**
