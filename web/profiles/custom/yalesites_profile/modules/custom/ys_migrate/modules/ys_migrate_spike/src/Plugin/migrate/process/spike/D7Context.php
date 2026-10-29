@@ -616,6 +616,9 @@ final class D7Context {
     ['deltas' => ['rotating_feature-%', 'Feature-%'], 'type' => 'rotating_feature', 'image' => ['field_feature_image', 'field_feature_background_image'], 'caption' => ['field_caption'], 'link' => ['field_related_story_url', 'field_related_content_url'], 'order' => 'ASC'],
     ['deltas' => ['yale_rotating_feature-%'], 'type' => 'yale_rotating_feature', 'image' => ['field_yrf_feature_image'], 'caption' => ['field_yrf_caption'], 'link' => ['field_yrf_related_story_url'], 'order' => 'ASC'],
     ['deltas' => ['rotating_header_image-%'], 'type' => 'rotating_header_image', 'image' => ['field_header_image'], 'caption' => [], 'link' => [], 'order' => 'DESC'],
+    // Hub feedback (2026-10-28, Yale-Smithsonian): the Slick "Feature
+    // Carousel" view of feature_carousel nodes is a homepage slideshow too.
+    ['deltas' => ['feature_carousel-%'], 'type' => 'feature_carousel', 'image' => ['field_carousel_image'], 'caption' => ['field_caption'], 'link' => ['field_related_story_url'], 'order' => 'ASC'],
   ];
 
   /**
