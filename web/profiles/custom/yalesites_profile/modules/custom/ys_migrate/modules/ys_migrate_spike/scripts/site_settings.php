@@ -783,7 +783,9 @@ if ($phase === 'post') {
         'bundle' => 'image',
         'name' => basename($uri),
         'status' => 1,
-        'field_media_image' => ['target_id' => $file->id(), 'alt' => $logo['alt'] ?: basename($uri)],
+        // Alt text ruling: never a file name. An empty alt is left for the
+        // owner (hub fix, 2026-10-29, YIBS).
+        'field_media_image' => ['target_id' => $file->id(), 'alt' => (string) $logo['alt']],
       ]);
       $media->save();
       $logo_values[] = ['logo' => (string) $media->id(), 'logo_url' => $logo['url'] ? $fix_url($logo['url']) : ''];
