@@ -22,12 +22,26 @@ class ImageAltTest extends UnitTestCase {
    * @return array{0: string, 1: string[]}
    *   The alt, and the messages logged.
    */
-  private function altFor(array $field_alts, array $bodies, string $filename = 'eeb230_whitemtsnh_oct2013_edited-3.jpg'): array {
+  private function altFor(array $field_alts, array $bodies, string $filename = 'eeb230_whitemtsnh_oct2013_edited-3.jpg', array $file_alts = []): array {
     $uri = "public://homepage/$filename";
-    $plugin = new class($field_alts, ImageAlt::inlineAltMap($bodies)) extends ImageAlt {
+    $plugin = new class($field_alts, $file_alts, ImageAlt::inlineAltMap($bodies), ImageAlt::tokenAltMap($bodies)) extends ImageAlt {
 
-      public function __construct(private array $fields, private array $inline) {
+      public function __construct(private array $fields, private array $files, private array $inline, private array $tokens) {
         parent::__construct([], 'spike_image_alt', []);
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      protected function fileEntityAlts(int $fid): array {
+        return $this->files;
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      protected function tokenAlts(int $fid): array {
+        return $this->tokens[$fid] ?? [];
       }
 
       /**
@@ -127,6 +141,45 @@ class ImageAltTest extends UnitTestCase {
   public function testAltIsCappedAt500(): void {
     [$alt] = $this->altFor([str_repeat('Hieroglyph ', 80)], []);
     $this->assertSame(500, mb_strlen($alt));
+  }
+
+  /**
+   * The file entity's own alt field (D7 file_entity) comes over.
+   *
+   * @covers ::transform
+   */
+  public function testFileEntityAltIsCarried(): void {
+    $name = 'eeb230_whitemtsnh_oct2013_edited-3.jpg';
+    [$alt, $messages] = $this->altFor([], [], $name, ['', 'Mount Washington in October']);
+    $this->assertSame('Mount Washington in October', $alt);
+    $this->assertSame([], $messages);
+    // An image field alt comes first; a file-name file_entity alt is dropped.
+    $name = 'eeb230_whitemtsnh_oct2013_edited-3.jpg';
+    $this->assertSame('Field alt', $this->altFor(['Field alt'], [], $name, ['File alt'])[0]);
+    $this->assertSame('', $this->altFor([], [], $name, [$name])[0]);
+  }
+
+  /**
+   * A media-module WYSIWYG token's alt comes over, from either place.
+   *
+   * @covers ::transform
+   * @covers ::tokenAltMap
+   */
+  public function testMediaTokenAltIsCarried(): void {
+    $attr = '<p>[[{"fid":"12","view_mode":"default","type":"media","attributes":{"alt":"Field station at dawn","class":"media-element"}}]]</p>';
+    $fields = '<p>[[{"fid":"12","view_mode":"default","fields":{"format":"default","field_file_image_alt_text[und][0][value]":"Field crew sampling"},"type":"media"}]]</p>';
+    $this->assertSame('Field station at dawn', $this->altFor([], [$attr])[0]);
+    $this->assertSame('Field crew sampling', $this->altFor([], [$fields])[0]);
+    $junk = '[[not json]] [[{"fid":"13","attributes":{"alt":""}}]]';
+    $expected = [12 => ['Field station at dawn', 'Field crew sampling']];
+    $this->assertSame($expected, ImageAlt::tokenAltMap([$attr, $fields, $junk]));
+    // A token for another file, or a file-name token alt, doesn't count.
+    [$alt, $messages] = $this->altFor([], ['[[{"fid":"99","attributes":{"alt":"Other"}}]] [[{"fid":"12","attributes":{"alt":"DSC_0042.jpg"}}]]']);
+    $this->assertSame('', $alt);
+    $this->assertCount(1, $messages);
+    // The inline <img alt> comes before the token alt.
+    $inline = '<img src="/sites/default/files/homepage/eeb230_whitemtsnh_oct2013_edited-3.jpg" alt="Inline alt">';
+    $this->assertSame('Inline alt', $this->altFor([], [$attr, $inline])[0]);
   }
 
 }
