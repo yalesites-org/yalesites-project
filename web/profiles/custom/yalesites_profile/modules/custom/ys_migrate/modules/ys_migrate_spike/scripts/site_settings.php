@@ -102,7 +102,13 @@ if ($phase === 'pre') {
   // --- Which D7 types become posts (board: "Reflections" are blog posts).
   $types = $d7->query('SELECT type, COUNT(*) n FROM {node} WHERE status = 1 GROUP BY type')->fetchAllKeyed();
   $map = [];
+  // Open-calls board (Michael, 2026-10-29, babysitting-directory): types the
+  // board left out for this site (poc/overrides.json) don't migrate.
+  $left_out = \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::leftOut($types, $probe['override'] ?? []);
   foreach ($types as $type => $n) {
+    if (isset($left_out[$type])) {
+      continue;
+    }
     if (preg_match('/^(news|blog|blogs?_post|reflections?|articles?|stor(y|ies))$/', $type)) {
       $map[$type] = 'post';
     }
@@ -121,7 +127,8 @@ if ($phase === 'pre') {
   }
   \Drupal::state()->set('ys_migrate_spike.type_map', $map + ['news' => 'post']);
   $out['set']['state:type_map'] = ['value' => $map, 'why' => 'D7 types that read as posts or profiles'];
-  $handled = array_merge(['page', 'event', 'publications', 'rotating_feature', 'rotating_header_image', 'slideshow'], array_keys($map));
+  $out['notes'] = array_merge($out['notes'], array_values($left_out));
+  $handled = array_merge(['page', 'event', 'publications', 'rotating_feature', 'rotating_header_image', 'slideshow'], array_keys($map), array_keys($left_out));
   foreach ($types as $type => $n) {
     if (!in_array($type, $handled, TRUE) && !isset($map[$type])) {
       $out['notes'][] = "D7 content type not migrated: $type ($n published)";
