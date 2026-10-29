@@ -260,7 +260,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $this->report("Embedded D7 node not carried over: [[nid:{$m[1]}]]");
       return '';
     }, $html);
-    $parts = self::splitHtml($html, $this->destDir());
+    $parts = self::splitHtml($html, $this->destDir(), (string) $row->getSourceProperty('title'));
     array_map([$this, 'report'], self::splitNotes());
     // Board (POC round 2, konezny): the D7 news image showed on the page;
     // YaleSites posts only use the teaser image in listings, so it leads the body.
@@ -1668,6 +1668,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * (200px or less) linking to an outside site. A paragraph qualifies only
    * when every image in it is a logo and it has no text of its own.
    *
+   * Hub fix (2026-10-29, YIBS): social media icons (an image linking to
+   * Facebook, X, Instagram and the like, or named facebook.png, twitter.png)
+   * aren't partner logos; a paragraph with one stays where it is.
+   *
    * @return array
    *   'logos' (each src, alt, url), 'yale' (count of Yale's own logos left
    *   out) and 'html' ('' when only rules and empty paragraphs are left).
@@ -1696,6 +1700,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $href = $link ? trim((string) $link->getAttribute('href')) : '';
         preg_match_all('/(?:^|[\s;])(width|height)\s*[:=]\s*"?(\d+)/i', $img->getAttribute('style') . ' width=' . $img->getAttribute('width') . ' height=' . $img->getAttribute('height'), $dims, PREG_SET_ORDER);
         $size = $dims ? max(array_map(static fn($d) => (int) $d[2], $dims)) : 0;
+        if (self::isSocialLink($href) || preg_match('/^(facebook|fb|twitter|x|instagram|insta|ig|linkedin|youtube|yt|flickr|tiktok|pinterest|vimeo|threads|bluesky|mastodon|snapchat|tumblr|social)([_\-\s]?(icon|logo|link|button|square|circle|round|white|black|blue|color|\d+))*$/i', pathinfo(rawurldecode(basename((string) parse_url($src, PHP_URL_PATH))), PATHINFO_FILENAME))) {
+          continue 2;
+        }
         $named = (bool) preg_match('/\blogos?\b|[_\-]logos?\b|\blogos?[_\-]/i', rawurldecode(basename((string) parse_url($src, PHP_URL_PATH))) . ' ' . $alt);
         if (!$named && !($size > 0 && $size <= 200 && $href !== '' && self::isExternal($href, $own_host))) {
           continue 2;
@@ -2126,6 +2133,14 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * A link that leaves the D7 site (http or https, another host).
    */
+  /**
+   * A link to a social network profile (Facebook, X, Instagram and the like).
+   */
+  public static function isSocialLink(string $href): bool {
+    $host = preg_replace('/^(www|m|mobile)\./', '', strtolower((string) parse_url(trim($href), PHP_URL_HOST)));
+    return (bool) preg_match('/^(facebook\.com|fb\.com|fb\.me|twitter\.com|x\.com|instagram\.com|linkedin\.com|youtube\.com|youtu\.be|flickr\.com|tiktok\.com|pinterest\.com|vimeo\.com|threads\.net|bsky\.app|tumblr\.com|snapchat\.com|mastodon\.social)$/', $host);
+  }
+
   public static function isExternal(string $href, string $own_host = ''): bool {
     $host = strtolower((string) parse_url(trim($href), PHP_URL_HOST));
     return (bool) preg_match('#^(https?:)?//#i', trim($href)) && $host !== '' && ($own_host === '' || $host !== strtolower($own_host));
@@ -2952,7 +2967,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    *   Parts: text, image, wrapped, gallery, video, embed, embed_unsupported,
    *   divider, accordion, columns (cells of parts) or unsupported.
    */
-  public static function splitHtml(string $html, string $dest_dir = 'd7'): array {
+  public static function splitHtml(string $html, string $dest_dir = 'd7', string $title = ''): array {
     if (trim($html) === '') {
       return [];
     }
@@ -2970,7 +2985,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     self::proseSubSup($root);
     self::listItemParagraphs($root);
     self::nameLinesToList($doc, $root);
-    self::boldParagraphsToHeadings($doc, $root);
+    self::boldParagraphsToHeadings($doc, $root, $title);
     self::definitionLists($doc, $root);
 
     $pieces = [];
@@ -3883,9 +3898,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    *
    * The level is one below the last real heading (h2 when there is none).
    */
-  private static function boldParagraphsToHeadings(\DOMDocument $doc, \DOMElement $root): void {
+  private static function boldParagraphsToHeadings(\DOMDocument $doc, \DOMElement $root, string $title = ''): void {
     $last = 0;
-    $walk = static function (\DOMElement $el) use (&$walk, &$last, $doc): void {
+    $proper = NULL;
+    $walk = static function (\DOMElement $el) use (&$walk, &$last, &$proper, $doc, $root, $title): void {
       foreach (iterator_to_array($el->childNodes) as $child) {
         if (!$child instanceof \DOMElement) {
           continue;
@@ -3905,7 +3921,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             }
           }
           if (count($run) < 3) {
-            self::sentenceCaseHeading(self::rename($doc, $child, 'h' . min(4, $last ? $last + 1 : 2), TRUE));
+            $proper ??= self::properWords($root, $title);
+            self::sentenceCaseHeading(self::rename($doc, $child, 'h' . min(4, $last ? $last + 1 : 2), TRUE), $proper);
           }
           continue;
         }
@@ -3924,8 +3941,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * FELLOWSHIPS OR GRANTS:" reads as shouting on YaleSites. Sentence case,
    * trailing colon dropped, logged for the owner. Yale, I, a leading section
    * number, short tokens with a digit and known acronyms stay capitalized.
+   *
+   * Hub fix (2026-10-29, Jewish studies, Telly Awards, Franke Lectures): a
+   * word the page writes capitalized mid-sentence ($proper, from
+   * properWords()) is a proper noun and keeps its capital.
+   *
+   * @param \DOMElement $h
+   *   The heading.
+   * @param string[] $proper
+   *   Proper nouns, keyed by their lowercase form.
    */
-  private static function sentenceCaseHeading(\DOMElement $h): void {
+  private static function sentenceCaseHeading(\DOMElement $h, array $proper = []): void {
     $old = trim(preg_replace('/\s+/u', ' ', str_replace("\u{a0}", ' ', $h->textContent)));
     if (preg_match('/\p{Ll}/u', $old) || preg_match_all('/\p{L}{2,}/u', $old) < 2) {
       return;
@@ -3936,7 +3962,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     foreach ($texts as $i => $t) {
       // A leading section number ("II.", "3)") stays as typed.
       $number = $i === 0 && preg_match('/^\s*\(?([IVXLC]+|\d{1,2}|[A-H])[.)]\s*/u', $t->nodeValue, $m) ? $m[0] : '';
-      $t->nodeValue = $number . preg_replace_callback('/[\p{L}\p{N}]+/u', static function (array $m) use (&$first): string {
+      $t->nodeValue = $number . preg_replace_callback('/[\p{L}\p{N}]+/u', static function (array $m) use (&$first, $proper): string {
         $word = $m[0];
         $lead = $first;
         $first = FALSE;
@@ -3949,6 +3975,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $lower = mb_strtolower($word);
         if ($lower === 'yale' || $lower === 'i') {
           return mb_strtoupper(mb_substr($lower, 0, 1)) . mb_substr($lower, 1);
+        }
+        if (isset($proper[$lower])) {
+          return $proper[$lower];
         }
         return $lead ? mb_strtoupper(mb_substr($lower, 0, 1)) . mb_substr($lower, 1) : $lower;
       }, substr($t->nodeValue, strlen($number)));
@@ -3964,13 +3993,54 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Words the page capitalizes mid-sentence: proper nouns.
+   *
+   * A Title-case word (Hyman, Telly) in the body text, not at the start of a
+   * sentence or line, and not inside a heading. The page title counts the
+   * same way (its first word doesn't). Short function words (The, Of, In)
+   * never count.
+   *
+   * @return string[]
+   *   The words as written, keyed by their lowercase form.
+   */
+  public static function properWords(\DOMElement $root, string $title = ''): array {
+    $xp = new \DOMXPath($root->ownerDocument);
+    $blocks = [];
+    foreach ($xp->query('.//p | .//li | .//td | .//th | .//dd | .//dt | .//figcaption | .//blockquote | .//div[not(.//p or .//div or .//li or .//table)]', $root) as $el) {
+      if (!$xp->query('ancestor-or-self::*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]', $el)->length) {
+        $blocks[] = $el->textContent;
+      }
+    }
+    $blocks[] = $title;
+    $skip = ['the', 'a', 'an', 'and', 'or', 'of', 'in', 'on', 'at', 'to', 'for', 'by', 'with', 'from', 'about', 'as'];
+    $words = [];
+    foreach ($blocks as $text) {
+      $text = trim(preg_replace('/[\s\x{a0}]+/u', ' ', $text));
+      // A word after a letter, digit, comma, semicolon, quote or closing
+      // bracket and one space is mid-sentence.
+      preg_match_all('/(?<=[\p{L}\p{N},;\'"\x{2019}\x{201D})] )\p{Lu}\p{Ll}+\b/u', $text, $m);
+      foreach ($m[0] as $word) {
+        $lower = mb_strtolower($word);
+        if (!in_array($lower, $skip, TRUE)) {
+          $words[$lower] = $word;
+        }
+      }
+    }
+    return $words;
+  }
+
+  /**
    * A paragraph of 4+ lines that are each a name becomes a bulleted list.
    *
    * Ruling (Michael, 2026-10-29, Yale-Smithsonian Advisory Committee): one
-   * name per line, split by <br>, optionally with ", title". Needs 4+ lines,
-   * each 80 characters or less, and 80% of them reading as a name. Inline
-   * markup (links, em) stays on its line. A first line ending in ":" is a
-   * lead-in: it stays a paragraph above the list and isn't counted.
+   * name per line, split by <br>, optionally with ", title". Needs 4+ lines
+   * and 80% of them reading as a name. Inline markup (links, em) stays on its
+   * line. A first line ending in ":" is a lead-in: it stays a paragraph above
+   * the list and isn't counted.
+   *
+   * Hub fix (2026-10-29, Yale-Smithsonian /about-us): the 80-character cap is
+   * on the name (before the first comma), not the whole line, so a long title
+   * after the name doesn't sink the list. A line over 300 characters is prose.
    */
   private static function nameLinesToList(\DOMDocument $doc, \DOMElement $root): void {
     foreach (iterator_to_array($root->getElementsByTagName('p')) as $p) {
@@ -4004,7 +4074,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $names = 0;
       foreach ($lines as $nodes) {
         $line = $text($nodes);
-        if (mb_strlen($line) > 80) {
+        if (mb_strlen(explode(',', $line, 2)[0]) > 80 || mb_strlen($line) > 300) {
           continue 2;
         }
         $names += self::isNameLine($line) ? 1 : 0;
@@ -4042,12 +4112,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    *
    * Particles (de, van) and suffixes (Jr., III) are allowed; whatever follows
    * a comma is the title or affiliation. No URLs, no sentence break mid-line.
+   * A role in parentheses after the name ("Tamar Gendler (Faculty co-chair),
+   * Dean") and zero-width spaces pasted from Word are ignored.
    */
   public static function isNameLine(string $line): bool {
+    $line = preg_replace('/[\x{200B}-\x{200D}\x{FEFF}]/u', '', $line);
     if (preg_match('#https?://|www\.|@#i', $line) || preg_match('/\p{Ll}{2}[.!?]\s+\p{Lu}/u', $line)) {
       return FALSE;
     }
-    $name = trim(explode(',', $line, 2)[0]);
+    $name = trim(preg_replace('/\s*\([^()]{1,40}\)\s*$/u', '', trim(explode(',', $line, 2)[0])));
     $word = "(?:\p{Lu}\.(?:\s?\p{Lu}\.)?|\p{Lu}[\p{L}'\x{2019}]*(?:-\p{Lu}?[\p{L}'\x{2019}]+)*)";
     $particle = "(?:de|del|della|der|den|di|da|du|la|le|van|von|bin|al|y)";
     $suffix = "(?:\s+(?:Jr\.?|Sr\.?|II|III|IV))?";
