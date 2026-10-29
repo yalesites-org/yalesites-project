@@ -120,4 +120,17 @@ class HubFeedbackTest extends UnitTestCase {
     $this->assertSame('+', json_decode(HtmlToLayoutBuilder::viewParams('profiles', '3,6'), TRUE)['operator']);
   }
 
+  /**
+   * Batch 2 banners: Short by default, Tall only for a big, tall image.
+   *
+   * @covers ::bannerSize
+   */
+  public function testBannerIsShortUnlessHighResAndTall(): void {
+    $this->assertSame('tall', HtmlToLayoutBuilder::bannerSize(2000, 1000));
+    $this->assertSame('tall', HtmlToLayoutBuilder::bannerSize(1600, 1200));
+    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(2400, 600));
+    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(1200, 900));
+    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(0, 0));
+  }
+
 }
