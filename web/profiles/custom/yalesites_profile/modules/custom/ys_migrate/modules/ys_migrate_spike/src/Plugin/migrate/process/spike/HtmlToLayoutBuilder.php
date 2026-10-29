@@ -2838,6 +2838,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * Creates a non-reusable block.
    */
   private function block(string $type, string $info, array $fields): BlockContentInterface {
+    if ($type === 'image_banner' && !isset($fields['field_style_variation'])) {
+      $fields['field_style_variation'] = $this->bannerSizeFor((int) ($fields['field_media']['target_id'] ?? 0));
+    }
     $block = $this->entityTypeManager->getStorage('block_content')->create([
       'type' => $type,
       'info' => $info,
@@ -2845,6 +2848,30 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     ] + $fields);
     $block->save();
     return $block;
+  }
+
+  /**
+   * Image Banner Media Size for a D7 banner image.
+   *
+   * Hub feedback (batch 2, 2026-10-28): migrated banners are Short by
+   * default; Tall only when the D7 image is high-res (1600px+ wide) and tall
+   * too (2:1 or taller), so Tall doesn't crop or stretch it.
+   */
+  public static function bannerSize(int $width, int $height): string {
+    return $width >= 1600 && $height * 2 >= $width ? 'tall' : 'short';
+  }
+
+  /**
+   * The banner size for a migrated media entity; low-res images are reported.
+   */
+  private function bannerSizeFor(int $media_id): string {
+    $media = $media_id ? $this->entityTypeManager->getStorage('media')->load($media_id) : NULL;
+    $file = $media ? $this->entityTypeManager->getStorage('file')->load((int) $media->getSource()->getSourceFieldValue($media)) : NULL;
+    [$w, $h] = ($file ? self::imageSize($file->getFileUri()) : NULL) ?? [0, 0];
+    if ($w > 0 && $w < 1600) {
+      $this->report('Banner image is low-res for a banner (under 1600px wide): Short banner, owner to swap in a larger image');
+    }
+    return self::bannerSize($w, $h);
   }
 
   /**
