@@ -308,4 +308,35 @@ class HubFeedbackTest extends UnitTestCase {
     $this->assertSame(255, mb_strlen(HtmlToLayoutBuilder::personFields(['name' => 'A B', 'title' => str_repeat('x', 400)])['field_position']));
   }
 
+  /**
+   * History funding opportunities: an all-caps bold label heading.
+   *
+   * @covers ::splitHtml
+   * @covers ::splitNotes
+   */
+  public function testAllCapsLabelHeadingGoesToSentenceCase(): void {
+    $html = self::text('<p><strong>OUTSIDE FELLOWSHIPS OR GRANTS:</strong></p><p>Students may apply.</p>'
+      . '<p><strong>YALE PHD AND MA FUNDING FROM NIH</strong></p><p>More.</p>');
+    $this->assertStringContainsString('<h2>Outside fellowships or grants</h2>', $html);
+    $this->assertStringContainsString('<h2>Yale PhD and MA funding from NIH</h2>', $html);
+    $this->assertSame([
+      "Heading changed from all caps to sentence case: 'OUTSIDE FELLOWSHIPS OR GRANTS:' -> 'Outside fellowships or grants'",
+      "Heading changed from all caps to sentence case: 'YALE PHD AND MA FUNDING FROM NIH' -> 'Yale PhD and MA funding from NIH'",
+    ], HtmlToLayoutBuilder::splitNotes());
+    $this->assertSame([], HtmlToLayoutBuilder::splitNotes());
+  }
+
+  /**
+   * All caps that isn't a bold label, or a mixed-case label, stays as typed.
+   *
+   * @covers ::splitHtml
+   */
+  public function testAllCapsTextThatIsNotALabelHeadingStays(): void {
+    $html = self::text('<p>OUTSIDE FELLOWSHIPS OR GRANTS ARE LISTED BELOW.</p><p><strong>Funding Sources:</strong></p><p>Body.</p><p><strong>FAQ</strong></p><p>Body.</p>');
+    $this->assertStringContainsString('<p>OUTSIDE FELLOWSHIPS OR GRANTS ARE LISTED BELOW.</p>', $html);
+    $this->assertStringContainsString('Funding Sources', $html);
+    $this->assertStringContainsString('FAQ', $html);
+    $this->assertSame([], HtmlToLayoutBuilder::splitNotes());
+  }
+
 }
