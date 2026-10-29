@@ -151,4 +151,18 @@ class HubFeedbackTest extends UnitTestCase {
     $this->assertStringContainsString('href="https://divinity.yale.edu/node/1280"', $out);
   }
 
+  /**
+   * Hebrew /courses and History PhD overview: <sub><sup> used as small text.
+   *
+   * @covers ::splitHtml
+   */
+  public function testProseSubSupIsUnwrapped(): void {
+    $html = self::text('<h2>Offerings</h2><p><sub><sup><em>Note: the following text was originally published on the <a href="https://jewishstudies.yale.edu/x">Jewish Studies page</a>.</em></sup></sub></p>'
+      . '<p><sup><span>Jump to:</span> <a href="https://hshm.yale.edu/y">The graduate requirements</a></sup></p>'
+      . '<p>E = mc<sup>2</sup>, H<sub>2</sub>O, the 1<sup>st</sup> year<sup>[1]</sup>.</p>');
+    $this->assertStringContainsString('<p><em>Note: the following text was originally published on the <a href="https://jewishstudies.yale.edu/x">Jewish Studies page</a>.</em></p>', $html);
+    $this->assertStringContainsString('<p><span>Jump to:</span> <a href="https://hshm.yale.edu/y">The graduate requirements</a></p>', $html);
+    $this->assertStringContainsString('mc<sup>2</sup>, H<sub>2</sub>O, the 1<sup>st</sup> year<sup>[1]</sup>.', $html);
+  }
+
 }
