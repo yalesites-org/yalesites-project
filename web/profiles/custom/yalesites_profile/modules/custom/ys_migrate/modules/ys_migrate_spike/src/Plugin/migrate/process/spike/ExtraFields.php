@@ -65,6 +65,11 @@ class ExtraFields extends ProcessPluginBase {
       return $out;
     }
     $skip = array_merge(['body'], (array) ($this->configuration['skip'] ?? []));
+    $page_mode = !empty($this->configuration['page_types_only']);
+    if ($page_mode) {
+      // The field a page-like type keeps its text in is the body (PageBody).
+      $skip[] = (string) (\Drupal::state()->get('ys_migrate_spike.page_body', [])[$type] ?? '');
+    }
     if (!empty($this->configuration['profile']) && $entity === 'node') {
       $skip = array_merge($skip, array_values(array_filter(PersonNode::picks((string) $type))));
     }
@@ -84,6 +89,7 @@ class ExtraFields extends ProcessPluginBase {
         'weight' => (int) ($data['display']['default']['weight'] ?? 0),
         'entity' => $entity,
         'allowed' => (@unserialize((string) $i->cdata, ['allowed_classes' => FALSE]) ?: [])['settings']['allowed_values'] ?? [],
+        'link_pages' => $page_mode,
       ];
     }
     usort($fields, static fn($a, $b) => $a['weight'] <=> $b['weight']);
@@ -107,7 +113,10 @@ class ExtraFields extends ProcessPluginBase {
         }
         $values = array_map(static fn($v) => htmlspecialchars($v, ENT_NOQUOTES), $values);
       }
-      $out[$profile || self::isByline($f) ? 'top' : 'bottom'] .= self::line($f['label'], $values);
+      // Ask-once-then-rule (2026-10-27): a page-like type's list of
+      // featured pages (andover newton's landing pages) reads as a list.
+      $out[$profile || self::isByline($f) ? 'top' : 'bottom'] .= $page_mode && count($values) > 1 && $f['type'] === 'entityreference'
+        ? self::listLine($f['label'], $values) : self::line($f['label'], $values);
     }
     $out['tags'] = array_values(array_unique($out['tags']));
     return $out;
@@ -137,7 +146,21 @@ class ExtraFields extends ProcessPluginBase {
       $labels = $target === 'node'
         ? $db->query('SELECT nid, title FROM {node} WHERE nid IN (:ids[]) AND status = 1', [':ids[]' => $ids])->fetchAllKeyed()
         : $db->query('SELECT uid, name FROM {users} WHERE uid IN (:ids[])', [':ids[]' => $ids])->fetchAllKeyed();
-      return array_values(array_filter(array_map(static fn($id) => isset($labels[$id]) ? htmlspecialchars((string) $labels[$id], ENT_NOQUOTES) : '', $ids)));
+      // On a page-like type, a referenced node that migrated links to its
+      // D7 address (aliases carry over).
+      $paths = [];
+      if ($target === 'node' && !empty($f['link_pages'])) {
+        $migrates = ['page', ...array_keys((array) \Drupal::state()->get('ys_migrate_spike.type_map', []))];
+        foreach ($db->query('SELECT nid, type FROM {node} WHERE nid IN (:ids[]) AND status = 1', [':ids[]' => $ids])->fetchAllKeyed() as $rid => $rtype) {
+          $alias = in_array($rtype, $migrates, TRUE) ? (string) $db->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$rid"])->fetchField() : '';
+          if ($alias !== '') {
+            $paths[$rid] = '/' . $alias;
+          }
+        }
+      }
+      return array_values(array_filter(array_map(static fn($id) => isset($labels[$id])
+        ? (isset($paths[$id]) ? '<a href="' . htmlspecialchars($paths[$id], ENT_QUOTES) . '">' . htmlspecialchars((string) $labels[$id], ENT_NOQUOTES) . '</a>' : htmlspecialchars((string) $labels[$id], ENT_NOQUOTES))
+        : '', $ids)));
     }
     if ($f['type'] === 'link_field') {
       $rows = $db->query("SELECT {$n}_url AS url, {$n}_title AS title FROM {{$table}} WHERE entity_type = :e AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid, ':e' => $f['entity'] ?? 'node'])->fetchAll();
@@ -188,6 +211,18 @@ class ExtraFields extends ProcessPluginBase {
       $label = '';
     }
     return '<p>' . ($label !== '' ? '<strong>' . htmlspecialchars(rtrim($label, ': '), ENT_NOQUOTES) . ':</strong> ' : '') . implode('; ', $values) . '</p>';
+  }
+
+  /**
+   * A labeled list: "<p><strong>Label:</strong></p><ul>...</ul>".
+   *
+   * Ask-once-then-rule (2026-10-27): andover newton's landing pages showed
+   * their featured pages as tiles; they come over as a list of links.
+   */
+  public static function listLine(string $label, array $values): string {
+    $label = rtrim($label, ': ');
+    return ($label !== '' ? '<p><strong>' . htmlspecialchars($label, ENT_NOQUOTES) . ':</strong></p>' : '')
+      . '<ul><li>' . implode('</li><li>', $values) . '</li></ul>';
   }
 
   /**

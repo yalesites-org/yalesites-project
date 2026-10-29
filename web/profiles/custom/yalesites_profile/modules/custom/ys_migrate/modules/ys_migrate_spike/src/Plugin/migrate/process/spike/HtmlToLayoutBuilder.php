@@ -227,7 +227,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // Round 11 (kgsa): the Yale template's "File Attachments" field listed
       // its files under the body; they come over as links there.
       try {
-        $html .= D7Context::attachmentsHtml(D7Context::attachments((int) $nid));
+        $html .= D7Context::attachmentsHtml(D7Context::attachments((int) $nid, $type));
       }
       catch (\Exception) {
       }

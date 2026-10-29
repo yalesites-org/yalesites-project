@@ -77,20 +77,53 @@ class TypeMap extends ProcessPluginBase {
   }
 
   /**
-   * D7 types that become pages: courses.
+   * D7 types that become pages: courses, and page-like custom types.
    *
    * Courses ruling (Michael, night-calls board 2026-10-25): one page per D7
    * course, keeping its URL, in a "Courses" content collection (the site
    * settings step builds the collection after the pages exist).
    *
+   * Ask-once-then-rule (Michael, 2026-10-27): a custom type that is a page
+   * by another name (eeb's academics_page, licensing's name_use_page,
+   * andover newton's landing_page, book) becomes a page too. Conservative:
+   * the name says page (or book), the type has one long text field to be
+   * the body, at most three other fields, and nothing private or homepage.
+   *
    * @param array $types
    *   Published D7 node counts by type.
+   * @param array $fields
+   *   Type => [field name => field type], the type's node field instances.
    *
    * @return array
    *   Type => 'page', for the types this site has.
    */
-  public static function pageMap(array $types): array {
-    return isset($types['course']) ? ['course' => 'page'] : [];
+  public static function pageMap(array $types, array $fields = []): array {
+    $map = isset($types['course']) ? ['course' => 'page'] : [];
+    foreach (array_keys($types) as $type) {
+      if (self::pageLikeBody((string) $type, (array) ($fields[$type] ?? [])) !== NULL) {
+        $map[$type] = 'page';
+      }
+    }
+    return $map;
+  }
+
+  /**
+   * The field a page-like D7 type keeps its main text in, or NULL.
+   *
+   * "body" when the type has it; otherwise its one long text field
+   * (andover newton's landing_page keeps it in field_landing_page_blurb).
+   */
+  public static function pageLikeBody(string $type, array $fields): ?string {
+    if ($type === 'page' || !preg_match('/^book$|_page$/', $type)
+      || preg_match('/private|restricted|intranet|front|home|block|schedule|webform/', $type)) {
+      return NULL;
+    }
+    $long = array_keys(array_filter($fields, static fn($t) => in_array($t, ['text_with_summary', 'text_long'], TRUE)));
+    $body = isset($fields['body']) ? 'body' : (count($long) === 1 ? $long[0] : NULL);
+    if ($body === NULL || count($fields) - 1 > 3) {
+      return NULL;
+    }
+    return $body;
   }
 
 }
