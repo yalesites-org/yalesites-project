@@ -3393,7 +3393,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       'category_included_terms' => NULL,
       'custom_vocab_included_terms' => NULL,
       'operator' => str_contains($filter, '&') ? ',' : '+',
-      'sort_by' => $people ? 'field_last_name:ASC' : ($event ? 'field_event_date:DESC' : 'field_publish_date:DESC'),
+      // Upcoming events read soonest first, so a limited list shows the next
+      // ones, not the furthest out (2026-10-29). Past lists stay newest first.
+      'sort_by' => $people ? 'field_last_name:ASC' : ($event ? (($period ?: 'future') === 'future' ? 'field_event_date:ASC' : 'field_event_date:DESC') : 'field_publish_date:DESC'),
       'display' => $people ? 'all' : ($limit ? 'limit' : 'pager'),
       'limit' => $limit ?: 10,
       'offset' => 0,

@@ -184,8 +184,10 @@ class BatchTwoCallsTest extends UnitTestCase {
     $homepage = json_decode(HtmlToLayoutBuilder::viewParams('event_list', '', '', 'future', 3), TRUE);
     $this->assertSame('limit', $homepage['display']);
     $this->assertSame(3, $homepage['limit']);
-    $this->assertSame('field_event_date:DESC', $homepage['sort_by']);
+    // Upcoming lists sort soonest first, so the limit shows the next 3.
+    $this->assertSame('field_event_date:ASC', $homepage['sort_by']);
     $all = json_decode(HtmlToLayoutBuilder::viewParams('event_list', '', '', 'all'), TRUE);
+    $this->assertSame('field_event_date:DESC', $all['sort_by']);
     $this->assertSame('all', $all['filters']['event_time_period']);
     $this->assertSame(10, $all['limit']);
   }
