@@ -941,6 +941,79 @@ final class D7Context {
   }
 
   /**
+   * The paths of D7 Views pages that list only courses, shortest first.
+   *
+   * Courses ruling (Michael, night-calls board 2026-10-25): the "Courses"
+   * content collection's landing page takes the path of D7's course list
+   * (eeb's /courses, cie's /education/course-list).
+   */
+  public static function courseViewPaths(): array {
+    $db = self::db();
+    if (!$db->schema()->tableExists('views_display')) {
+      return [];
+    }
+    $paths = [];
+    foreach ($db->query("SELECT v.name, d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE d.display_plugin = 'page'")->fetchAll() as $r) {
+      $o = @unserialize((string) $r->display_options, ['allowed_classes' => FALSE]) ?: [];
+      $path = trim((string) ($o['path'] ?? ''), '/');
+      if ($path !== '' && !str_contains($path, '%') && self::viewDisplayTypes("{$r->name}-{$r->id}") === ['course']) {
+        $paths[] = $path;
+      }
+    }
+    return self::coursesRootOrder($paths);
+  }
+
+  /**
+   * Course list paths, the collection's landing page candidate first.
+   *
+   * The shortest path wins (eeb: /courses over /courses/graduate), then
+   * alphabetical. With none, "courses".
+   */
+  public static function coursesRootOrder(array $paths): array {
+    $paths = array_values(array_unique(array_filter(array_map(static fn($p) => trim((string) $p, '/'), $paths))));
+    usort($paths, static fn($a, $b) => [substr_count($a, '/'), strlen($a), $a] <=> [substr_count($b, '/'), strlen($b), $b]);
+    return $paths;
+  }
+
+  /**
+   * The "Courses" landing page's list: a link to every course page.
+   *
+   * Courses ruling (2026-10-25). D7's course list grouped courses by their
+   * "Course Type" (eeb: Undergraduate, Graduate); groups keep D7's order and
+   * get a heading when there is more than one. Titles sort naturally (EALL
+   * 203 before EALL 1105).
+   *
+   * @param array $courses
+   *   Each ['title' => string, 'path' => string, 'group' => string].
+   * @param string[] $group_order
+   *   Group labels in D7's order.
+   */
+  public static function courseListHtml(array $courses, array $group_order = []): string {
+    if (!$courses) {
+      return '';
+    }
+    $groups = [];
+    foreach ($courses as $c) {
+      $groups[trim((string) ($c['group'] ?? ''))][] = $c;
+    }
+    $rank = array_flip(array_values($group_order));
+    uksort($groups, static fn($a, $b) => [$a === '' ? 1 : 0, $rank[$a] ?? PHP_INT_MAX, $a] <=> [$b === '' ? 1 : 0, $rank[$b] ?? PHP_INT_MAX, $b]);
+    $html = '';
+    foreach ($groups as $label => $items) {
+      usort($items, static fn($a, $b) => strnatcasecmp((string) $a['title'], (string) $b['title']));
+      if (count($groups) > 1) {
+        $html .= '<h2>' . htmlspecialchars($label !== '' ? $label : 'Other courses', ENT_NOQUOTES) . '</h2>';
+      }
+      $html .= '<ul>';
+      foreach ($items as $c) {
+        $html .= '<li><a href="' . htmlspecialchars('/' . ltrim((string) $c['path'], '/'), ENT_QUOTES) . '">' . htmlspecialchars((string) $c['title'], ENT_NOQUOTES) . '</a></li>';
+      }
+      $html .= '</ul>';
+    }
+    return $html;
+  }
+
+  /**
    * Which events a D7 events list showed: "future", "past" or "all".
    *
    * Day round 13 (directedstudies): its homepage list filtered on a fixed

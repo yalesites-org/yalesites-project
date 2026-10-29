@@ -49,6 +49,13 @@ class ExtraFields extends ProcessPluginBase {
     // Hub feedback (2026-10-27): person nodes become profiles too.
     $profile = $entity === 'user' || !empty($this->configuration['profile']);
     $out = ['top' => '', 'bottom' => '', 'tags' => []];
+    // Courses ruling (2026-10-25): on pages, only the D7 types mapped to
+    // pages get their extra fields (a course's term, instructor, times);
+    // D7 basic pages and homepage nodes keep their own handling.
+    if (!empty($this->configuration['page_types_only'])
+      && !in_array((string) $type, TypeMap::pageTypes((array) \Drupal::state()->get('ys_migrate_spike.type_map', [])), TRUE)) {
+      return $out;
+    }
     try {
       $db = D7Context::db();
       $instances = $db->query("SELECT i.field_name, i.data, c.type, c.data cdata FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
@@ -93,7 +100,8 @@ class ExtraFields extends ProcessPluginBase {
       if ($f['type'] === 'taxonomy_term_reference') {
         // An author kept as a term (environment-review's authorslug) is the
         // byline, not a topic.
-        if (!$profile && !self::isByline($f)) {
+        // A page has no tags: its terms are lines like the rest.
+        if (!$profile && empty($this->configuration['page_types_only']) && !self::isByline($f)) {
           array_push($out['tags'], ...$values);
           continue;
         }

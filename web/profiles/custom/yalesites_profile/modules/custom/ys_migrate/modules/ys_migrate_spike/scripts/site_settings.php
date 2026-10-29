@@ -125,8 +125,11 @@ if ($phase === 'pre') {
       }
     }
   }
+  // Courses ruling (Michael, night-calls board 2026-10-25): D7 courses come
+  // over as pages, in a "Courses" content collection (post phase).
+  $map += array_diff_key(\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::pageMap($types), $left_out);
   \Drupal::state()->set('ys_migrate_spike.type_map', $map + ['news' => 'post']);
-  $out['set']['state:type_map'] = ['value' => $map, 'why' => 'D7 types that read as posts or profiles'];
+  $out['set']['state:type_map'] = ['value' => $map, 'why' => 'D7 types that read as posts, profiles or pages'];
   $out['notes'] = array_merge($out['notes'], array_values($left_out));
   // Open-calls board (Michael, 2026-10-29, webforms): D7 webforms aren't
   // rebuilt. Each published one is listed for the owner: its fields and who
@@ -934,6 +937,17 @@ if ($phase === 'post') {
   $d7_page_size = [];
   $page_display = \Drupal::entityTypeManager()->getStorage('entity_view_display')->load('node.page.default');
   $default_sections = $page_display ? (array) $page_display->getThirdPartySetting('layout_builder', 'sections', []) : [];
+  // Courses ruling (Michael, night-calls board 2026-10-25): the D7 courses
+  // that came over as pages (D7 nid => new nid), for the collection below.
+  $course_new = [];
+  if (in_array('course', \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::pageTypes((array) \Drupal::state()->get('ys_migrate_spike.type_map', [])), TRUE)) {
+    foreach ($d7->query("SELECT nid FROM {node} WHERE type = 'course' ORDER BY nid")->fetchCol() as $cnid) {
+      if ($new = $lookup('migrate_map_spike_pages', $cnid)) {
+        $course_new[(int) $cnid] = (int) $new;
+      }
+    }
+  }
+  $course_links = [];
   foreach (\Drupal::entityTypeManager()->getStorage('menu_link_content')->loadByProperties(['menu_name' => 'main']) as $link) {
     $uri = (string) $link->get('link')->uri;
     if (!preg_match('#^(base|internal):/?([a-z0-9_\-/]+)$#i', $uri, $lm)) {
@@ -1048,6 +1062,12 @@ if ($phase === 'post') {
         continue;
       }
     }
+    // Courses ruling: a link to D7's course list goes to the "Courses"
+    // collection's landing page, made below.
+    if (!$kind && $course_new && D7Context::viewDisplayTypes("{$row->name}-{$row->id}") === ['course']) {
+      $course_links[$path] = $link;
+      continue;
+    }
     if (!$kind) {
       $out['notes'][] = "Menu link \"{$link->label()}\" points at the D7 Views page /$path ({$row->name}), which has no YaleSites list kind: left as is.";
       continue;
@@ -1137,6 +1157,102 @@ if ($phase === 'post') {
     if ($calendar) {
       $out['notes'][] = "Calendar landing page /$path (calendar-landing-pages ruling): upcoming events, soonest first, then \"Past events\", newest first, 5 per page with a pager.";
     }
+  }
+
+  // --- Courses (Michael, night-calls board 2026-10-25): D7 courses are
+  // pages, each at its D7 URL, in a "Courses" content collection. Its
+  // landing page sits at D7's course list path (else /courses) and links to
+  // every course; menu links to D7's course lists point at it.
+  if ($course_new) {
+    $book = \Drupal::service('book.manager');
+    $candidates = D7Context::coursesRootOrder(array_merge(array_keys($course_links), D7Context::courseViewPaths(), ['courses']));
+    $root = NULL;
+    $root_path = '';
+    foreach ($candidates as $candidate) {
+      $existing = $alias_manager->getPathByAlias("/$candidate");
+      if ($existing === "/$candidate") {
+        $root_path = $candidate;
+        break;
+      }
+      // A migrated page already at that path (not a course, not in another
+      // collection) is the landing page as it is.
+      if (preg_match('#^/node/(\d+)$#', $existing, $em) && !in_array((int) $em[1], $course_new, TRUE)
+        && ($page = $nodes->load($em[1])) && $page->bundle() === 'page' && !$book->loadBookLink((int) $em[1], FALSE)) {
+        $root = $page;
+        $root_path = $candidate;
+        break;
+      }
+    }
+    $group_field = $d7->schema()->tableExists('field_data_field_course_type');
+    $group_labels = [];
+    if ($group_field) {
+      $cfg = @unserialize((string) $d7->query("SELECT data FROM {field_config} WHERE field_name = 'field_course_type'")->fetchField(), ['allowed_classes' => FALSE]) ?: [];
+      $group_labels = (array) ($cfg['settings']['allowed_values'] ?? []);
+    }
+    $courses = [];
+    foreach ($course_new as $cnid => $new) {
+      $course = $nodes->load($new);
+      if (!$course || !$course->isPublished()) {
+        continue;
+      }
+      $group = $group_field ? (string) $d7->query("SELECT field_course_type_value FROM {field_data_field_course_type} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $cnid])->fetchField() : '';
+      $courses[] = ['title' => $course->label(), 'path' => ltrim($alias_manager->getAliasByPath("/node/$new"), '/'), 'group' => (string) ($group_labels[$group] ?? $group)];
+    }
+    $made = FALSE;
+    if (!$root && !$courses) {
+      $out['notes'][] = sprintf('Courses (courses ruling): %d D7 course(s) came over as pages at their D7 URLs, none published, so no "Courses" collection page was made.', count($course_new));
+    }
+    elseif (!$root) {
+      $first_link = $course_links ? $course_links[D7Context::coursesRootOrder(array_keys($course_links))[0]] : NULL;
+      $root_title = $first_link && trim((string) $first_link->label()) !== '' ? trim((string) $first_link->label()) : 'Courses';
+      $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+        'type' => 'text', 'info' => $root_title, 'reusable' => FALSE,
+        'field_text' => ['value' => D7Context::courseListHtml($courses, array_values($group_labels)), 'format' => 'basic_html'],
+      ]);
+      $block->save();
+      $root = $nodes->create(['type' => 'page', 'title' => $root_title, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
+      $root->set('layout_builder__layout', array_merge($default_sections, [
+        new Section('layout_onecol', ['label' => 'Content Section'], [
+          new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+            'id' => 'inline_block:text',
+            'label' => $root_title,
+            'provider' => 'layout_builder',
+            'label_display' => FALSE,
+            'view_mode' => 'full',
+            'block_revision_id' => $block->getRevisionId(),
+            'context_mapping' => [],
+          ]),
+        ], ['layout_builder_lock' => ['lock' => []]]),
+      ]));
+      if ($root->hasField('field_collection_nav_position')) {
+        // As on every migrated page (spike_pages).
+        $root->set('field_collection_nav_position', 'in_content');
+      }
+      if ($root_path !== '') {
+        $root->set('path', ['alias' => "/$root_path", 'pathauto' => 0]);
+      }
+      $root->save();
+      $made = TRUE;
+    }
+  }
+  if ($course_new && $root) {
+    $book->saveBookLink(['nid' => (int) $root->id(), 'bid' => (int) $root->id(), 'pid' => 0, 'weight' => 0], TRUE);
+    $in = 0;
+    foreach ($course_new as $new) {
+      if (!$book->loadBookLink($new, FALSE)) {
+        $book->saveBookLink(['nid' => $new, 'bid' => (int) $root->id(), 'pid' => (int) $root->id(), 'weight' => 0], TRUE);
+        $in++;
+      }
+    }
+    foreach ($course_links as $lpath => $link) {
+      $link->set('link', ['uri' => 'entity:node/' . $root->id()] + ($link->get('link')->first()?->getValue() ?? []));
+      $link->save();
+      $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 course list /$lpath: it now opens the \"{$root->label()}\" collection page (courses ruling).";
+    }
+    $where = $root_path !== '' ? "/$root_path" : '/node/' . $root->id();
+    $out['set']['collection:courses'] = ['value' => $in, 'why' => sprintf('Courses ruling: %d D7 course(s) are pages in the "%s" content collection (%s)', $in, $root->label(), $where)];
+    $out['notes'][] = sprintf('Courses (courses ruling): %d D7 course(s) are pages, each at its D7 URL, in the "%s" content collection at %s%s. Course details D7 showed (term, instructor, times, links) are lines under each description.',
+      $in, $root->label(), $where, $made ? ', a new page listing every published course' : ', an existing page');
   }
 
   // --- Share buttons on posts, when D7 showed ShareThis (board, konezny).
