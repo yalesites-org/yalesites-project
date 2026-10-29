@@ -115,6 +115,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   private static array $splitNotes = [];
 
   /**
+   * The unpublished page listing the hub scan's broken links (node-shortlinks).
+   */
+  public const BROKEN_LINKS_TITLE = 'Migration: broken links';
+
+  /**
+   * Where that page lives.
+   */
+  public const BROKEN_LINKS_PATH = '/migration-broken-links';
+
+  /**
    * How every Yale D7 template sample page ("Subpage 1", "Subpage 2") starts.
    */
   private const TEMPLATE_SAMPLE = 'This page shows the various text and formatting styles offered through';
@@ -4510,6 +4520,63 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     ] + $fields);
     $block->save();
     return $block;
+  }
+
+  /**
+   * The "Migration: broken links" page's text, from the hub scan.
+   *
+   * node-shortlinks ruling (Michael, open-calls board and chat 2026-10-29):
+   * old D7 /node/N links stay broken (no redirects), and every broken link
+   * the scan found is listed on an unpublished page on the site, so it shows
+   * on a multidev alongside the handoff. Grouped by why it's broken: old
+   * /node/N addresses, pages the migration lost (D7 serves them), links
+   * already broken on D7, and the rest. Each lists the pages that link to it.
+   *
+   * @param array $broken
+   *   poc/hub_scan.py entries: path, status, linked_from, linked_from_count,
+   *   and cause (migration, inherited, unknown) when D7 was checked.
+   * @param int $pages
+   *   How many pages the scan checked.
+   * @param string $scanned
+   *   When it ran, as words ("October 29, 2026").
+   * @param string $host
+   *   The D7 site's host, for links to the old page.
+   */
+  public static function brokenLinksHtml(array $broken, int $pages, string $scanned, string $host = ''): string {
+    $esc = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES);
+    $n = count($broken);
+    $html = '<p>This page is for the site team, not visitors, and stays unpublished. '
+      . ($scanned !== '' ? 'Our scan on ' . $esc($scanned) : 'Our scan')
+      . ($pages ? ' checked ' . $pages . ' page' . ($pages === 1 ? '' : 's') . ' and' : '')
+      . ($n ? ' found ' . $n . ' link' . ($n === 1 ? '' : 's') . ' that go' . ($n === 1 ? 'es' : '') . ' nowhere. Fix or remove each one on the pages listed, then delete this page.</p>' : ' found no broken links. You can delete this page.</p>');
+    $groups = [
+      'node' => ['Old /node/ addresses', 'The old site\'s numbered addresses don\'t carry over and don\'t redirect, on purpose. Point these links at the page\'s new address.'],
+      'migration' => ['Pages that didn\'t come over', 'The old site has a page at these addresses. Rebuild the page, or point the links somewhere else.'],
+      'inherited' => ['Already broken on the old site', 'These went nowhere on the old site too.'],
+      'unknown' => ['Not checked against the old site', ''],
+    ];
+    $by = array_fill_keys(array_keys($groups), []);
+    foreach ($broken as $b) {
+      $path = (string) ($b['path'] ?? '');
+      $by[preg_match('#^/node/\d+$#', $path) ? 'node' : (in_array($b['cause'] ?? '', ['migration', 'inherited'], TRUE) ? $b['cause'] : 'unknown')][] = $b;
+    }
+    foreach ($groups as $key => [$heading, $intro]) {
+      if (!$by[$key]) {
+        continue;
+      }
+      $html .= '<h2>' . $esc($heading) . ' (' . count($by[$key]) . ')</h2>' . ($intro !== '' ? '<p>' . $esc($intro) . '</p>' : '') . '<ul>';
+      foreach ($by[$key] as $b) {
+        $path = (string) $b['path'];
+        $status = is_numeric($b['status'] ?? NULL) ? (string) $b['status'] : 'error page';
+        $from = array_map(static fn($p) => '<a href="' . $esc((string) $p) . '">' . $esc((string) $p) . '</a>', (array) ($b['linked_from'] ?? []));
+        $more = (int) ($b['linked_from_count'] ?? count($from)) - count($from);
+        $old = $host !== '' && $key === 'migration' ? ' (<a href="https://' . $esc($host . $path) . '">on the old site</a>)' : '';
+        $html .= '<li><code>' . $esc($path) . '</code> (' . $esc($status) . ')' . $old
+          . ($from ? '. Linked from ' . implode(', ', $from) . ($more > 0 ? ' and ' . $more . ' more' : '') : '') . '</li>';
+      }
+      $html .= '</ul>';
+    }
+    return $html;
   }
 
   /**
