@@ -183,6 +183,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($bundle === 'page' && $nid !== '' && ($plan = self::listPlan()[$nid] ?? NULL)) {
       $html = $this->listPage($plan, (string) $row->getSourceProperty('title'));
     }
+    // Batch-2 calls board (Michael, 2026-10-29): a page that is mainly a list
+    // of titled documents becomes Resources plus a Resource View the same way.
+    elseif ($bundle === 'page' && $nid !== '' && ($plan = self::documentListPlan($html))) {
+      $html = $this->listPage($plan, (string) $row->getSourceProperty('title'));
+    }
     // Board 2026-10-24 (Michael): a D7 event's speaker field becomes a
     // "Speaker:" line at the top of the description, for now.
     if ($nid !== '' && $bundle === 'event') {
@@ -460,6 +465,71 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $this->report(sprintf('People list page: %d profiles created (%s)', count($plan['entries']), implode(', ', array_keys($terms))));
     }
+    elseif ($plan['kind'] === 'documents') {
+      // Batch-2 calls board (document-list-pages): each document or link is
+      // a Resource titled with its link text. A migrated file is the
+      // Resource's Document media (its Download button); a web link is its
+      // external source. Like citations, the page's own category filters
+      // its Resource View.
+      $name = trim(html_entity_decode(strip_tags($title)));
+      $tid = $name !== '' ? $this->term('resource_category', mb_substr($name, 0, 255)) : 0;
+      $made = 0;
+      // An item that can't be a Resource stays as text after the View.
+      $kept = '';
+      foreach ($plan['entries'] as $e) {
+        $fields = [
+          'type' => 'resource',
+          'title' => mb_substr($e['title'], 0, 250),
+          // No date in D7 means no date (resource-no-year-no-date).
+          'field_publish_date' => NULL,
+          'status' => 1,
+          'moderation_state' => 'published',
+          'uid' => 1,
+        ];
+        // The item's words when they say more than the title (a student's
+        // name), as text: the link itself is the Resource's file or source.
+        $words = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($e['html']), ENT_QUOTES | ENT_HTML5)), " \u{00a0}");
+        if ($words !== $e['title']) {
+          $fields['field_citation'] = ['value' => '<p>' . htmlspecialchars($words, ENT_NOQUOTES) . '</p>', 'format' => 'basic_html'];
+        }
+        $href = self::documentHref($e['href'], $this->destDir());
+        $dest = preg_quote($this->destDir(), '#');
+        if (preg_match('#^(?:https?://[^/]+)?/sites/default/files/' . $dest . '/(.+)$#i', $href, $m)) {
+          if (!($media = $this->documentMedia($m[1]))) {
+            $this->report('Document list item not saved as a resource (file not found in the D7 files): ' . $e['title']);
+            $kept .= '<p>' . $e['html'] . '</p>';
+            continue;
+          }
+          $fields['field_media'] = ['target_id' => $media->id()];
+        }
+        elseif (preg_match('#^https?://#i', $href)) {
+          $fields['field_external_source'] = ['uri' => $href];
+        }
+        else {
+          $this->report('Document list item not saved as a resource (link is not a migrated file or a web address): ' . $e['title']);
+          $kept .= '<p>' . $e['html'] . '</p>';
+          continue;
+        }
+        if ($tid) {
+          $fields['field_category'] = [['target_id' => $tid]];
+        }
+        try {
+          $node = $nodes->create($fields);
+          $node->set('layout_builder__layout', $this->bundleSections('resource', []));
+          $node->save();
+          $made++;
+        }
+        catch (\Throwable $t) {
+          $this->report('Document list item not saved as a resource (' . mb_substr($t->getMessage(), 0, 80) . '): ' . $e['title']);
+          $kept .= '<p>' . $e['html'] . '</p>';
+        }
+      }
+      $this->report(sprintf('Document list page (document-list-pages ruling): %d resources created; the Resource View lists them by publish date, so check their order', $made));
+      foreach ($plan['misses'] as $miss) {
+        $this->report('List line not parsed, kept as text: ' . $miss);
+      }
+      return str_replace('<p>[[spike:documents]]</p>', ($made ? '<p>[[spike:resources:' . ($tid ?: '') . '|]]</p>' : '') . $kept, $plan['html']);
+    }
     else {
       // Round 9 (trna.research): four year pages each showed every resource.
       // D7 showed each page's own list, so its resources share a category
@@ -512,6 +582,139 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     // Text before the list stays first; lines that didn't parse follow the list.
     return ($plan['intro_html'] ?? '') . $markers . ($plan['rest_html'] ?? '');
+  }
+
+  /**
+   * The list plan of a page that is mainly a list of titled documents, or NULL.
+   *
+   * Batch-2 calls board (Michael, 2026-10-29, confirmed medium): a page that
+   * lists titled documents or links becomes Resources plus a Resource View,
+   * like citation-list-pages. Conservative: one list (a <ul>/<ol>, or a run
+   * of sibling paragraphs) of 4+ items, each one link with its title, where
+   * document links (pdf, doc, xls, ppt) are 70%+ of the page's links. Two
+   * such lists (a page grouped by headings) is left alone.
+   *
+   * @return array|null
+   *   kind 'documents'; entries (title, href, html of the whole item);
+   *   misses (items kept as text); html (the page with the list replaced by
+   *   <p>[[spike:documents]]</p>, misses after it).
+   */
+  public static function documentListPlan(string $html): ?array {
+    if (!preg_match('/\.(?:pdf|docx?|xlsx?|pptx?)\b/i', $html)) {
+      return NULL;
+    }
+    $doc = new \DOMDocument();
+    libxml_use_internal_errors(TRUE);
+    $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    $root = $doc->getElementById('spike-root');
+    $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', html_entity_decode($t, ENT_QUOTES | ENT_HTML5)), " \u{00a0}");
+    $is_doc = static fn(string $href): bool => (bool) preg_match('/\.(?:pdf|docx?|xlsx?|pptx?)$/i', rawurldecode((string) parse_url(trim($href), PHP_URL_PATH)));
+    $links = 0;
+    foreach ($root->getElementsByTagName('a') as $a) {
+      $href = trim((string) $a->getAttribute('href'));
+      // Email and phone links (a contact line) aren't list candidates.
+      $links += $href !== '' && !str_starts_with($href, '#') && !preg_match('#^(mailto|tel):#i', $href) ? 1 : 0;
+    }
+    // One item: a single document or web link with its title, a short lead-in
+    // or follow-on at most, and nothing else (no image, video or embed).
+    $item = static function (\DOMElement $el) use ($clean, $is_doc): ?array {
+      $a = $el->getElementsByTagName('a');
+      if ($a->length !== 1 || preg_match('/<(img|iframe|video|object|embed|table)\b/i', $el->ownerDocument->saveHTML($el))) {
+        return NULL;
+      }
+      $href = trim((string) $a->item(0)->getAttribute('href'));
+      $title = $clean($a->item(0)->textContent);
+      if ($title === '' || !($is_doc($href) || preg_match('#^https?://#i', $href)) || mb_strlen($clean($el->textContent)) - mb_strlen($title) > 120) {
+        return NULL;
+      }
+      return ['title' => $title, 'href' => html_entity_decode($href), 'doc' => $is_doc($href)];
+    };
+    // Candidate lists: each <ul>/<ol>, and each run of sibling paragraphs
+    // (empty paragraphs between them don't break the run).
+    $runs = [];
+    $walk = static function (\DOMElement $el) use (&$walk, &$runs, $clean): void {
+      $run = [];
+      foreach (iterator_to_array($el->childNodes) as $c) {
+        if ($c->nodeType === XML_TEXT_NODE && $clean($c->textContent) === '') {
+          continue;
+        }
+        if ($c instanceof \DOMElement && $c->nodeName === 'p') {
+          if ($clean($c->textContent) !== '' || $c->getElementsByTagName('a')->length) {
+            $run[] = $c;
+          }
+          continue;
+        }
+        if ($run) {
+          $runs[] = $run;
+          $run = [];
+        }
+        if ($c instanceof \DOMElement && in_array($c->nodeName, ['ul', 'ol'], TRUE)) {
+          $runs[] = array_values(array_filter(iterator_to_array($c->childNodes), static fn($li) => $li instanceof \DOMElement && $li->nodeName === 'li'));
+        }
+        elseif ($c instanceof \DOMElement && in_array($c->nodeName, ['div', 'section', 'article'], TRUE)) {
+          $walk($c);
+        }
+      }
+      if ($run) {
+        $runs[] = $run;
+      }
+    };
+    $walk($root);
+    $found = [];
+    foreach ($runs as $run) {
+      $items = array_map($item, $run);
+      $hits = array_filter($items);
+      // Every document link in the list, two-link lines too.
+      $docs = 0;
+      foreach ($run as $el) {
+        foreach ($el->getElementsByTagName('a') as $a) {
+          $docs += $is_doc((string) $a->getAttribute('href')) ? 1 : 0;
+        }
+      }
+      if (count($hits) >= 4 && count($hits) >= 0.8 * count($run) && $links && $docs >= 0.7 * $links) {
+        $found[] = [$run, $items];
+      }
+    }
+    if (count($found) !== 1) {
+      return NULL;
+    }
+    [$run, $items] = $found[0];
+    $plan = ['kind' => 'documents', 'entries' => [], 'misses' => []];
+    $kept = '';
+    foreach ($run as $i => $el) {
+      if ($items[$i]) {
+        $plan['entries'][] = ['title' => $items[$i]['title'], 'href' => $items[$i]['href'], 'html' => trim(self::innerHtml($el))];
+      }
+      else {
+        $plan['misses'][] = $clean($el->textContent);
+        $kept .= $el->nodeName === 'li' ? '<p>' . self::innerHtml($el) . '</p>' : $doc->saveHTML($el);
+      }
+    }
+    // The list (the <ul>/<ol>, or the first paragraph) becomes the marker.
+    $first = $run[0]->nodeName === 'li' ? $run[0]->parentNode : $run[0];
+    $marker = $doc->createElement('p', '[[spike:documents]]');
+    $first->parentNode->insertBefore($marker, $first);
+    foreach ($run[0]->nodeName === 'li' ? [$first] : $run as $el) {
+      $el->parentNode->removeChild($el);
+    }
+    $out = '';
+    foreach ($root->childNodes as $c) {
+      $out .= $doc->saveHTML($c);
+    }
+    $plan['html'] = str_replace('<p>[[spike:documents]]</p>', '<p>[[spike:documents]]</p>' . $kept, trim($out));
+    return $plan;
+  }
+
+  /**
+   * An element's inner HTML.
+   */
+  private static function innerHtml(\DOMElement $el): string {
+    $html = '';
+    foreach ($el->childNodes as $c) {
+      $html .= $el->ownerDocument->saveHTML($c);
+    }
+    return $html;
   }
 
   /**
@@ -3687,29 +3890,38 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return $html;
     }
     foreach (array_unique($m[1]) as $rel) {
-      // POC round 2 (hebrew): hrefs keep their %20s; staged files don't.
-      $uri = 'public://' . $this->destDir() . '/' . rawurldecode(html_entity_decode($rel));
-      $files = $this->entityTypeManager->getStorage('file')->loadByProperties(['uri' => $uri]);
-      $file = reset($files);
-      if ($file) {
-        $has = $this->entityTypeManager->getStorage('media')->loadByProperties(['field_media_file.target_id' => $file->id()]);
-        if (!$has) {
-          $this->entityTypeManager->getStorage('media')->create([
-            'bundle' => 'document',
-            'name' => basename($uri),
-            'status' => 1,
-            'field_media_file' => ['target_id' => $file->id()],
-          ])->save();
-        }
-        continue;
-      }
-      if (!$this->mediaFromStaged($uri, 'document', 'field_media_file', '')) {
+      if (!$this->documentMedia($rel)) {
         // Queue ruling (POC round 2): keep the text, remove the dead link.
         $this->report("Linked document not found in the D7 files: $rel");
         $html = preg_replace('#<a [^>]*href="/sites/default/files/' . $dest . '/' . preg_quote($rel, '#') . '"[^>]*>(.*?)</a>#is', '$1', $html);
       }
     }
     return $html;
+  }
+
+  /**
+   * The Document media of a migrated file (path under the dest dir), or NULL.
+   */
+  private function documentMedia(string $rel): ?object {
+    // POC round 2 (hebrew): hrefs keep their %20s; staged files don't.
+    $uri = 'public://' . $this->destDir() . '/' . rawurldecode(html_entity_decode($rel));
+    $files = $this->entityTypeManager->getStorage('file')->loadByProperties(['uri' => $uri]);
+    $file = reset($files);
+    if ($file) {
+      $has = $this->entityTypeManager->getStorage('media')->loadByProperties(['field_media_file.target_id' => $file->id()]);
+      if ($has) {
+        return reset($has);
+      }
+      $media = $this->entityTypeManager->getStorage('media')->create([
+        'bundle' => 'document',
+        'name' => basename($uri),
+        'status' => 1,
+        'field_media_file' => ['target_id' => $file->id()],
+      ]);
+      $media->save();
+      return $media;
+    }
+    return $this->mediaFromStaged($uri, 'document', 'field_media_file', '');
   }
 
   /**

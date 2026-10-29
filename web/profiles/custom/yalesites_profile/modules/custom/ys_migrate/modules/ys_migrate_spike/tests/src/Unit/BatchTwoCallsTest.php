@@ -190,4 +190,89 @@ class BatchTwoCallsTest extends UnitTestCase {
     $this->assertSame(10, $all['limit']);
   }
 
+  /**
+   * A page that is an intro and a list of titled PDFs becomes Resources.
+   *
+   * @covers ::documentListPlan
+   */
+  public function testDocumentListPageBecomesResources(): void {
+    $html = '<p>Forms for current students.</p><ul>'
+      . '<li><a href="/sites/default/files/files/Petition%20Form.pdf">Petition form</a></li>'
+      . '<li><a href="/sites/default/files/files/leave.docx">Leave of absence request</a> (Word)</li>'
+      . '<li><a href="/sites/default/files/files/budget.xlsx">Travel budget template</a></li>'
+      . '<li><a href="/sites/default/files/files/orientation.pptx">Orientation slides</a></li>'
+      . '<li><a href="https://registrar.yale.edu/forms">Registrar forms</a></li>'
+      . '</ul><p>Questions? <a href="mailto:dgs@yale.edu">Email the DGS</a>.</p>';
+    $plan = HtmlToLayoutBuilder::documentListPlan($html);
+    $this->assertSame('documents', $plan['kind']);
+    $titles = [
+      'Petition form',
+      'Leave of absence request',
+      'Travel budget template',
+      'Orientation slides',
+      'Registrar forms',
+    ];
+    $this->assertSame($titles, array_column($plan['entries'], 'title'));
+    $this->assertSame('/sites/default/files/files/Petition%20Form.pdf', $plan['entries'][0]['href']);
+    $this->assertSame('https://registrar.yale.edu/forms', $plan['entries'][4]['href']);
+    $this->assertStringContainsString('(Word)', $plan['entries'][1]['html']);
+    $this->assertSame([], $plan['misses']);
+    // The intro and the closing line stay; the list is the marker.
+    $this->assertSame('<p>Forms for current students.</p><p>[[spike:documents]]</p><p>Questions? <a href="mailto:dgs@yale.edu">Email the DGS</a>.</p>', $plan['html']);
+  }
+
+  /**
+   * Paragraph lines work too; a line that isn't one link stays as text.
+   *
+   * @covers ::documentListPlan
+   */
+  public function testDocumentParagraphLinesBecomeResources(): void {
+    $html = '<div><h2>Sample syllabi</h2>'
+      . '<p>Josh Scharff, <a href="/sites/default/files/files/riddle.pdf">Who am I?</a></p><p>&nbsp;</p>'
+      . '<p>Marcelle Friedman, <a href="/sites/default/files/files/both-sides.pdf">Both Sides Now</a></p>'
+      . '<p><a href="/sites/default/files/files/israyalie.pdf">The IsraYalie newspaper</a>, year-end project</p>'
+      . '<p>David Kahan, <a href="/sites/default/files/files/journal.pdf">Final Journal</a></p>'
+      . '<p>Nancy, Poem: <a href="/sites/default/files/files/typed.pdf">typed</a>, <a href="/sites/default/files/files/hand.pdf">handwritten</a></p>'
+      . '</div>';
+    $plan = HtmlToLayoutBuilder::documentListPlan($html);
+    $this->assertSame(['Who am I?', 'Both Sides Now', 'The IsraYalie newspaper', 'Final Journal'], array_column($plan['entries'], 'title'));
+    $this->assertSame(['Nancy, Poem: typed, handwritten'], $plan['misses']);
+    $this->assertStringStartsWith('<div><h2>Sample syllabi</h2><p>[[spike:documents]]</p><p>Nancy, Poem:', $plan['html']);
+    $this->assertStringNotContainsString('riddle.pdf', $plan['html']);
+  }
+
+  /**
+   * Pages that are not mainly one list of documents stay as they are.
+   *
+   * @covers ::documentListPlan
+   */
+  public function testPagesThatAreNotDocumentListsStay(): void {
+    $pdf = static fn(int $i): string => '<li><a href="/sites/default/files/files/doc' . $i . '.pdf">Document ' . $i . '</a></li>';
+    $cases = [
+      // Hebrew /samples-student-work as D7 has it: course headings, videos
+      // and two-link lines between short runs of documents.
+      '<div><h3>HEBR 1100</h3><p>Josh Scharff, <a href="/sites/default/files/files/a.pdf">Who am I?</a></p>'
+      . '<p>Laura Wagner:</p><div><video controls><source src="https://hebrew.yale.edu/sites/default/files/videos/a.mp4"></video></div><hr />'
+      . '<h3>HEBR 1300</h3><p>Johanna Press, <a href="/sites/default/files/files/b.pdf">A Touch Away</a> and <a href="/sites/default/files/files/c.pdf">Fauda</a></p>'
+      . '<p>Becca and Judah, <a href="/sites/default/files/files/Return%20Story.jpg">Return Story</a></p>'
+      . '<p>Gabi, Jocelyn and Dalia, <a href="/sites/default/files/files/ARDC.jpg">African Refugee Development Center</a></p><hr />'
+      . '<h3>HEBR 1400</h3><p>Anonymous, <a href="/sites/default/files/files/YOU.pdf">YOU</a></p>'
+      . '<p>Bill Drexel, <a href="/sites/default/files/files/g.pdf">Grammar Practice</a></p>'
+      . '<p>David Kahan, <a href="/sites/default/files/files/j.pdf">Final Journal</a></p></div>',
+      // A list of web links (a links page, not documents).
+      '<ul><li><a href="https://yale.edu">Yale</a></li><li><a href="https://library.yale.edu">Library</a></li><li><a href="https://registrar.yale.edu">Registrar</a></li><li><a href="https://its.yale.edu">ITS</a></li></ul>',
+      // Too few documents.
+      '<p>Our handbook:</p><ul>' . $pdf(1) . $pdf(2) . $pdf(3) . '</ul>',
+      // Two document lists under headings: one View can't keep the groups.
+      '<h2>Fall</h2><ul>' . $pdf(1) . $pdf(2) . $pdf(3) . $pdf(4) . '</ul><h2>Spring</h2><ul>' . $pdf(5) . $pdf(6) . $pdf(7) . $pdf(8) . '</ul>',
+      // Documents are under 70% of the page's links.
+      '<ul>' . $pdf(1) . $pdf(2) . $pdf(3) . $pdf(4) . '</ul><p>See <a href="/a">a</a>, <a href="/b">b</a>, <a href="/c">c</a> and <a href="/d">d</a>.</p>',
+      // Items that are prose with a link, not titled documents.
+      '<ul>' . str_repeat('<li>In 2019 the committee met four times and agreed on a long list of changes to the program, which are summarized in <a href="/sites/default/files/files/m.pdf">the minutes</a> for the year.</li>', 4) . '</ul>',
+    ];
+    foreach ($cases as $html) {
+      $this->assertNull(HtmlToLayoutBuilder::documentListPlan($html), $html);
+    }
+  }
+
 }
