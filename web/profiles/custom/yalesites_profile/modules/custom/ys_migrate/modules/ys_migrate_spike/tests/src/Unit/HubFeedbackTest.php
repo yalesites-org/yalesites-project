@@ -160,6 +160,32 @@ class HubFeedbackTest extends UnitTestCase {
   }
 
   /**
+   * Hub feedback (2026-10-28): links to unmigrated D7 nodes don't stay /node/N.
+   *
+   * With a D7 alias the link goes there (an honest 404 until the type
+   * migrates); with none the text stays and the link goes.
+   *
+   * @covers ::remapNodeLinks
+   */
+  public function testUnmigratedNodeLinksUseTheD7AliasOrLoseTheLink(): void {
+    $map = static fn(int $nid) => [131 => '/opportunities/summer-internship', 99 => FALSE][$nid] ?? NULL;
+    $html = '<p>See <a class="x" href="/node/131?ref=1" target="_blank">the <em>internship</em></a> and <a href="/node/99">old page</a>.</p>';
+    $out = HtmlToLayoutBuilder::remapNodeLinks($html, $map);
+    $this->assertSame('<p>See <a class="x" href="/opportunities/summer-internship?ref=1" target="_blank">the <em>internship</em></a> and old page.</p>', $out);
+  }
+
+  /**
+   * Yale-Smithsonian homepage: the Slick Feature Carousel is a slideshow.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::slideshowFor
+   */
+  public function testFeatureCarouselIsAHomepageSlideshow(): void {
+    $show = \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::slideshowFor('feature_carousel-block_3');
+    $this->assertSame('feature_carousel', $show['type']);
+    $this->assertSame(['field_carousel_image'], $show['image']);
+  }
+
+  /**
    * Hebrew /courses and History PhD overview: <sub><sup> used as small text.
    *
    * @covers ::splitHtml

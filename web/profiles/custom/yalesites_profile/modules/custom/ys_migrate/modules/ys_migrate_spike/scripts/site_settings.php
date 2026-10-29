@@ -1285,14 +1285,24 @@ if ($phase === 'post') {
   // /node/1280, but the node comes over with a new number, so the link 404s
   // (123 broken links on the 18 hub sites, 99 on Andover Newton). A link whose
   // node migrated points at the migrated page; the rest are listed.
+  // Hub feedback (2026-10-28): /node/N on the new site is another node, so a
+  // link to an unmigrated D7 node points at its D7 alias (an honest 404 until
+  // that type migrates); with no D7 alias the link goes and its text stays.
   $alias_manager = \Drupal::service('path_alias.manager');
   $renumbered = 0;
   $unmigrated = [];
-  $to_page = static function (int $d7_nid) use ($node_for, $lookup, $alias_manager, &$renumbered, &$unmigrated): ?string {
+  $unlinked = [];
+  $to_page = static function (int $d7_nid) use ($node_for, $lookup, $alias_manager, $d7, &$renumbered, &$unmigrated, &$unlinked): string|false|null {
     $nid = $node_for($d7_nid) ?: $lookup('migrate_map_spike_person_nodes', $d7_nid);
     if (!$nid) {
       $unmigrated[$d7_nid] = TRUE;
-      return NULL;
+      $alias = '/' . trim((string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$d7_nid"])->fetchField(), '/');
+      // An alias the new site already uses for something else isn't D7's page.
+      if ($alias !== '/' && $alias_manager->getPathByAlias($alias) === $alias) {
+        return str_replace(['"', "'", ' '], ['%22', '%27', '%20'], $alias);
+      }
+      $unlinked[$d7_nid] = TRUE;
+      return FALSE;
     }
     $renumbered++;
     return $alias_manager->getAliasByPath('/node/' . $nid);
@@ -1308,7 +1318,7 @@ if ($phase === 'post') {
   }
   foreach ($targets as $set => $list) {
     if ($set === 'revision') {
-      [$counted, $listed] = [$renumbered, $unmigrated];
+      [$counted, $listed, $dropped] = [$renumbered, $unmigrated, $unlinked];
     }
     foreach ($list as [$table, $column]) {
       if (!$db->schema()->tableExists($table)) {
@@ -1317,7 +1327,9 @@ if ($phase === 'post') {
       $rows = $db->query("SELECT entity_id, revision_id, delta, $column AS v FROM {{$table}} WHERE $column LIKE :n", [':n' => '%/node/%'])->fetchAll();
       foreach ($rows as $r) {
         if (str_ends_with($column, '_uri')) {
-          $new = preg_match('#^internal:/node/(\d+)/?([?\#].*)?$#', (string) $r->v, $m) && ($path = $to_page((int) $m[1])) !== NULL ? 'internal:' . $path . ($m[2] ?? '') : $r->v;
+          // A link field can't keep text without its link: one with no D7
+          // alias is left as is (listed).
+          $new = preg_match('#^internal:/node/(\d+)/?([?\#].*)?$#', (string) $r->v, $m) && is_string($path = $to_page((int) $m[1])) ? 'internal:' . $path . ($m[2] ?? '') : $r->v;
         }
         else {
           $new = HtmlToLayoutBuilder::remapNodeLinks((string) $r->v, $to_page);
@@ -1331,7 +1343,8 @@ if ($phase === 'post') {
   }
   if (!empty($counted) || !empty($listed)) {
     \Drupal\Core\Cache\Cache::invalidateTags(['rendered', 'block_content_view']);
-    $out['notes'][] = "Links to D7 node numbers: $counted now point at the migrated page" . ($listed ? '; links to ' . count($listed) . ' D7 nodes that did not migrate still 404: /node/' . implode(', /node/', array_slice(array_keys($listed), 0, 10)) . (count($listed) > 10 ? ', ...' : '') : '') . '.';
+    $out['notes'][] = "Links to D7 node numbers: $counted now point at the migrated page" . ($listed ? '; links to ' . count($listed) . ' D7 nodes that did not migrate point at their D7 address and 404 until that type migrates'
+      . (!empty($dropped) ? ' (' . count($dropped) . ' with no D7 address lost the link, text kept)' : '') . ': /node/' . implode(', /node/', array_slice(array_keys($listed), 0, 10)) . (count($listed) > 10 ? ', ...' : '') : '') . '.';
   }
 
   // --- Sparse teaser images (Michael, hub feedback 2026-10-27, music and

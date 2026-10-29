@@ -961,6 +961,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           . self::homepageListTail($is_front, $kind, (string) $b->delta, $nid) . ']]</p>'];
         continue;
       }
+      // Hub feedback (2026-10-28, Yale-Smithsonian): a homepage slideshow in
+      // a body region is the homepage Image Banner (homepageBanner), not a
+      // list of its images.
+      if ($is_front && $b->module === 'views' && D7Context::slideshowFor((string) $b->delta)) {
+        continue;
+      }
       // Chat board ruling (round 4): a D7 list of a custom type that the live
       // page shows brings its items over as plain video and image blocks.
       if ($b->module === 'views' && $bundle === 'page' && $live !== NULL && in_array($css = D7Context::blockCssId('views', (string) $b->delta), $live, TRUE)) {
@@ -2882,15 +2888,21 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Rewrites links to D7 node numbers (/node/1280) in HTML.
    *
-   * $map gets the D7 node number and returns the migrated page's path, or
-   * NULL to leave the link alone (its node didn't migrate). Only relative
-   * links: the own-domain step has already made the site's own absolute links
-   * relative, and /node/N on another site is that site's node. Links to a
-   * node's sub-pages (/node/1280/edit) are left alone.
+   * $map gets the D7 node number and returns the path to link to (the
+   * migrated page, or the D7 alias of a node that didn't migrate), FALSE to
+   * drop the link and keep its text (dead-link ruling), or NULL to leave the
+   * link alone. Only relative links: the own-domain step has already made the
+   * site's own absolute links relative, and /node/N on another site is that
+   * site's node. Links to a node's sub-pages (/node/1280/edit) are left alone.
    */
   public static function remapNodeLinks(string $html, callable $map): string {
-    return preg_replace_callback('#(href=["\'])/node/(\d+)/?(?=["\'?\#])#i',
-      static fn($m) => ($p = $map((int) $m[2])) !== NULL ? $m[1] . $p : $m[0], $html);
+    // Hub feedback (2026-10-28): /node/N on the new site is a different node,
+    // so a link to an unmigrated D7 node can't stay /node/N.
+    return preg_replace_callback('#(<a\b[^>]*?\bhref=["\'])/node/(\d+)/?(?=["\'?\#])([^>]*>)(.*?)(</a>)#is',
+      static function ($m) use ($map) {
+        $p = $map((int) $m[2]);
+        return $p === FALSE ? $m[4] : ($p !== NULL ? $m[1] . $p . $m[3] . $m[4] . $m[5] : $m[0]);
+      }, $html);
   }
 
   /**
