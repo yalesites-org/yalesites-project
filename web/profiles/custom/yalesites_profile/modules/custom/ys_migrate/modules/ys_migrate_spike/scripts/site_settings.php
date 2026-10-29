@@ -669,6 +669,20 @@ if ($phase === 'post') {
       $out['notes'][] = 'Homepage contact block moved to the footer text (homepage board).';
     }
   }
+  // Batch-2 calls board (Michael, 2026-10-29, EEB): long footer text splits
+  // into contact text and link columns (lists of links move to the columns
+  // the footer has free).
+  if (mb_strlen(trim(preg_replace('/\s+/', ' ', strip_tags(implode(' ', $texts))))) >= 300) {
+    foreach ($texts as $i => $text) {
+      $split = HtmlToLayoutBuilder::footerSplit($text, 2 - count($columns));
+      if ($split['columns']) {
+        $columns = array_merge($columns, $split['columns']);
+        $texts[$i] = $split['text'];
+        $out['notes'][] = sprintf('Long footer text split: %d list(s) of links moved to footer link columns (%s).', count($split['columns']), implode(', ', array_map(static fn($c) => $c['heading'] !== '' ? $c['heading'] : 'untitled', $split['columns'])));
+      }
+    }
+    $texts = array_values(array_filter($texts, static fn($t) => trim(strip_tags($t)) !== ''));
+  }
   // Batch-2 calls board (Michael, 2026-10-29, Yale-Smithsonian): partner or
   // school logos on the homepage (the converter set them aside) join the
   // footer logos.

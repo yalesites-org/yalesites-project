@@ -860,6 +860,132 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Long footer text as contact text plus link columns.
+   *
+   * Batch-2 calls board (Michael, 2026-10-29, EEB): a list of links in the
+   * footer text (a <ul> of links, or a heading or bold label followed by
+   * links) moves to a footer link column; the address, phone and email stay
+   * as the footer text. A list with more links than a column holds stays in
+   * the text, so nothing is dropped. Email and phone links are contact
+   * details, never a column.
+   *
+   * @param string $html
+   *   One footer text.
+   * @param int $max_columns
+   *   Free link columns (the mega footer has 2).
+   * @param int $max_links
+   *   Links a column holds (4 in the footer settings form).
+   *
+   * @return array
+   *   'text' (the HTML left) and 'columns' (each heading and links of
+   *   link_url and link_title, in order).
+   */
+  public static function footerSplit(string $html, int $max_columns = 2, int $max_links = 4): array {
+    $result = ['text' => $html, 'columns' => []];
+    if ($max_columns < 1 || !preg_match('/<a\b/i', $html)) {
+      return $result;
+    }
+    $doc = new \DOMDocument();
+    libxml_use_internal_errors(TRUE);
+    $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    $root = $doc->getElementById('spike-root');
+    $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', $t), " \u{00a0}");
+    // Only links, separated by line breaks, bars or dots: the links, else NULL.
+    $links_of = static function (\DOMNode $el) use ($clean): ?array {
+      $links = [];
+      $rest = '';
+      foreach ($el->childNodes as $c) {
+        if ($c->nodeName === 'li') {
+          if ($c->getElementsByTagName('a')->length !== 1 || $clean($c->textContent) !== $clean($c->getElementsByTagName('a')->item(0)->textContent)) {
+            return NULL;
+          }
+          $c = $c->getElementsByTagName('a')->item(0);
+        }
+        if ($c->nodeName === 'a') {
+          $href = trim((string) $c->getAttribute('href'));
+          if ($href === '' || preg_match('#^(mailto|tel):#i', $href) || $clean($c->textContent) === '') {
+            return NULL;
+          }
+          $links[] = ['link_url' => $href, 'link_title' => $clean($c->textContent)];
+        }
+        elseif ($c->nodeName !== 'br') {
+          $rest .= $c->textContent;
+        }
+      }
+      return count($links) >= 2 && preg_match('/^[\s\x{00a0}|\x{00b7}\x{2022},;-]*$/u', $rest) ? $links : NULL;
+    };
+    // A heading or a paragraph that is all bold: its words, else NULL.
+    $label_of = static function (?\DOMNode $el) use ($clean): ?string {
+      if (!$el || !in_array($el->nodeName, ['h2', 'h3', 'h4', 'h5', 'h6', 'p'], TRUE)) {
+        return NULL;
+      }
+      $text = $clean($el->textContent);
+      if ($text === '' || mb_strlen($text) > 60 || $el->getElementsByTagName('a')->length) {
+        return NULL;
+      }
+      if ($el->nodeName === 'p') {
+        $bold = '';
+        foreach ($el->childNodes as $c) {
+          if (in_array($c->nodeName, ['strong', 'b'], TRUE)) {
+            $bold .= $c->textContent;
+          }
+          elseif ($c->nodeName !== 'br' && $clean($c->textContent) !== '') {
+            return NULL;
+          }
+        }
+        if ($clean($bold) !== $text) {
+          return NULL;
+        }
+      }
+      return rtrim($text, ': ');
+    };
+    $kids = [];
+    foreach ($root->childNodes as $c) {
+      if ($c->nodeType === XML_ELEMENT_NODE) {
+        $kids[] = $c;
+      }
+    }
+    foreach ($kids as $i => $el) {
+      if (count($result['columns']) >= $max_columns || !$el->parentNode) {
+        continue;
+      }
+      $heading = NULL;
+      $links = NULL;
+      $drop = [$el];
+      if (in_array($el->nodeName, ['ul', 'ol', 'p'], TRUE) && ($links = $links_of($el))) {
+        $prev = $kids[$i - 1] ?? NULL;
+        if ($prev && $prev->parentNode && ($heading = $label_of($prev)) !== NULL) {
+          $drop[] = $prev;
+        }
+      }
+      // A paragraph led by a bold label and a line break, then only links.
+      elseif ($el->nodeName === 'p' && $el->firstChild && in_array($el->firstChild->nodeName, ['strong', 'b'], TRUE) && !$el->firstChild->getElementsByTagName('a')->length) {
+        $label = $el->firstChild;
+        $el->removeChild($label);
+        $links = $links_of($el);
+        $el->insertBefore($label, $el->firstChild);
+        $heading = $links ? rtrim($clean($label->textContent), ': ') : NULL;
+      }
+      if (!$links || count($links) > $max_links) {
+        continue;
+      }
+      $result['columns'][] = ['heading' => (string) $heading, 'links' => $links];
+      foreach ($drop as $d) {
+        $d->parentNode->removeChild($d);
+      }
+    }
+    if ($result['columns']) {
+      $result['text'] = '';
+      foreach ($root->childNodes as $c) {
+        $result['text'] .= $doc->saveHTML($c);
+      }
+      $result['text'] = trim($result['text']);
+    }
+    return $result;
+  }
+
+  /**
    * Sends a homepage social or newsletter block to Callouts closing the page.
    *
    * Homepage board ruling 7 (Michael): a Callout with a button for each link.

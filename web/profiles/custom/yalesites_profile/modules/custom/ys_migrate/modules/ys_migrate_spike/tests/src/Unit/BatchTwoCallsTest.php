@@ -105,4 +105,55 @@ class BatchTwoCallsTest extends UnitTestCase {
     }
   }
 
+  /**
+   * A long footer: contact details stay as text, link lists become columns.
+   *
+   * @covers ::footerSplit
+   */
+  public function testLongFooterSplitsIntoContactAndLinkColumns(): void {
+    $html = '<p><strong>Mail:</strong><br>Department of Ecology &amp; Evolutionary Biology<br>P. O. Box 208106<br>New Haven, CT 06520-8106</p>'
+      . '<p><strong>Phone:</strong> (203) 432-6138</p><p><strong>Email:</strong> <a href="mailto:eeb@yale.edu">eeb@yale.edu</a></p>'
+      . '<h3>Resources</h3><ul><li><a href="/handbook">Handbook</a></li><li><a href="https://registrar.yale.edu">Registrar</a></li><li><a href="/forms">Forms</a></li></ul>'
+      . '<p><strong>Quick links:</strong><br><a href="/people">People</a><br><a href="/news">News</a></p>';
+    $split = HtmlToLayoutBuilder::footerSplit($html);
+    $this->assertSame([
+      ['heading' => 'Resources', 'links' => [
+        ['link_url' => '/handbook', 'link_title' => 'Handbook'],
+        ['link_url' => 'https://registrar.yale.edu', 'link_title' => 'Registrar'],
+        ['link_url' => '/forms', 'link_title' => 'Forms'],
+      ]],
+      ['heading' => 'Quick links', 'links' => [
+        ['link_url' => '/people', 'link_title' => 'People'],
+        ['link_url' => '/news', 'link_title' => 'News'],
+      ]],
+    ], $split['columns']);
+    $this->assertStringContainsString('New Haven, CT 06520-8106', $split['text']);
+    $this->assertStringContainsString('mailto:eeb@yale.edu', $split['text']);
+    $this->assertStringNotContainsString('Resources', $split['text']);
+    $this->assertStringNotContainsString('/people', $split['text']);
+    // Only the free columns are filled; the next list stays in the text.
+    $one = HtmlToLayoutBuilder::footerSplit($html, 1);
+    $this->assertCount(1, $one['columns']);
+    $this->assertStringContainsString('/people', $one['text']);
+  }
+
+  /**
+   * Contact-only footers, email lists and lists too long for a column stay.
+   *
+   * @covers ::footerSplit
+   */
+  public function testFooterTextWithoutColumnListsStays(): void {
+    $cases = [
+      // EEB's footer text as it migrates today: contact details only.
+      '<p>Mail: P.O. Box 208106 New Haven, CT 06520-8106 | (203) 432-3837<br />Location: OML, 165 Prospect St.</p><h2>Contact Us</h2><p><strong>Phone:</strong> (203) 432-6138</p><p><strong>Email:</strong> <a href="mailto:eebbusiness@yale.edu">eebbusiness@yale.edu</a></p>',
+      '<h3>Staff</h3><ul><li><a href="mailto:a@yale.edu">a@yale.edu</a></li><li><a href="mailto:b@yale.edu">b@yale.edu</a></li></ul>',
+      '<ul>' . str_repeat('<li><a href="/x">X</a></li>', 5) . '</ul>',
+      '<p>Read <a href="/a">our story</a> and <a href="/b">our plan</a> for the year ahead.</p>',
+    ];
+    foreach ($cases as $html) {
+      $this->assertSame(['text' => $html, 'columns' => []], HtmlToLayoutBuilder::footerSplit($html), $html);
+    }
+    $this->assertSame([], HtmlToLayoutBuilder::footerSplit('<ul><li><a href="/a">A</a></li><li><a href="/b">B</a></li></ul>', 0)['columns']);
+  }
+
 }
