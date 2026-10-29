@@ -7,7 +7,7 @@ source:
   # Round 2: also D7 links Views made (delacruzlab's People), which core skips.
   plugin: spike_menu_link
   menu_name: [main-menu]
-  constants: { menu: main, entity_prefix: 'entity:node/', front: 'internal:/' }
+  constants: { menu: main, entity_prefix: 'entity:node/', front: 'internal:/', nolink: 'route:<nolink>' }
 process:
   _hidden: { plugin: skip_on_value, source: hidden, value: 1, method: row }
   title: link_title
@@ -31,13 +31,25 @@ process:
   _node_uri_checked:
     - { plugin: skip_on_empty, source: '@_new_nid', method: process }
     - { plugin: get, source: '@_node_uri' }
-  # Old node paths fail route validation; they only matter when no page matched.
+  # Hub feedback (eeb, 2026-10-28): a link to a D7 node that didn't migrate
+  # can't keep node/N, because link_uri turns it into entity:node/N, the new
+  # node with that number ("Undergraduate Program" opened a person profile).
+  # It stays in the menu as a heading with no link (its children keep it).
+  _unmigrated_node:
+    - { plugin: static_map, source: '@_parts/0', map: { node: node }, default_value: '' }
+    - { plugin: skip_on_empty, method: process }
+    - { plugin: get, source: '@_parts' }
+    - { plugin: extract, index: [1], default: '' }
+    - { plugin: callback, callable: intval }
+    - { plugin: skip_on_empty, method: process }
+    - { plugin: get, source: constants/nolink }
+  # Other paths, when no page matched.
   _other_uri: { plugin: link_uri, source: link_path, validate_route: false }
   # Michael (showcase, rotc): a page D7 redirected off-site links there.
   _external: { plugin: spike_external_redirect, source: link_path }
   'link/uri':
     plugin: null_coalesce
-    source: ['@_external', '@_node_uri_checked', '@_other_uri']
+    source: ['@_external', '@_node_uri_checked', '@_unmigrated_node', '@_other_uri']
   weight: weight
   expanded: expanded
   enabled: { plugin: default_value, default_value: 1 }

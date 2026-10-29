@@ -2,6 +2,14 @@
 
 namespace Drupal\Tests\ys_migrate_spike\Unit;
 
+use Drupal\Component\Serialization\Yaml;
+use Drupal\migrate\MigrateExecutableInterface;
+use Drupal\migrate\Plugin\migrate\process\Callback;
+use Drupal\migrate\Plugin\migrate\process\Extract;
+use Drupal\migrate\Plugin\migrate\process\Get;
+use Drupal\migrate\Plugin\migrate\process\SkipOnEmpty;
+use Drupal\migrate\Plugin\migrate\process\StaticMap;
+use Drupal\migrate\Row;
 use Drupal\Tests\UnitTestCase;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 
@@ -163,6 +171,40 @@ class HubFeedbackTest extends UnitTestCase {
     $this->assertStringContainsString('<p><em>Note: the following text was originally published on the <a href="https://jewishstudies.yale.edu/x">Jewish Studies page</a>.</em></p>', $html);
     $this->assertStringContainsString('<p><span>Jump to:</span> <a href="https://hshm.yale.edu/y">The graduate requirements</a></p>', $html);
     $this->assertStringContainsString('mc<sup>2</sup>, H<sub>2</sub>O, the 1<sup>st</sup> year<sup>[1]</sup>.', $html);
+  }
+
+  /**
+   * EEB: a menu link to a D7 node that didn't migrate is a heading, not a link.
+   *
+   * "Undergraduate Program" (D7 node/20, an academics_page) became
+   * entity:node/20, the migrated profile that got number 20.
+   */
+  public function testMenuLinkToUnmigratedNodeIsNoLink(): void {
+    $yml = Yaml::decode(file_get_contents(dirname(__DIR__, 3) . '/config/optional/migrate_plus.migration.spike_menu.yml'));
+    $sources = $yml['process']['link/uri']['source'];
+    $this->assertLessThan(array_search('@_other_uri', $sources), array_search('@_unmigrated_node', $sources));
+    $this->assertGreaterThan(array_search('@_node_uri_checked', $sources), array_search('@_unmigrated_node', $sources));
+    $run = function (string $link_path) use ($yml): ?string {
+      $row = new Row(['link_path' => $link_path, 'constants' => $yml['source']['constants']], []);
+      $row->setDestinationProperty('_parts', explode('/', $link_path));
+      $plugins = ['static_map' => StaticMap::class, 'skip_on_empty' => SkipOnEmpty::class, 'get' => Get::class, 'extract' => Extract::class, 'callback' => Callback::class];
+      $value = NULL;
+      foreach ($yml['process']['_unmigrated_node'] as $step) {
+        $plugin = new $plugins[$step['plugin']]($step, $step['plugin'], []);
+        if (isset($step['source'])) {
+          $value = $row->get($step['source']);
+        }
+        $value = $plugin->transform($value, $this->createMock(MigrateExecutableInterface::class), $row, '_unmigrated_node');
+        if ($plugin->isPipelineStopped()) {
+          return NULL;
+        }
+      }
+      return $value;
+    };
+    $this->assertSame('route:<nolink>', $run('node/20'));
+    $this->assertNull($run('node'));
+    $this->assertNull($run('user/5'));
+    $this->assertNull($run('courses/undergraduate'));
   }
 
 }
