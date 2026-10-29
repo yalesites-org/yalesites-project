@@ -13,10 +13,11 @@ use Drupal\migrate\Row;
  * SPIKE (calls board, alt-filename): D7's real alt text for an image file.
  *
  * Every image's media alt was its file name, and screen readers read that
- * out. The alt is the first real one D7 has for the file: an image field's
- * alt, else an inline <img alt> in body HTML. With none, or only a file
- * name, it stays empty (decorative until someone writes it) and is logged
- * for the owner. Source: [fid, filename, uri].
+ * out. The alt is the first real one D7 has for the file, in order: an image
+ * field's alt, the file entity's own alt field (file_entity), an inline
+ * <img alt> in body HTML, then a media-module [[{"fid":..}]] token's alt in
+ * body HTML. With none, or only a file name, it stays empty (decorative
+ * until someone writes it) and is logged for the owner. Source: [fid, filename, uri].
  *
  * @code
  * 'field_media_image/alt': { plugin: spike_image_alt, source: [fid, filename, uri] }
@@ -38,11 +39,24 @@ class ImageAlt extends ProcessPluginBase {
   private static ?array $inline = NULL;
 
   /**
+   * Media-module token alts by fid, from the D7 body HTML (built once).
+   *
+   * @var array<int, string[]>|null
+   */
+  private static ?array $tokens = NULL;
+
+  /**
    * {@inheritdoc}
    */
   public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property) {
     [$fid, $filename, $uri] = array_pad((array) $value, 3, '');
-    foreach ([...$this->fieldAlts((int) $fid), ...$this->inlineAlts((string) $uri)] as $candidate) {
+    $candidates = [
+      ...$this->fieldAlts((int) $fid),
+      ...$this->fileEntityAlts((int) $fid),
+      ...$this->inlineAlts((string) $uri),
+      ...$this->tokenAlts((int) $fid),
+    ];
+    foreach ($candidates as $candidate) {
       if (($alt = self::clean((string) $candidate, (string) $filename)) !== '') {
         return $alt;
       }
@@ -91,6 +105,42 @@ class ImageAlt extends ProcessPluginBase {
   }
 
   /**
+   * Media-module WYSIWYG token alts in some HTML, keyed by fid.
+   *
+   * D7 Media stored embeds as [[{"fid":"12",...}]], with the alt in
+   * "attributes" or in the file_entity alt field override.
+   *
+   * @return array<int, string[]>
+   *   Non-empty alts per fid, in the order they appear.
+   */
+  public static function tokenAltMap(iterable $bodies): array {
+    $map = [];
+    foreach ($bodies as $html) {
+      if (!preg_match_all('/\[\[(\{.*?\})\]\]/s', (string) $html, $tokens)) {
+        continue;
+      }
+      foreach ($tokens[1] as $json) {
+        $tag = json_decode($json, TRUE);
+        if (!is_array($tag) || empty($tag['fid'])) {
+          continue;
+        }
+        $alts = [$tag['attributes']['alt'] ?? ''];
+        foreach ((array) ($tag['fields'] ?? []) as $key => $v) {
+          if (is_string($v) && preg_match('/^field_file_image_alt_text\b/', (string) $key)) {
+            $alts[] = $v;
+          }
+        }
+        foreach ($alts as $alt) {
+          if (is_string($alt) && trim($alt) !== '') {
+            $map[(int) $tag['fid']][] = $alt;
+          }
+        }
+      }
+    }
+    return $map;
+  }
+
+  /**
    * The D7 image field alts given for this file, any field, any entity.
    *
    * @return string[]
@@ -108,19 +158,57 @@ class ImageAlt extends ProcessPluginBase {
   }
 
   /**
+   * The file entity's own alt (file_entity's field_file_image_alt_text...).
+   *
+   * @return string[]
+   *   Non-empty alts.
+   */
+  protected function fileEntityAlts(int $fid): array {
+    $db = D7Context::db();
+    $alts = [];
+    foreach ($db->query("SELECT DISTINCT field_name FROM {field_config_instance} WHERE entity_type = 'file' AND deleted = 0 AND field_name LIKE :alt", [':alt' => '%alt%'])->fetchCol() as $f) {
+      if ($db->schema()->tableExists("field_data_$f")) {
+        array_push($alts, ...$db->query("SELECT {$f}_value FROM {field_data_$f} WHERE entity_type = 'file' AND entity_id = :f AND deleted = 0 AND {$f}_value <> '' ORDER BY delta", [':f' => $fid])->fetchCol());
+      }
+    }
+    return $alts;
+  }
+
+  /**
    * The inline <img alt> values D7 body HTML gives this file.
    *
    * @return string[]
    *   Non-empty alts.
    */
   protected function inlineAlts(string $uri): array {
-    if (self::$inline === NULL) {
-      $db = D7Context::db();
-      self::$inline = $db->schema()->tableExists('field_data_body')
-        ? self::inlineAltMap($db->query("SELECT body_value FROM {field_data_body} WHERE deleted = 0 AND body_value LIKE '%<img%' ORDER BY entity_id")->fetchCol())
-        : [];
-    }
+    self::loadBodies();
     return self::$inline[$uri] ?? [];
+  }
+
+  /**
+   * The media-module token alts D7 body HTML gives this file.
+   *
+   * @return string[]
+   *   Non-empty alts.
+   */
+  protected function tokenAlts(int $fid): array {
+    self::loadBodies();
+    return self::$tokens[$fid] ?? [];
+  }
+
+  /**
+   * Reads the D7 bodies with images or media tokens once, into both maps.
+   */
+  private static function loadBodies(): void {
+    if (self::$inline !== NULL) {
+      return;
+    }
+    $db = D7Context::db();
+    $sql = "SELECT body_value FROM {field_data_body} WHERE deleted = 0 AND (body_value LIKE :img OR body_value LIKE :tok) ORDER BY entity_id";
+    $args = [':img' => '%<img%', ':tok' => '%[[{%'];
+    $bodies = $db->schema()->tableExists('field_data_body') ? $db->query($sql, $args)->fetchCol() : [];
+    self::$inline = self::inlineAltMap($bodies);
+    self::$tokens = self::tokenAltMap($bodies);
   }
 
 }
