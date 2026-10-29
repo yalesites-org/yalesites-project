@@ -339,4 +339,35 @@ class HubFeedbackTest extends UnitTestCase {
     $this->assertSame([], HtmlToLayoutBuilder::splitNotes());
   }
 
+  /**
+   * Yale-Smithsonian Advisory Committee: one name per line is a list.
+   *
+   * @covers ::splitHtml
+   * @covers ::isNameLine
+   */
+  public function testLinePerNameParagraphBecomesAList(): void {
+    $html = self::text("<p>Jane Doe, Professor of History<br />\n<a href=\"https://x.yale.edu\">J. Robert van der Berg</a><br>Mary O'Neil-Smith, <em>Smithsonian</em><br>John Q. Public Jr.<br>Ana de la Cruz</p>");
+    $this->assertStringContainsString('<ul><li>Jane Doe, Professor of History</li><li><a href="https://x.yale.edu">J. Robert van der Berg</a></li><li>Mary O\'Neil-Smith, <em>Smithsonian</em></li>', $html);
+    $this->assertStringNotContainsString('<br', $html);
+    $this->assertSame(['Line-per-name paragraph turned into a bulleted list (5 names)'], HtmlToLayoutBuilder::splitNotes());
+  }
+
+  /**
+   * A 3-line address and a 4-line block of sentences stay paragraphs.
+   *
+   * @covers ::splitHtml
+   * @covers ::isNameLine
+   */
+  public function testAddressesAndSentenceLinesStayParagraphs(): void {
+    $address = self::text('<p>Hall of Graduate Studies<br>320 York Street<br>New Haven, CT 06511</p>');
+    $this->assertStringNotContainsString('<ul>', $address);
+    $sentences = self::text('<p>The deadline is March 1.<br>Applications are reviewed in April.<br>Awards are announced in May.<br>Funds arrive in the fall.</p>');
+    $this->assertStringNotContainsString('<ul>', $sentences);
+    $long = self::text('<p>Department of History<br>Yale University<br>320 York Street<br>New Haven, CT 06520</p>');
+    $this->assertStringNotContainsString('<ul>', $long);
+    $this->assertSame([], HtmlToLayoutBuilder::splitNotes());
+    $this->assertFalse(HtmlToLayoutBuilder::isNameLine('Jane Doe, see https://example.com'));
+    $this->assertFalse(HtmlToLayoutBuilder::isNameLine('Jane Doe works here. She teaches'));
+  }
+
 }
