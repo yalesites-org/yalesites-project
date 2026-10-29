@@ -128,7 +128,22 @@ if ($phase === 'pre') {
   \Drupal::state()->set('ys_migrate_spike.type_map', $map + ['news' => 'post']);
   $out['set']['state:type_map'] = ['value' => $map, 'why' => 'D7 types that read as posts or profiles'];
   $out['notes'] = array_merge($out['notes'], array_values($left_out));
-  $handled = array_merge(['page', 'event', 'publications', 'rotating_feature', 'rotating_header_image', 'slideshow'], array_keys($map), array_keys($left_out));
+  // Open-calls board (Michael, 2026-10-29, webforms): D7 webforms aren't
+  // rebuilt. Each published one is listed for the owner: its fields and who
+  // it emailed (links to them lose the link in post, text kept).
+  $webforms = [];
+  if ($d7->schema()->tableExists('webform_component') && $d7->schema()->tableExists('webform_emails')) {
+    $required = $d7->schema()->fieldExists('webform_component', 'required') ? 'required' : 'mandatory';
+    $enabled = $d7->schema()->fieldExists('webform_emails', 'status') ? ' AND status = 1' : '';
+    foreach ($d7->query("SELECT nid, title FROM {node} WHERE type = 'webform' AND status = 1 ORDER BY nid")->fetchAllKeyed() as $wnid => $wtitle) {
+      $alias = (string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$wnid"])->fetchField();
+      $components = $d7->query("SELECT cid, name, type, $required AS required FROM {webform_component} WHERE nid = :n ORDER BY weight, cid", [':n' => $wnid])->fetchAll(\PDO::FETCH_ASSOC);
+      $emails = $d7->query("SELECT email FROM {webform_emails} WHERE nid = :n$enabled ORDER BY eid", [':n' => $wnid])->fetchCol();
+      $webforms[] = HtmlToLayoutBuilder::webformNote((string) $wtitle, '/' . ($alias !== '' ? $alias : "node/$wnid"), $components, $emails);
+    }
+  }
+  $out['notes'] = array_merge($out['notes'], $webforms);
+  $handled = array_merge(['page', 'event', 'publications', 'rotating_feature', 'rotating_header_image', 'slideshow'], array_keys($map), array_keys($left_out), $webforms ? ['webform'] : []);
   foreach ($types as $type => $n) {
     if (!in_array($type, $handled, TRUE) && !isset($map[$type])) {
       $out['notes'][] = "D7 content type not migrated: $type ($n published)";
@@ -1287,6 +1302,30 @@ if ($phase === 'post') {
     }
   }
 
+  // --- Links to D7 webforms (open-calls board, Michael, 2026-10-29): forms
+  // aren't rebuilt, so a link to one by its address loses the link and keeps
+  // its text (dead-link ruling). Links by node number: below.
+  $webform_nids = array_flip(array_map('intval', $d7->query("SELECT nid FROM {node} WHERE type = 'webform'")->fetchCol()));
+  $webform_links = 0;
+  if ($webform_nids) {
+    $webform_paths = $d7->query("SELECT a.alias FROM {url_alias} a INNER JOIN {node} n ON a.source = CONCAT('node/', n.nid) WHERE n.type = 'webform'")->fetchCol();
+    $webform_paths = array_merge($webform_paths, array_map(static fn($n) => "node/$n", array_keys($webform_nids)));
+    $own_host = (string) \Drupal::state()->get('ys_migrate_spike.host', '');
+    foreach (['block_content__field_text', 'block_content_revision__field_text'] as $table) {
+      if (!$db->schema()->tableExists($table)) {
+        continue;
+      }
+      foreach ($db->query("SELECT entity_id, revision_id, delta, field_text_value FROM {{$table}} WHERE field_text_value LIKE :a", [':a' => '%<a %'])->fetchAll() as $r) {
+        [$new, $n] = HtmlToLayoutBuilder::unlinkPaths((string) $r->field_text_value, $webform_paths, $own_host);
+        if ($n) {
+          $webform_links += $table === 'block_content__field_text' ? $n : 0;
+          $db->update($table)->fields(['field_text_value' => $new])
+            ->condition('entity_id', $r->entity_id)->condition('revision_id', $r->revision_id)->condition('delta', $r->delta)->execute();
+        }
+      }
+    }
+  }
+
   // --- Links to the site's own live D7 domain (Michael, hub feedback
   // 2026-10-27, english): once the site moves they'd point at the old site.
   // A link whose page migrated becomes a relative link; one whose page didn't
@@ -1348,8 +1387,14 @@ if ($phase === 'post') {
   $renumbered = 0;
   $unmigrated = [];
   $unlinked = [];
-  $to_page = static function (int $d7_nid) use ($node_for, $lookup, $alias_manager, $d7, &$renumbered, &$unmigrated, &$unlinked): string|false|null {
+  $to_page = static function (int $d7_nid, bool $can_unlink = TRUE) use ($node_for, $lookup, $alias_manager, $d7, $webform_nids, &$webform_links, &$renumbered, &$unmigrated, &$unlinked): string|false|null {
     $nid = $node_for($d7_nid) ?: $lookup('migrate_map_spike_person_nodes', $d7_nid);
+    // Open-calls board (webforms): a link to a D7 webform loses the link,
+    // text kept.
+    if (!$nid && $can_unlink && isset($webform_nids[$d7_nid])) {
+      $webform_links++;
+      return FALSE;
+    }
     if (!$nid) {
       $unmigrated[$d7_nid] = TRUE;
       $alias = '/' . trim((string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$d7_nid"])->fetchField(), '/');
@@ -1374,7 +1419,7 @@ if ($phase === 'post') {
   }
   foreach ($targets as $set => $list) {
     if ($set === 'revision') {
-      [$counted, $listed, $dropped] = [$renumbered, $unmigrated, $unlinked];
+      [$counted, $listed, $dropped, $webform_counted] = [$renumbered, $unmigrated, $unlinked, $webform_links];
     }
     foreach ($list as [$table, $column]) {
       if (!$db->schema()->tableExists($table)) {
@@ -1385,7 +1430,7 @@ if ($phase === 'post') {
         if (str_ends_with($column, '_uri')) {
           // A link field can't keep text without its link: one with no D7
           // alias is left as is (listed).
-          $new = preg_match('#^internal:/node/(\d+)/?([?\#].*)?$#', (string) $r->v, $m) && is_string($path = $to_page((int) $m[1])) ? 'internal:' . $path . ($m[2] ?? '') : $r->v;
+          $new = preg_match('#^internal:/node/(\d+)/?([?\#].*)?$#', (string) $r->v, $m) && is_string($path = $to_page((int) $m[1], FALSE)) ? 'internal:' . $path . ($m[2] ?? '') : $r->v;
         }
         else {
           $new = HtmlToLayoutBuilder::remapNodeLinks((string) $r->v, $to_page);
@@ -1396,6 +1441,10 @@ if ($phase === 'post') {
         }
       }
     }
+  }
+  if ($webform_counted = $webform_counted ?? $webform_links) {
+    \Drupal\Core\Cache\Cache::invalidateTags(['rendered', 'block_content_view']);
+    $out['notes'][] = "Links to D7 webforms (not rebuilt): $webform_counted lost the link, text kept.";
   }
   if (!empty($counted) || !empty($listed)) {
     \Drupal\Core\Cache\Cache::invalidateTags(['rendered', 'block_content_view']);
