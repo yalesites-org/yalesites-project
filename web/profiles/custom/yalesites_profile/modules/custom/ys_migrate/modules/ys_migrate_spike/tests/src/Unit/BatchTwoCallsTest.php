@@ -350,4 +350,61 @@ class BatchTwoCallsTest extends UnitTestCase {
     $this->assertNull(HtmlToLayoutBuilder::withClusterMarkers($html, ['Cluster VII - Infectious diseases' => '[A]', 'Cluster IX - Missing' => '[X]']));
   }
 
+  /**
+   * History /welcome-dus as D7 has it (letter text shortened).
+   */
+  private static function welcomeDus(string $name = '<h2><span>Anne Eller</span></h2>', string $photo = '<p><img alt="" src="/sites/default/files/images/Screenshot%202026-07-24%20100349.png" /></p>'): string {
+    $letter = '<div><span>I hope you&rsquo;re excited for the semester. There couldn&#39;t be a better time to ask big questions about the past. This fall, we have new professors bringing their brilliance to the department and new courses to offer. Our brilliant majors are also beginning new projects, and a new journal welcomes submissions from all Yale undergraduates. Finally, are you on track with your planned progress for courses? Please let me know if you have any questions.</span></div>';
+    return $name . "\n" . $photo . "\n" . '<div><em>Office Hours: </em>Tuesday, 11:15am-1:00pm | HQ 244</div>'
+      . '<div>&nbsp;</div><div><span>Greetings History Majors,</span></div><div>&nbsp;</div>' . $letter
+      . '<div>&nbsp;</div><div><span>AE</span></div><p style="margin:0in"><img alt="" src="/sites/default/files/images/Screenshot%202026-08-11%20104257.png" /></p>';
+  }
+
+  /**
+   * A one-person letter: the name and photo become the reference card spot.
+   *
+   * @covers ::letterPerson
+   */
+  public function testLetterPersonIsFound(): void {
+    $person = HtmlToLayoutBuilder::letterPerson(self::welcomeDus());
+    $this->assertSame('Anne Eller', $person['name']);
+    $this->assertNull($person['email']);
+    $this->assertStringStartsWith('<p>[[spike:person]]</p>', $person['html']);
+    $this->assertStringNotContainsString('Anne Eller', $person['html']);
+    $this->assertStringNotContainsString('100349.png', $person['html']);
+    // The letter, its office hours line and its closing image stay.
+    $this->assertStringContainsString('Greetings History Majors', $person['html']);
+    $this->assertStringContainsString('Office Hours', $person['html']);
+    $this->assertStringContainsString('104257.png', $person['html']);
+    // Photo first, then a bold name line with an email.
+    $bold = HtmlToLayoutBuilder::letterPerson(self::welcomeDus('<p><strong><a href="mailto:anne.eller@yale.edu">Anne Eller</a></strong></p>', '<p><img src="/a.png" alt=""></p>'));
+    $this->assertSame('anne.eller@yale.edu', $bold['email']);
+    $two = HtmlToLayoutBuilder::letterPerson('<p><img src="/a.png" alt=""></p>' . "\n" . '<h3>Anne Eller</h3>' . self::welcomeDus('', ''));
+    $this->assertSame('Anne Eller', $two['name']);
+    $this->assertStringStartsWith('<p>[[spike:person]]</p>', $two['html']);
+  }
+
+  /**
+   * Pages that aren't a one-person letter stay as they are.
+   *
+   * @covers ::letterPerson
+   */
+  public function testNotALetterPersonStays(): void {
+    $cases = [
+      // No photo by the name.
+      self::welcomeDus('<h2>Anne Eller</h2>', '<p>Director of Undergraduate Studies</p>'),
+      // Two people with photos (a staff page, not a letter).
+      self::welcomeDus('<h2>Anne Eller</h2>', '<p><img src="/a.png" alt=""></p><h2>Dana Lee</h2><p><img src="/b.png" alt=""></p>'),
+      // A heading that isn't a name.
+      self::welcomeDus('<h2>Welcome from the Director of Undergraduate Studies, 2026</h2>'),
+      // A name line that is a sentence, not a bold or heading name.
+      self::welcomeDus('<p>Anne Eller</p>'),
+      // A name and photo with no letter around them.
+      '<h2>Anne Eller</h2><p><img src="/a.png" alt=""></p><p>Office hours on Tuesdays.</p>',
+    ];
+    foreach ($cases as $html) {
+      $this->assertNull(HtmlToLayoutBuilder::letterPerson($html), $html);
+    }
+  }
+
 }
