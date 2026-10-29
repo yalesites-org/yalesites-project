@@ -4108,6 +4108,100 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Drops links to the given site paths, keeping their text.
+   *
+   * Open-calls board (Michael, 2026-10-29, webforms): a link to a D7 webform
+   * (not rebuilt) by its address loses the link and keeps its text, like the
+   * dead-link ruling. Relative links, and absolute links to the site's own
+   * domain.
+   *
+   * @param string $html
+   *   The HTML.
+   * @param string[] $paths
+   *   Site paths (no leading slash), any case.
+   * @param string $own
+   *   The site's own host (links to it count as relative).
+   *
+   * @return array
+   *   The HTML, and how many links were dropped.
+   */
+  public static function unlinkPaths(string $html, array $paths, string $own = ''): array {
+    $set = [];
+    foreach ($paths as $p) {
+      $set[mb_strtolower(trim(rawurldecode((string) $p), '/'))] = TRUE;
+    }
+    unset($set['']);
+    $own = preg_replace('/^www\./', '', mb_strtolower($own));
+    $n = 0;
+    if (!$set) {
+      return [$html, 0];
+    }
+    $html = preg_replace_callback('#<a\b[^>]*?\bhref=(["\'])([^"\']*)\1[^>]*>(.*?)</a>#is', static function ($m) use ($set, $own, &$n) {
+      $url = html_entity_decode(trim($m[2]));
+      $host = preg_replace('/^www\./', '', mb_strtolower((string) parse_url($url, PHP_URL_HOST)));
+      $relative = str_starts_with($url, '/') && !str_starts_with($url, '//');
+      if (!$relative && !($own !== '' && $host === $own && preg_match('#^https?://#i', $url))) {
+        return $m[0];
+      }
+      $path = mb_strtolower(trim(rawurldecode((string) parse_url($url, PHP_URL_PATH)), '/'));
+      if (!isset($set[$path])) {
+        return $m[0];
+      }
+      $n++;
+      return $m[3];
+    }, $html);
+    return [$html, $n];
+  }
+
+  /**
+   * The owner handoff line for a D7 webform that wasn't rebuilt.
+   *
+   * Open-calls board (Michael, 2026-10-29, webforms): D7 webforms aren't
+   * rebuilt; the handoff lists each one with its fields and who it emailed,
+   * so the owner can rebuild it with the form tool they want.
+   *
+   * @param string $title
+   *   The webform node's title.
+   * @param string $path
+   *   Its D7 address.
+   * @param array $components
+   *   webform_component rows (cid, name, type, required), in form order.
+   * @param array $emails
+   *   Enabled webform_emails addresses: an address list, or a component cid.
+   */
+  public static function webformNote(string $title, string $path, array $components, array $emails): string {
+    $kinds = ['textfield' => 'text', 'textarea' => 'long text', 'email' => 'email', 'select' => 'choice', 'number' => 'number',
+      'date' => 'date', 'time' => 'time', 'file' => 'file upload', 'grid' => 'grid', 'phone' => 'phone'];
+    $names = [];
+    $fields = [];
+    foreach ($components as $c) {
+      $c = (array) $c;
+      $label = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags((string) $c['name']), ENT_QUOTES | ENT_HTML5)));
+      $names[(string) $c['cid']] = $label;
+      // Text, layout and hidden parts aren't fields a visitor fills in.
+      if (in_array($c['type'], ['markup', 'fieldset', 'pagebreak', 'hidden', 'layout_box'], TRUE) || $label === '') {
+        continue;
+      }
+      $fields[] = $label . ' (' . ($kinds[$c['type']] ?? $c['type']) . (!empty($c['required']) ? ', required' : '') . ')';
+    }
+    $to = [];
+    foreach ($emails as $e) {
+      $e = trim((string) $e);
+      if (ctype_digit($e)) {
+        $to[] = isset($names[$e]) ? 'the address typed in "' . $names[$e] . '"' : 'an address typed in the form';
+      }
+      else {
+        foreach (preg_split('/[\s,;]+/', $e, -1, PREG_SPLIT_NO_EMPTY) as $address) {
+          $to[] = $address === 'default' ? "the old site's default address" : $address;
+        }
+      }
+    }
+    $to = array_values(array_unique($to));
+    return sprintf('Webform not rebuilt: "%s" (%s). Fields: %s. %s',
+      $title, $path, $fields ? implode(', ', $fields) : 'none', $to ? 'Sent each entry to: ' . implode(', ', $to) . '.' : 'Sent no email (entries were only kept on the old site).');
+  }
+
+  /**
    * Image Banner Media Size for a D7 banner image.
    *
    * Hub feedback (batch 2, 2026-10-28): migrated banners are Short by
