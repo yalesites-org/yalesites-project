@@ -105,7 +105,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Acronyms an all-caps heading keeps when it goes to sentence case.
    */
-  private const HEADING_ACRONYMS = ['DUS', 'DGS', 'MA', 'BA', 'BS', 'MS', 'NIH', 'NSF', 'US', 'USA', 'MD', 'MPH'];
+  private const HEADING_ACRONYMS = ['DUS', 'DGS', 'MA', 'BA', 'BS', 'MS', 'NIH', 'NSF', 'USA', 'MD', 'MPH'];
 
   /**
    * Owner-facing notes from the last splitHtml() call (see splitNotes()).
@@ -2662,7 +2662,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * Ruling (Michael, 2026-10-29, Yale-Smithsonian Advisory Committee): one
    * name per line, split by <br>, optionally with ", title". Needs 4+ lines,
    * each 80 characters or less, and 80% of them reading as a name. Inline
-   * markup (links, em) stays on its line.
+   * markup (links, em) stays on its line. A first line ending in ":" is a
+   * lead-in: it stays a paragraph above the list and isn't counted.
    */
   private static function nameLinesToList(\DOMDocument $doc, \DOMElement $root): void {
     foreach (iterator_to_array($root->getElementsByTagName('p')) as $p) {
@@ -2688,6 +2689,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $text = static fn(array $nodes) => trim(preg_replace('/\s+/u', ' ', str_replace("\u{a0}", ' ', implode('', array_map(static fn($n) => $n->textContent, $nodes)))));
       $lines = array_values(array_filter($lines, static fn($nodes) => $text($nodes) !== ''));
+      // A lead-in line ("Committee members:") stays a paragraph above the list.
+      $lead = $lines && str_ends_with($text($lines[0]), ':') ? array_shift($lines) : NULL;
       if (count($lines) < 4) {
         continue;
       }
@@ -2714,6 +2717,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         if ($li->lastChild instanceof \DOMText) {
           $li->lastChild->nodeValue = rtrim($li->lastChild->nodeValue, " \t\n\r\0\x0B\u{a0}");
         }
+      }
+      if ($lead) {
+        $intro = $doc->createElement('p');
+        foreach ($lead as $n) {
+          $intro->appendChild($n);
+        }
+        $p->parentNode->insertBefore($intro, $p);
       }
       $p->parentNode->replaceChild($ul, $p);
       self::$splitNotes[] = sprintf('Line-per-name paragraph turned into a bulleted list (%d names)', count($lines));
