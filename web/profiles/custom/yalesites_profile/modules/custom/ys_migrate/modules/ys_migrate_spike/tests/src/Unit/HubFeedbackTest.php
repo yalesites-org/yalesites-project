@@ -4,6 +4,7 @@ namespace Drupal\Tests\ys_migrate_spike\Unit;
 
 use Drupal\Component\Serialization\Yaml;
 use Drupal\migrate\MigrateExecutableInterface;
+use Drupal\migrate\MigrateSkipRowException;
 use Drupal\migrate\Plugin\migrate\process\Callback;
 use Drupal\migrate\Plugin\migrate\process\Extract;
 use Drupal\migrate\Plugin\migrate\process\Get;
@@ -231,6 +232,46 @@ class HubFeedbackTest extends UnitTestCase {
     $this->assertNull($run('node'));
     $this->assertNull($run('user/5'));
     $this->assertNull($run('courses/undergraduate'));
+  }
+
+  /**
+   * YIBS contact-us: a redirect to a D7 node that never migrated is skipped.
+   *
+   * D7 node/70 did not migrate; locally node/70 is a person profile.
+   */
+  public function testRedirectToUnmigratedNodeIsSkipped(): void {
+    $yml = Yaml::decode(file_get_contents(dirname(__DIR__, 3) . '/config/optional/migrate_plus.migration.spike_redirects.yml'));
+    $keys = array_keys($yml['process']);
+    $this->assertGreaterThan(array_search('_new_nid', $keys), array_search('_node_unmapped', $keys));
+    $this->assertLessThan(array_search('redirect_redirect/uri', $keys), array_search('_node_unmapped', $keys));
+    $run = function (string $redirect, ?string $new_nid) use ($yml): string {
+      $row = new Row(['redirect' => $redirect], []);
+      $row->setDestinationProperty('_parts', explode('/', $redirect));
+      $row->setDestinationProperty('_new_nid', $new_nid);
+      $plugins = ['static_map' => StaticMap::class, 'skip_on_empty' => SkipOnEmpty::class, 'get' => Get::class, 'extract' => Extract::class, 'callback' => Callback::class];
+      $value = NULL;
+      foreach ($yml['process']['_node_unmapped'] as $step) {
+        $plugin = new $plugins[$step['plugin']]($step, $step['plugin'], []);
+        if (isset($step['source'])) {
+          $value = $row->get($step['source']);
+        }
+        try {
+          $value = $plugin->transform($value, $this->createMock(MigrateExecutableInterface::class), $row, '_node_unmapped');
+        }
+        catch (MigrateSkipRowException $e) {
+          return 'skip: ' . $e->getMessage();
+        }
+        if ($plugin->isPipelineStopped()) {
+          return 'keep';
+        }
+      }
+      return 'keep: ' . $value;
+    };
+    $this->assertSame('skip: Redirect target has no migrated destination', $run('node/70', NULL));
+    $this->assertSame('keep: 412', $run('node/70', '412'));
+    $this->assertSame('keep', $run('node', NULL));
+    $this->assertSame('keep', $run('contact', NULL));
+    $this->assertSame('keep', $run('user/5', NULL));
   }
 
   /**

@@ -57,6 +57,19 @@ process:
     - { plugin: extract, index: [1], default: '' }
     - { plugin: migration_lookup, migration: spike_profiles, no_stub: true }
   _new_nid: { plugin: null_coalesce, source: ['@_from_node', '@_from_user'] }
+  # Michael (ruling "Redirect target has no migrated destination"): a target
+  # node/N that never migrated is skipped. Keeping internal:/node/N would send
+  # visitors to whatever new node got that number (YIBS contact-us opened a
+  # person profile).
+  _node_unmapped:
+    - { plugin: static_map, source: '@_parts/0', map: { node: node }, default_value: '' }
+    - { plugin: skip_on_empty, method: process }
+    - { plugin: get, source: '@_parts' }
+    - { plugin: extract, index: [1], default: '' }
+    - { plugin: callback, callable: intval }
+    - { plugin: skip_on_empty, method: process }
+    - { plugin: get, source: '@_new_nid' }
+    - { plugin: skip_on_empty, method: row, message: 'Redirect target has no migrated destination' }
   _node_uri: { plugin: concat, source: [constants/node_prefix, '@_new_nid'] }
   # Only a link to a migrated page gets the remapped node URI.
   _node_uri_checked:
