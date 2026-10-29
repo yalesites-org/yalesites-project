@@ -1281,6 +1281,59 @@ if ($phase === 'post') {
     }
   }
 
+  // --- Links to D7 node numbers (hub scan, 2026-10-28): D7 content links to
+  // /node/1280, but the node comes over with a new number, so the link 404s
+  // (123 broken links on the 18 hub sites, 99 on Andover Newton). A link whose
+  // node migrated points at the migrated page; the rest are listed.
+  $alias_manager = \Drupal::service('path_alias.manager');
+  $renumbered = 0;
+  $unmigrated = [];
+  $to_page = static function (int $d7_nid) use ($node_for, $lookup, $alias_manager, &$renumbered, &$unmigrated): ?string {
+    $nid = $node_for($d7_nid) ?: $lookup('migrate_map_spike_person_nodes', $d7_nid);
+    if (!$nid) {
+      $unmigrated[$d7_nid] = TRUE;
+      return NULL;
+    }
+    $renumbered++;
+    return $alias_manager->getAliasByPath('/node/' . $nid);
+  };
+  // Text blocks, and link fields on blocks and paragraphs (Andover Newton's
+  // annual report cards store internal:/node/1117). Current tables before
+  // revision tables, so the counts aren't doubled.
+  $targets = ['current' => [['block_content__field_text', 'field_text_value']], 'revision' => [['block_content_revision__field_text', 'field_text_value']]];
+  $link_columns = $db->query("SELECT table_name AS t, column_name AS c FROM information_schema.columns WHERE table_schema = DATABASE()
+    AND column_name LIKE :uri AND (table_name LIKE :b OR table_name LIKE :p)", [':uri' => '%\\_uri', ':b' => 'block\\_content%', ':p' => 'paragraph%'])->fetchAll();
+  foreach ($link_columns as $col) {
+    $targets[str_contains($col->t, '_revision__') ? 'revision' : 'current'][] = [$col->t, $col->c];
+  }
+  foreach ($targets as $set => $list) {
+    if ($set === 'revision') {
+      [$counted, $listed] = [$renumbered, $unmigrated];
+    }
+    foreach ($list as [$table, $column]) {
+      if (!$db->schema()->tableExists($table)) {
+        continue;
+      }
+      $rows = $db->query("SELECT entity_id, revision_id, delta, $column AS v FROM {{$table}} WHERE $column LIKE :n", [':n' => '%/node/%'])->fetchAll();
+      foreach ($rows as $r) {
+        if (str_ends_with($column, '_uri')) {
+          $new = preg_match('#^internal:/node/(\d+)/?([?\#].*)?$#', (string) $r->v, $m) && ($path = $to_page((int) $m[1])) !== NULL ? 'internal:' . $path . ($m[2] ?? '') : $r->v;
+        }
+        else {
+          $new = HtmlToLayoutBuilder::remapNodeLinks((string) $r->v, $to_page);
+        }
+        if ($new !== $r->v) {
+          $db->update($table)->fields([$column => $new])
+            ->condition('entity_id', $r->entity_id)->condition('revision_id', $r->revision_id)->condition('delta', $r->delta)->execute();
+        }
+      }
+    }
+  }
+  if (!empty($counted) || !empty($listed)) {
+    \Drupal\Core\Cache\Cache::invalidateTags(['rendered', 'block_content_view']);
+    $out['notes'][] = "Links to D7 node numbers: $counted now point at the migrated page" . ($listed ? '; links to ' . count($listed) . ' D7 nodes that did not migrate still 404: /node/' . implode(', /node/', array_slice(array_keys($listed), 0, 10)) . (count($listed) > 10 ? ', ...' : '') : '') . '.';
+  }
+
   // --- Sparse teaser images (Michael, hub feedback 2026-10-27, music and
   // instrumentation): a list where most items have no teaser image shows a
   // row of empty image slots, so its teaser images go off.

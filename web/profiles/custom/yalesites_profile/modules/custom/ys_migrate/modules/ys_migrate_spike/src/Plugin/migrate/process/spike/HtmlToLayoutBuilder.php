@@ -2851,6 +2851,20 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Rewrites links to D7 node numbers (/node/1280) in HTML.
+   *
+   * $map gets the D7 node number and returns the migrated page's path, or
+   * NULL to leave the link alone (its node didn't migrate). Only relative
+   * links: the own-domain step has already made the site's own absolute links
+   * relative, and /node/N on another site is that site's node. Links to a
+   * node's sub-pages (/node/1280/edit) are left alone.
+   */
+  public static function remapNodeLinks(string $html, callable $map): string {
+    return preg_replace_callback('#(href=["\'])/node/(\d+)/?(?=["\'?\#])#i',
+      static fn($m) => ($p = $map((int) $m[2])) !== NULL ? $m[1] . $p : $m[0], $html);
+  }
+
+  /**
    * Image Banner Media Size for a D7 banner image.
    *
    * Hub feedback (batch 2, 2026-10-28): migrated banners are Short by

@@ -133,4 +133,22 @@ class HubFeedbackTest extends UnitTestCase {
     $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(0, 0));
   }
 
+  /**
+   * Hub scan: links to D7 node numbers point at the migrated page.
+   *
+   * @covers ::remapNodeLinks
+   */
+  public function testNodeLinksPointAtTheMigratedPage(): void {
+    $map = static fn(int $nid) => [1280 => '/people-impact/spirit-hill-award/rev-f-sue-fitzgerald-59', 1035 => '/node/600'][$nid] ?? NULL;
+    $html = '<a href="/node/1280">Sue</a> <a href=\'/node/1035/\'>Commencement</a> <a href="/node/1035#program">Program</a>'
+      . ' <a href="/node/1272">Gone</a> <a href="/node/1280/edit">Edit</a> <a href="https://divinity.yale.edu/node/1280">Other site</a>';
+    $out = HtmlToLayoutBuilder::remapNodeLinks($html, $map);
+    $this->assertStringContainsString('href="/people-impact/spirit-hill-award/rev-f-sue-fitzgerald-59"', $out);
+    $this->assertStringContainsString("href='/node/600'", $out);
+    $this->assertStringContainsString('href="/node/600#program"', $out);
+    $this->assertStringContainsString('href="/node/1272"', $out);
+    $this->assertStringContainsString('href="/node/1280/edit"', $out);
+    $this->assertStringContainsString('href="https://divinity.yale.edu/node/1280"', $out);
+  }
+
 }
