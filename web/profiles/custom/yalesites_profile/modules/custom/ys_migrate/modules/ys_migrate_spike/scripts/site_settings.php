@@ -703,6 +703,13 @@ if ($phase === 'post') {
         $out['notes'][] = sprintf('Long footer text split: %d list(s) of links moved to footer link columns (%s).', count($split['columns']), implode(', ', array_map(static fn($c) => $c['heading'] !== '' ? $c['heading'] : 'untitled', $split['columns'])));
       }
     }
+    // Open-calls board (Michael, 2026-10-29, eeb-footer-trim): an address
+    // shown twice loses its shorter copy, and DUS/DGS email lines become
+    // footer links in a free column.
+    $trim = HtmlToLayoutBuilder::footerTrim($texts, 2 - count($columns));
+    $texts = $trim['texts'];
+    $columns = array_merge($columns, $trim['columns']);
+    $out['notes'] = array_merge($out['notes'], $trim['notes']);
     $texts = array_values(array_filter($texts, static fn($t) => trim(strip_tags($t)) !== ''));
   }
   // Batch-2 calls board (Michael, 2026-10-29, Yale-Smithsonian): partner or
