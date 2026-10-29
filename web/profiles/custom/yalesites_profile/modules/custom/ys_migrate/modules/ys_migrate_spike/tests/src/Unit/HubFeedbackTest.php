@@ -233,4 +233,38 @@ class HubFeedbackTest extends UnitTestCase {
     $this->assertNull($run('courses/undergraduate'));
   }
 
+  /**
+   * YIBS Hutchinson fellows: a mentor under three clusters is one profile.
+   *
+   * @covers ::mergePeople
+   */
+  public function testSamePersonTwiceIsOneEntry(): void {
+    $out = HtmlToLayoutBuilder::mergePeople([
+      ['name' => 'Liza Comita', 'title' => 'Professor of Tropical Forest Ecology', 'photo' => NULL, 'bio' => ''],
+      ['name' => 'Vanessa Ezenwa', 'title' => 'Professor', 'photo' => 'a.jpg', 'bio' => '<p>Disease.</p>'],
+      ['name' => 'Liza  Comita', 'title' => 'Other', 'photo' => 'comita.jpg', 'bio' => '<p>Forests.</p>'],
+      ['name' => 'liza comita', 'title' => NULL, 'photo' => NULL, 'bio' => ''],
+    ]);
+    $this->assertSame(['Liza Comita', 'Vanessa Ezenwa'], array_column($out, 'name'));
+    $this->assertSame('Professor of Tropical Forest Ecology', $out[0]['title']);
+    $this->assertSame('comita.jpg', $out[0]['photo']);
+    $this->assertSame('<p>Forests.</p>', $out[0]['bio']);
+  }
+
+  /**
+   * YIBS leadership: an advisory board member with no bio links out.
+   *
+   * @covers ::personFields
+   */
+  public function testLinkedNameWithoutBioIsTheExternalSource(): void {
+    $board = HtmlToLayoutBuilder::personFields(['name' => 'Ralph C. Schmidt', 'title' => 'CEO; The Candlewood Timber Group; New York, NY', 'email' => NULL, 'phone' => NULL, 'bio' => '', 'link' => 'http://www.iforest.com/schmidt.htm']);
+    $this->assertSame(['uri' => 'http://www.iforest.com/schmidt.htm'], $board['field_external_source']);
+    $this->assertSame('Ralph C.', $board['field_first_name']);
+    $this->assertSame('Schmidt', $board['field_last_name']);
+    $bio = HtmlToLayoutBuilder::personFields(['name' => 'Eric Sargis', 'title' => 'Director', 'bio' => '<p>I study primates.</p>', 'link' => 'https://meml.yale.edu/']);
+    $this->assertNull($bio['field_external_source']);
+    $this->assertNull(HtmlToLayoutBuilder::personFields(['name' => 'Kim Larson', 'link' => NULL])['field_external_source']);
+    $this->assertSame(255, mb_strlen(HtmlToLayoutBuilder::personFields(['name' => 'A B', 'title' => str_repeat('x', 400)])['field_position']));
+  }
+
 }

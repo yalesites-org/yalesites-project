@@ -17,6 +17,7 @@ use Drupal\migrate\MigrateExecutableInterface;
 use Drupal\migrate\MigrateSkipRowException;
 use Drupal\migrate\ProcessPluginBase;
 use Drupal\migrate\Row;
+use Drupal\node\NodeInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
@@ -387,20 +388,38 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       if ($people_pages > 1 && count($groups) === 1 && $name !== '') {
         $page_tid = $this->term('affiliation', mb_substr($name, 0, 255));
       }
+      // Hub batch 2 (yibs hutchinson-fellows): a mentor listed under three
+      // clusters became three profiles. One person is one profile.
+      $plan['entries'] = self::mergePeople($plan['entries']);
       foreach ($plan['entries'] as $e) {
         $aff = $e['affiliation'] ?? 'Current';
         $terms[$aff] ??= $this->term('affiliation', $aff);
-        $parts = preg_split('/\s+/', trim($e['name']));
-        $last = array_pop($parts);
-        $fields = [
+        $affiliation = array_merge([['target_id' => $terms[$aff]]], $page_tid ? [['target_id' => $page_tid]] : []);
+        // Hub batch 2 (history staff: "are these profiles on this site?"):
+        // someone who already has a profile (a D7 account or person node, or
+        // an earlier list page) keeps it. It joins this page's directory, and
+        // only its empty fields are filled.
+        if ($existing = $this->existingProfile($e)) {
+          $have = array_column($existing->get('field_affiliation')->getValue(), 'target_id');
+          foreach ($affiliation as $a) {
+            if (!in_array($a['target_id'], $have)) {
+              $existing->get('field_affiliation')->appendItem($a);
+            }
+          }
+          foreach (self::personFields($e) as $field => $value) {
+            // Not the name, and not an external source: their own profile page
+            // stays where the directory links.
+            if (!in_array($field, ['title', 'field_first_name', 'field_last_name', 'field_external_source'], TRUE) && $value !== NULL && $value !== '' && $existing->get($field)->isEmpty()) {
+              $existing->set($field, $value);
+            }
+          }
+          $existing->save();
+          $this->report('People list page: reused the existing profile of ' . $e['name']);
+          continue;
+        }
+        $fields = self::personFields($e) + [
           'type' => 'profile',
-          'title' => $e['name'],
-          'field_first_name' => implode(' ', $parts),
-          'field_last_name' => $last,
-          'field_position' => (string) ($e['title'] ?? ''),
-          'field_email' => $e['email'] ?? NULL,
-          'field_telephone' => $e['phone'] ?? NULL,
-          'field_affiliation' => array_merge([['target_id' => $terms[$aff]]], $page_tid ? [['target_id' => $page_tid]] : []),
+          'field_affiliation' => $affiliation,
           'status' => 1,
           'moderation_state' => 'published',
           'uid' => 1,
@@ -490,6 +509,67 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $term->save();
     }
     return (int) $term->id();
+  }
+
+  /**
+   * People list entries with one entry per person, in first-seen order.
+   *
+   * The same name (case and spacing aside) is one person; a later entry only
+   * fills what the first one lacks (hub batch 2, hutchinson-fellows).
+   */
+  public static function mergePeople(array $entries): array {
+    $out = [];
+    foreach ($entries as $e) {
+      $key = mb_strtolower(preg_replace('/[\s\x{00a0}]+/u', ' ', trim((string) ($e['name'] ?? ''))));
+      if (!isset($out[$key])) {
+        $out[$key] = $e;
+        continue;
+      }
+      foreach ($e as $k => $v) {
+        if (($out[$key][$k] ?? NULL) === NULL || ($out[$key][$k] ?? NULL) === '') {
+          $out[$key][$k] = $v;
+        }
+      }
+    }
+    return array_values($out);
+  }
+
+  /**
+   * A people list entry's own profile fields.
+   *
+   * Hub batch 2 (yibs leadership: "external links as the profile?"): someone
+   * with no bio whose name links to an outside page gets that page as the
+   * profile's external source, so the directory links there.
+   */
+  public static function personFields(array $e): array {
+    $parts = preg_split('/\s+/', trim((string) $e['name']));
+    $last = array_pop($parts);
+    $link = (string) ($e['link'] ?? '');
+    return [
+      'title' => $e['name'],
+      'field_first_name' => implode(' ', $parts),
+      'field_last_name' => $last,
+      // A position with its place and research topic (winterlab) can run past
+      // the field's 255 characters.
+      'field_position' => mb_substr((string) ($e['title'] ?? ''), 0, 255),
+      'field_email' => $e['email'] ?? NULL,
+      'field_telephone' => $e['phone'] ?? NULL,
+      'field_external_source' => empty($e['bio']) && preg_match('#^https?://#i', $link) ? ['uri' => $link] : NULL,
+    ];
+  }
+
+  /**
+   * The site's profile of a people list entry: same email, else same name.
+   */
+  private function existingProfile(array $e): ?NodeInterface {
+    $nodes = $this->entityTypeManager->getStorage('node');
+    foreach (array_filter(['field_email' => $e['email'] ?? NULL, 'title' => $e['name'] ?? NULL]) as $field => $value) {
+      $ids = $nodes->getQuery()->accessCheck(FALSE)->condition('type', 'profile')->condition($field, $value)->range(0, 1)->execute();
+      if ($ids) {
+        return $nodes->load(reset($ids));
+      }
+    }
+    return NULL;
   }
 
   /**
