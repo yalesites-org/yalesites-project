@@ -1710,6 +1710,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     self::invertedCapsHeaders($root);
     self::proseSubSup($root);
     self::listItemParagraphs($root);
+    self::nameLinesToList($doc, $root);
     self::boldParagraphsToHeadings($doc, $root);
     self::definitionLists($doc, $root);
 
@@ -2653,6 +2654,87 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($new !== $old) {
       self::$splitNotes[] = "Heading changed from all caps to sentence case: '$old' -> '$new'";
     }
+  }
+
+  /**
+   * A paragraph of 4+ lines that are each a name becomes a bulleted list.
+   *
+   * Ruling (Michael, 2026-10-29, Yale-Smithsonian Advisory Committee): one
+   * name per line, split by <br>, optionally with ", title". Needs 4+ lines,
+   * each 80 characters or less, and 80% of them reading as a name. Inline
+   * markup (links, em) stays on its line.
+   */
+  private static function nameLinesToList(\DOMDocument $doc, \DOMElement $root): void {
+    foreach (iterator_to_array($root->getElementsByTagName('p')) as $p) {
+      $brs = 0;
+      foreach ($p->childNodes as $n) {
+        $brs += $n instanceof \DOMElement && strtolower($n->tagName) === 'br' ? 1 : 0;
+      }
+      if ($brs < 3 || $brs !== $p->getElementsByTagName('br')->length) {
+        continue;
+      }
+      for ($up = $p->parentNode; $up instanceof \DOMElement; $up = $up->parentNode) {
+        if (strtolower($up->tagName) === 'li') {
+          continue 2;
+        }
+      }
+      $lines = [[]];
+      foreach (iterator_to_array($p->childNodes) as $n) {
+        if ($n instanceof \DOMElement && strtolower($n->tagName) === 'br') {
+          $lines[] = [];
+          continue;
+        }
+        $lines[count($lines) - 1][] = $n;
+      }
+      $text = static fn(array $nodes) => trim(preg_replace('/\s+/u', ' ', str_replace("\u{a0}", ' ', implode('', array_map(static fn($n) => $n->textContent, $nodes)))));
+      $lines = array_values(array_filter($lines, static fn($nodes) => $text($nodes) !== ''));
+      if (count($lines) < 4) {
+        continue;
+      }
+      $names = 0;
+      foreach ($lines as $nodes) {
+        $line = $text($nodes);
+        if (mb_strlen($line) > 80) {
+          continue 2;
+        }
+        $names += self::isNameLine($line) ? 1 : 0;
+      }
+      if ($names < 0.8 * count($lines)) {
+        continue;
+      }
+      $ul = $doc->createElement('ul');
+      foreach ($lines as $nodes) {
+        $li = $ul->appendChild($doc->createElement('li'));
+        foreach ($nodes as $n) {
+          $li->appendChild($n);
+        }
+        if ($li->firstChild instanceof \DOMText) {
+          $li->firstChild->nodeValue = ltrim($li->firstChild->nodeValue, " \t\n\r\0\x0B\u{a0}");
+        }
+        if ($li->lastChild instanceof \DOMText) {
+          $li->lastChild->nodeValue = rtrim($li->lastChild->nodeValue, " \t\n\r\0\x0B\u{a0}");
+        }
+      }
+      $p->parentNode->replaceChild($ul, $p);
+      self::$splitNotes[] = sprintf('Line-per-name paragraph turned into a bulleted list (%d names)', count($lines));
+    }
+  }
+
+  /**
+   * A line that starts with a person's name: 2-4 capitalized words or initials.
+   *
+   * Particles (de, van) and suffixes (Jr., III) are allowed; whatever follows
+   * a comma is the title or affiliation. No URLs, no sentence break mid-line.
+   */
+  public static function isNameLine(string $line): bool {
+    if (preg_match('#https?://|www\.|@#i', $line) || preg_match('/\p{Ll}{2}[.!?]\s+\p{Lu}/u', $line)) {
+      return FALSE;
+    }
+    $name = trim(explode(',', $line, 2)[0]);
+    $word = "(?:\p{Lu}\.(?:\s?\p{Lu}\.)?|\p{Lu}[\p{L}'\x{2019}]*(?:-\p{Lu}?[\p{L}'\x{2019}]+)*)";
+    $particle = "(?:de|del|della|der|den|di|da|du|la|le|van|von|bin|al|y)";
+    $suffix = "(?:\s+(?:Jr\.?|Sr\.?|II|III|IV))?";
+    return (bool) preg_match("/^$word(?:\s+(?:$particle\s+)*$word){1,3}$suffix\$/u", $name);
   }
 
   /**
