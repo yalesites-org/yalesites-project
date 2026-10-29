@@ -103,6 +103,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   private const SIDEBAR_BLOCKS = ['text', 'image', 'video', 'divider', 'pull_quote', 'link_grid'];
 
   /**
+   * Acronyms an all-caps heading keeps when it goes to sentence case.
+   */
+  private const HEADING_ACRONYMS = ['DUS', 'DGS', 'MA', 'BA', 'BS', 'MS', 'NIH', 'NSF', 'US', 'USA', 'MD', 'MPH'];
+
+  /**
+   * Owner-facing notes from the last splitHtml() call (see splitNotes()).
+   *
+   * @var string[]
+   */
+  private static array $splitNotes = [];
+
+  /**
    * How every Yale D7 template sample page ("Subpage 1", "Subpage 2") starts.
    */
   private const TEMPLATE_SAMPLE = 'This page shows the various text and formatting styles offered through';
@@ -222,6 +234,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return '';
     }, $html);
     $parts = self::splitHtml($html, $this->destDir());
+    array_map([$this, 'report'], self::splitNotes());
     // Board (POC round 2, konezny): the D7 news image showed on the page;
     // YaleSites posts only use the teaser image in listings, so it leads the body.
     $lead_fid = NULL;
@@ -690,7 +703,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $html = ($label !== '' ? '<h2>' . htmlspecialchars($label, ENT_NOQUOTES) . '</h2>' : '') . (string) $custom->body;
       $start = count($blocks);
-      foreach (self::splitHtml($html, $this->destDir()) as $part) {
+      $parts = self::splitHtml($html, $this->destDir());
+      array_map([$this, 'report'], self::splitNotes());
+      foreach ($parts as $part) {
         foreach ($this->blocksFor($part, TRUE) as $block) {
           if (in_array($block->bundle(), self::SIDEBAR_BLOCKS, TRUE)) {
             $blocks[] = $block;
@@ -1371,6 +1386,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Takes the owner-facing notes the static HTML rules left in splitHtml().
+   *
+   * @return string[]
+   *   Messages for report(), oldest first.
+   */
+  public static function splitNotes(): array {
+    $notes = self::$splitNotes;
+    self::$splitNotes = [];
+    return $notes;
+  }
+
+  /**
    * Notes a context pattern that came over as plain text but has no rule yet.
    *
    * Informational (level 4). The POC runner counts these across every run so
@@ -1675,6 +1702,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
     libxml_clear_errors();
     $root = $doc->getElementById('spike-root') ?? $doc->documentElement;
+    self::$splitNotes = [];
 
     self::shiftH1($doc, $root);
     self::divParagraphs($doc, $root);
@@ -2569,7 +2597,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             }
           }
           if (count($run) < 3) {
-            self::rename($doc, $child, 'h' . min(4, $last ? $last + 1 : 2), TRUE);
+            self::sentenceCaseHeading(self::rename($doc, $child, 'h' . min(4, $last ? $last + 1 : 2), TRUE));
           }
           continue;
         }
@@ -2579,6 +2607,52 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     };
     $walk($root);
+  }
+
+  /**
+   * An all-caps bold label promoted to a heading goes to sentence case.
+   *
+   * Ruling (Michael, 2026-10-29, history funding opportunities): "OUTSIDE
+   * FELLOWSHIPS OR GRANTS:" reads as shouting on YaleSites. Sentence case,
+   * trailing colon dropped, logged for the owner. Yale, I, a leading section
+   * number, short tokens with a digit and known acronyms stay capitalized.
+   */
+  private static function sentenceCaseHeading(\DOMElement $h): void {
+    $old = trim(preg_replace('/\s+/u', ' ', str_replace("\u{a0}", ' ', $h->textContent)));
+    if (preg_match('/\p{Ll}/u', $old) || preg_match_all('/\p{L}{2,}/u', $old) < 2) {
+      return;
+    }
+    $xpath = new \DOMXPath($h->ownerDocument);
+    $texts = array_values(array_filter(iterator_to_array($xpath->query('.//text()', $h)), static fn($t) => trim($t->nodeValue, " \t\n\r\0\x0B\u{a0}") !== ''));
+    $first = TRUE;
+    foreach ($texts as $i => $t) {
+      // A leading section number ("II.", "3)") stays as typed.
+      $number = $i === 0 && preg_match('/^\s*\(?([IVXLC]+|\d{1,2}|[A-H])[.)]\s*/u', $t->nodeValue, $m) ? $m[0] : '';
+      $t->nodeValue = $number . preg_replace_callback('/[\p{L}\p{N}]+/u', static function (array $m) use (&$first): string {
+        $word = $m[0];
+        $lead = $first;
+        $first = FALSE;
+        if ($word === 'PHD') {
+          return 'PhD';
+        }
+        if (in_array($word, self::HEADING_ACRONYMS, TRUE) || (mb_strlen($word) <= 4 && preg_match('/\d/', $word) && preg_match('/\p{L}/u', $word))) {
+          return $word;
+        }
+        $lower = mb_strtolower($word);
+        if ($lower === 'yale' || $lower === 'i') {
+          return mb_strtoupper(mb_substr($lower, 0, 1)) . mb_substr($lower, 1);
+        }
+        return $lead ? mb_strtoupper(mb_substr($lower, 0, 1)) . mb_substr($lower, 1) : $lower;
+      }, substr($t->nodeValue, strlen($number)));
+    }
+    if ($texts) {
+      $last = end($texts);
+      $last->nodeValue = preg_replace('/[\s\x{a0}]*:[\s\x{a0}]*$/u', '', $last->nodeValue);
+    }
+    $new = trim(preg_replace('/\s+/u', ' ', str_replace("\u{a0}", ' ', $h->textContent)));
+    if ($new !== $old) {
+      self::$splitNotes[] = "Heading changed from all caps to sentence case: '$old' -> '$new'";
+    }
   }
 
   /**
@@ -2858,7 +2932,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Renames an element, keeping its children. Optionally unwraps one <strong>.
    */
-  private static function rename(\DOMDocument $doc, \DOMElement $el, string $tag, bool $unwrap_bold = FALSE): void {
+  private static function rename(\DOMDocument $doc, \DOMElement $el, string $tag, bool $unwrap_bold = FALSE): \DOMElement {
     $new = $doc->createElement($tag);
     $source = $el;
     if ($unwrap_bold) {
@@ -2872,6 +2946,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $new->appendChild($source->firstChild);
     }
     $el->parentNode->replaceChild($new, $el);
+    return $new;
   }
 
   /**
