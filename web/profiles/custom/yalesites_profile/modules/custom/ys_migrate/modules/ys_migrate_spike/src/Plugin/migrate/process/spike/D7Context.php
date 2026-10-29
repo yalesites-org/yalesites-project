@@ -535,19 +535,28 @@ final class D7Context {
    * @return array
    *   ['label' => field label, 'files' => [['uri', 'description']]], or [].
    */
-  public static function attachments(int $nid): array {
+  public static function attachments(int $nid, string $type = 'page'): array {
     $db = self::db();
-    if (!$db->schema()->tableExists('field_data_field_file_attachments')) {
+    [$field, $bundle] = ['field_file_attachments', 'page'];
+    // Ask-once-then-rule (2026-10-27): a page-like type (eeb's
+    // academics_page "File Uploads") lists its file field's files the same
+    // way. Other nodes (homepage types) keep the page field as before.
+    if ($type !== 'page' && in_array($type, TypeMap::pageTypes((array) \Drupal::state()->get('ys_migrate_spike.type_map', [])), TRUE)) {
+      $bundle = $type;
+      $field = (string) $db->query("SELECT i.field_name FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+        WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0 AND c.type = 'file' ORDER BY i.id LIMIT 1", [':b' => $type])->fetchField();
+    }
+    if (!preg_match('/^field_[a-z0-9_]+$/', $field) || !$db->schema()->tableExists("field_data_$field")) {
       return [];
     }
-    $instance = $db->query("SELECT data FROM {field_config_instance} WHERE field_name = 'field_file_attachments' AND entity_type = 'node' AND bundle = 'page' AND deleted = 0")->fetchField();
+    $instance = $db->query("SELECT data FROM {field_config_instance} WHERE field_name = :f AND entity_type = 'node' AND bundle = :b AND deleted = 0", [':f' => $field, ':b' => $bundle])->fetchField();
     $data = $instance ? (@unserialize((string) $instance, ['allowed_classes' => FALSE]) ?: []) : [];
     if (($data['display']['default']['type'] ?? '') === 'hidden') {
       return [];
     }
-    $files = $db->query("SELECT fm.uri, a.field_file_attachments_description AS description FROM {field_data_field_file_attachments} a
-      JOIN {file_managed} fm ON fm.fid = a.field_file_attachments_fid
-      WHERE a.entity_type = 'node' AND a.entity_id = :n AND a.field_file_attachments_display = 1 AND fm.uri LIKE 'public://%' ORDER BY a.delta", [':n' => $nid])->fetchAll(\PDO::FETCH_ASSOC);
+    $files = $db->query("SELECT fm.uri, a.{$field}_description AS description FROM {field_data_$field} a
+      JOIN {file_managed} fm ON fm.fid = a.{$field}_fid
+      WHERE a.entity_type = 'node' AND a.entity_id = :n AND a.{$field}_display = 1 AND fm.uri LIKE 'public://%' ORDER BY a.delta", [':n' => $nid])->fetchAll(\PDO::FETCH_ASSOC);
     return ['label' => (string) ($data['label'] ?? 'File Attachments'), 'files' => $files];
   }
 

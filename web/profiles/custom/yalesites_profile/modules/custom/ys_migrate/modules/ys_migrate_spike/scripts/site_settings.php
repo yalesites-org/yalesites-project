@@ -127,7 +127,31 @@ if ($phase === 'pre') {
   }
   // Courses ruling (Michael, night-calls board 2026-10-25): D7 courses come
   // over as pages, in a "Courses" content collection (post phase).
-  $map += array_diff_key(\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::pageMap($types), $left_out);
+  // Ask-once-then-rule (Michael, 2026-10-27): page-like custom types
+  // (academics_page, name_use_page, landing_page, book) become pages too.
+  $type_fields = [];
+  foreach ($d7->query("SELECT i.bundle, i.field_name, c.type FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+    WHERE i.entity_type = 'node' AND i.deleted = 0")->fetchAll() as $fi) {
+    $type_fields[$fi->bundle][$fi->field_name] = $fi->type;
+  }
+  $page_map = array_diff_key(\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::pageMap($types, $type_fields), $map, $left_out);
+  $page_body = [];
+  foreach (array_keys($page_map) as $ptype) {
+    if ($ptype === 'course') {
+      continue;
+    }
+    $body_field = (string) \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::pageLikeBody($ptype, $type_fields[$ptype] ?? []);
+    if ($body_field !== 'body') {
+      $page_body[$ptype] = $body_field;
+    }
+    $dropped = array_keys(array_filter($type_fields[$ptype] ?? [], static fn($t, $f) => $f !== $body_field && !in_array($t, ['text', 'text_long', 'text_with_summary', 'link_field', 'email', 'list_text', 'list_integer', 'number_integer', 'datetime', 'date', 'datestamp', 'taxonomy_term_reference', 'entityreference', 'file'], TRUE), ARRAY_FILTER_USE_BOTH));
+    $out['notes'][] = sprintf('Page-like D7 type "%s" (%d published) came over as pages, each at its D7 URL (ask-once-then-rule)%s%s%s.', $ptype, $types[$ptype],
+      $body_field !== 'body' ? ", with \"$body_field\" as the body" : '',
+      $ptype === 'book' ? '; the D7 book outline (its page order and parent pages) was not kept' : '',
+      $dropped ? '; fields not carried over: ' . implode(', ', $dropped) : '');
+  }
+  \Drupal::state()->set('ys_migrate_spike.page_body', $page_body);
+  $map += $page_map;
   \Drupal::state()->set('ys_migrate_spike.type_map', $map + ['news' => 'post']);
   $out['set']['state:type_map'] = ['value' => $map, 'why' => 'D7 types that read as posts, profiles or pages'];
   $out['notes'] = array_merge($out['notes'], array_values($left_out));
