@@ -156,4 +156,38 @@ class BatchTwoCallsTest extends UnitTestCase {
     $this->assertSame([], HtmlToLayoutBuilder::footerSplit('<ul><li><a href="/a">A</a></li><li><a href="/b">B</a></li></ul>', 0)['columns']);
   }
 
+  /**
+   * Hebrew and Yale-Smithsonian /calendar: upcoming, then a short past list.
+   *
+   * @covers ::calendarViewParams
+   */
+  public function testCalendarLandingPageIsUpcomingThenPastEvents(): void {
+    [$upcoming, $past] = array_map(static fn($p) => json_decode($p, TRUE), HtmlToLayoutBuilder::calendarViewParams());
+    $this->assertSame(['event'], $upcoming['filters']['types']);
+    $this->assertSame('future', $upcoming['filters']['event_time_period']);
+    $this->assertSame('field_event_date:ASC', $upcoming['sort_by']);
+    $this->assertSame('pager', $upcoming['display']);
+    $this->assertSame(['event'], $past['filters']['types']);
+    $this->assertSame('past', $past['filters']['event_time_period']);
+    $this->assertSame('field_event_date:DESC', $past['sort_by']);
+    $this->assertSame('pager', $past['display']);
+    $this->assertSame(5, $past['limit']);
+    $this->assertSame(3, json_decode(HtmlToLayoutBuilder::calendarViewParams(3)[1], TRUE)['limit']);
+  }
+
+  /**
+   * Other event lists keep their own period, sort and display.
+   *
+   * @covers ::viewParams
+   */
+  public function testOtherEventListsAreNotCalendarPages(): void {
+    $homepage = json_decode(HtmlToLayoutBuilder::viewParams('event_list', '', '', 'future', 3), TRUE);
+    $this->assertSame('limit', $homepage['display']);
+    $this->assertSame(3, $homepage['limit']);
+    $this->assertSame('field_event_date:DESC', $homepage['sort_by']);
+    $all = json_decode(HtmlToLayoutBuilder::viewParams('event_list', '', '', 'all'), TRUE);
+    $this->assertSame('all', $all['filters']['event_time_period']);
+    $this->assertSame(10, $all['limit']);
+  }
+
 }

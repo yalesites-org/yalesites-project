@@ -2716,6 +2716,25 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * View block params for a D7 calendar landing page: upcoming, then past.
+   *
+   * Batch-2 calls board (Michael, 2026-10-29): a calendar landing page is an
+   * upcoming-events View (soonest first) with a "Past events" View under it
+   * that shows only a few, then pagination (newest first).
+   *
+   * @return string[]
+   *   The upcoming and the past View block params.
+   */
+  public static function calendarViewParams(int $past_per_page = 5): array {
+    $upcoming = json_decode(self::viewParams('event_list', '', '', 'future'), TRUE);
+    $upcoming['sort_by'] = 'field_event_date:ASC';
+    $past = json_decode(self::viewParams('event_list', '', '', 'past'), TRUE);
+    $past['display'] = 'pager';
+    $past['limit'] = $past_per_page;
+    return [json_encode($upcoming), json_encode($past)];
+  }
+
+  /**
    * Resource View block params: condensed, newest first, one category or all.
    */
   public static function resourceViewParams(string $filter = '', int $limit = 0): string {

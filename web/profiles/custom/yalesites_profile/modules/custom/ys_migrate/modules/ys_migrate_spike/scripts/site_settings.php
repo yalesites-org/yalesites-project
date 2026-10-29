@@ -1061,31 +1061,43 @@ if ($phase === 'post') {
       $decoded['exposed_filter_options'] = ['show_category_filter' => 'show_category_filter'];
       $params = json_encode($decoded);
     }
-    $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
-      'type' => 'view',
-      'info' => $page_title,
-      'reusable' => FALSE,
-      'field_view_params' => ['params' => $params],
-    ]);
-    $block->save();
-    try {
-      $d7_page_size[$block->id()] = D7Context::viewItemsPerPage("{$row->name}-{$row->id}");
-    }
-    catch (\Exception) {
+    // Batch-2 calls board (Michael, 2026-10-29): a D7 calendar landing page
+    // (an events Views page) is an upcoming-events View with a short, paged
+    // "Past events" View under it, whatever period D7's own list showed.
+    $calendar = $kind === 'event_list';
+    $views = $calendar ? array_combine(['', 'Past events'], HtmlToLayoutBuilder::calendarViewParams(5)) : ['' => $params];
+    $components = [];
+    foreach ($views as $heading => $view_params) {
+      $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+        'type' => 'view',
+        'info' => $heading !== '' ? $heading : $page_title,
+        'reusable' => FALSE,
+        'field_view_params' => ['params' => $view_params],
+      ] + ($heading !== '' ? ['field_heading' => $heading] : []));
+      $block->save();
+      if ($heading !== '') {
+        $d7_page_size[$block->id()] = 5;
+      }
+      else {
+        try {
+          $d7_page_size[$block->id()] = D7Context::viewItemsPerPage("{$row->name}-{$row->id}");
+        }
+        catch (\Exception) {
+        }
+      }
+      $components[] = new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+        'id' => 'inline_block:view',
+        'label' => $heading !== '' ? $heading : $page_title,
+        'provider' => 'layout_builder',
+        'label_display' => FALSE,
+        'view_mode' => 'full',
+        'block_revision_id' => $block->getRevisionId(),
+        'context_mapping' => [],
+      ]);
     }
     $page = $nodes->create(['type' => 'page', 'title' => $page_title, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
     $page->set('layout_builder__layout', array_merge($default_sections, [
-      new Section('layout_onecol', ['label' => 'Content Section'], [
-        new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
-          'id' => 'inline_block:view',
-          'label' => $page_title,
-          'provider' => 'layout_builder',
-          'label_display' => FALSE,
-          'view_mode' => 'full',
-          'block_revision_id' => $block->getRevisionId(),
-          'context_mapping' => [],
-        ]),
-      ], ['layout_builder_lock' => ['lock' => []]]),
+      new Section('layout_onecol', ['label' => 'Content Section'], $components, ['layout_builder_lock' => ['lock' => []]]),
     ]));
     $page->set('path', ['alias' => "/$path", 'pathauto' => 0]);
     $page->save();
@@ -1093,6 +1105,9 @@ if ($phase === 'post') {
     $link->save();
     $view_pages++;
     $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 Views page /$path: a YaleSites page there now holds a View block ($kind" . ($filter !== '' ? ", affiliation {$filter}" : '') . ($with_topics ? ', with a Category filter for its topics' : '') . ').';
+    if ($calendar) {
+      $out['notes'][] = "Calendar landing page /$path (calendar-landing-pages ruling): upcoming events, soonest first, then \"Past events\", newest first, 5 per page with a pager.";
+    }
   }
 
   // --- Share buttons on posts, when D7 showed ShareThis (board, konezny).
