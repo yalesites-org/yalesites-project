@@ -2431,6 +2431,29 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Share of a list's first page, as D7 sorted it, that has a teaser image.
+   *
+   * Batch-2 calls board (Michael, 2026-10-29): sparse teaser images are judged
+   * by D7's first page (sticky items first, then by date), so a list whose
+   * newest items all have images keeps them.
+   *
+   * @param array $items
+   *   Each ['sticky' => bool, 'sort' => comparable date, 'image' => bool].
+   * @param int $per_page
+   *   D7's page size (10 when unknown).
+   * @param bool $descending
+   *   Newest first (FALSE for an upcoming-events list).
+   *
+   * @return float
+   *   0 to 1; 1 for an empty list.
+   */
+  public static function firstPageImageShare(array $items, int $per_page = 10, bool $descending = TRUE): float {
+    usort($items, static fn($a, $b) => [!empty($b['sticky']), $descending ? $b['sort'] : $a['sort']] <=> [!empty($a['sticky']), $descending ? $a['sort'] : $b['sort']]);
+    $page = array_slice($items, 0, max(1, $per_page));
+    return $page ? count(array_filter($page, static fn($i) => !empty($i['image']))) / count($page) : 1.0;
+  }
+
+  /**
    * View block (views_basic) params for a D7 list: post_list or event_list.
    */
   public static function viewParams(string $kind, string $filter = '', string $mode = '', string $period = '', int $limit = 0): string {

@@ -874,6 +874,8 @@ if ($phase === 'post') {
   // with the menu link's own words, holding a View block of the same kind.
   $alias_manager = \Drupal::service('path_alias.manager');
   $view_pages = 0;
+  // D7's page size per View block made here (sparse teaser images below).
+  $d7_page_size = [];
   $page_display = \Drupal::entityTypeManager()->getStorage('entity_view_display')->load('node.page.default');
   $default_sections = $page_display ? (array) $page_display->getThirdPartySetting('layout_builder', 'sections', []) : [];
   foreach (\Drupal::entityTypeManager()->getStorage('menu_link_content')->loadByProperties(['menu_name' => 'main']) as $link) {
@@ -1039,6 +1041,11 @@ if ($phase === 'post') {
       'field_view_params' => ['params' => $params],
     ]);
     $block->save();
+    try {
+      $d7_page_size[$block->id()] = D7Context::viewItemsPerPage("{$row->name}-{$row->id}");
+    }
+    catch (\Exception) {
+    }
     $page = $nodes->create(['type' => 'page', 'title' => $page_title, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
     $page->set('layout_builder__layout', array_merge($default_sections, [
       new Section('layout_onecol', ['label' => 'Content Section'], [
@@ -1350,27 +1357,59 @@ if ($phase === 'post') {
   // --- Sparse teaser images (Michael, hub feedback 2026-10-27, music and
   // instrumentation): a list where most items have no teaser image shows a
   // row of empty image slots, so its teaser images go off.
-  $with_image = [];
-  foreach (['post', 'event', 'resource'] as $type) {
-    $total = (int) $db->query("SELECT COUNT(*) FROM {node_field_data} WHERE status = 1 AND type = :t", [':t' => $type])->fetchField();
-    $imaged = $db->schema()->tableExists('node__field_teaser_media') ? (int) $db->query("SELECT COUNT(DISTINCT n.nid) FROM {node_field_data} n
-      JOIN {node__field_teaser_media} m ON m.entity_id = n.nid WHERE n.status = 1 AND n.type = :t", [':t' => $type])->fetchField() : 0;
-    $with_image[$type] = $total ? $imaged / $total : 1.0;
+  // Batch-2 calls board (Michael, 2026-10-29): judged by the list's first page
+  // as D7 sorted it (sticky first, then newest), not by every item of the type:
+  // Hebrew's /news has images on 8 of 17 posts, but on its 6 newest.
+  $sticky = [];
+  foreach ($d7->query('SELECT nid FROM {node} WHERE status = 1 AND sticky = 1')->fetchCol() as $d7_nid) {
+    if ($nid = $node_for($d7_nid)) {
+      $sticky[$nid] = TRUE;
+    }
   }
+  $has_teaser = $db->schema()->tableExists('node__field_teaser_media');
+  $has_dates = $db->schema()->tableExists('node__field_event_date');
   $blocks = \Drupal::entityTypeManager()->getStorage('block_content');
   $off = [];
   foreach ($blocks->loadByProperties(['type' => 'view']) as $block) {
     $params = json_decode((string) $block->get('field_view_params')->params, TRUE) ?: [];
-    $types = (array) ($params['filters']['types'] ?? []);
-    $share = $types ? min(array_map(static fn($t) => $with_image[$t] ?? 1.0, $types)) : 1.0;
-    if (!empty($params['field_options']['show_thumbnail']) && $share < 0.5) {
+    $types = array_values(array_intersect((array) ($params['filters']['types'] ?? []), ['post', 'event', 'resource']));
+    if (empty($params['field_options']['show_thumbnail']) || !$types) {
+      continue;
+    }
+    $period = (string) ($params['filters']['event_time_period'] ?? '');
+    $event = $types === ['event'] && $has_dates;
+    $query = $db->select('node_field_data', 'n')->fields('n', ['nid', 'created'])->condition('n.status', 1)->condition('n.type', $types, 'IN');
+    $query->leftJoin('node__field_publish_date', 'p', 'p.entity_id = n.nid');
+    $query->addField('p', 'field_publish_date_value', 'pub');
+    if ($has_teaser) {
+      $query->leftJoin('node__field_teaser_media', 'm', 'm.entity_id = n.nid AND m.delta = 0');
+      $query->addField('m', 'field_teaser_media_target_id', 'image');
+    }
+    if ($event) {
+      $query->leftJoin('node__field_event_date', 'e', 'e.entity_id = n.nid AND e.delta = 0');
+      $query->addField('e', 'field_event_date_value', 'start');
+      if ($period === 'future' || $period === 'past') {
+        $query->condition('e.field_event_date_end_value', \Drupal::time()->getRequestTime(), $period === 'future' ? '>=' : '<');
+      }
+    }
+    if ($terms = array_filter((array) ($params['filters']['terms_include'] ?? []))) {
+      $query->condition('n.nid', $db->select('taxonomy_index', 't')->fields('t', ['nid'])->condition('t.tid', $terms, 'IN'), 'IN');
+    }
+    $items = array_map(static fn($r) => [
+      'sticky' => isset($sticky[$r->nid]),
+      'sort' => $event ? (int) $r->start : ($r->pub ?? '') . '|' . str_pad((string) $r->created, 12, '0', STR_PAD_LEFT),
+      'image' => !empty($r->image),
+    ], $query->execute()->fetchAll());
+    $per_page = ($d7_page_size[$block->id()] ?? 0) ?: (($params['display'] ?? '') === 'limit' ? (int) ($params['limit'] ?? 0) : 0) ?: 10;
+    $share = HtmlToLayoutBuilder::firstPageImageShare($items, $per_page, !($event && $period === 'future'));
+    if ($share < 0.5) {
       unset($params['field_options']['show_thumbnail']);
       $block->set('field_view_params', ['params' => json_encode($params)])->save();
-      $off[] = sprintf('%s (%d%% of %s items have one)', $block->label(), round($share * 100), implode('/', $types));
+      $off[] = sprintf('%s (%d%% of the first %d %s items as D7 sorted them have one)', $block->label(), round($share * 100), min($per_page, count($items)), implode('/', $types));
     }
   }
   if ($off) {
-    $out['notes'][] = 'Teaser images turned off on lists where most items have none: ' . implode('; ', $off) . '.';
+    $out['notes'][] = 'Teaser images turned off on lists whose first page mostly has none: ' . implode('; ', $off) . '.';
   }
 }
 
