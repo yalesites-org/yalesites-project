@@ -1,0 +1,132 @@
+<?php
+
+namespace Drupal\Tests\ys_migrate_spike\Unit;
+
+use Drupal\Component\Serialization\Yaml;
+use Drupal\migrate\MigrateExecutableInterface;
+use Drupal\migrate\Row;
+use Drupal\Tests\UnitTestCase;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ImageAlt;
+
+/**
+ * Calls board (alt-filename): EEB's homepage images had file names as alt.
+ *
+ * @group ys_migrate_spike
+ * @coversDefaultClass \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ImageAlt
+ */
+class ImageAltTest extends UnitTestCase {
+
+  /**
+   * Runs the plugin on one file with fixture D7 alts.
+   *
+   * @return array{0: string, 1: string[]}
+   *   The alt, and the messages logged.
+   */
+  private function altFor(array $field_alts, array $bodies, string $filename = 'eeb230_whitemtsnh_oct2013_edited-3.jpg'): array {
+    $uri = "public://homepage/$filename";
+    $plugin = new class($field_alts, ImageAlt::inlineAltMap($bodies)) extends ImageAlt {
+
+      public function __construct(private array $fields, private array $inline) {
+        parent::__construct([], 'spike_image_alt', []);
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      protected function fieldAlts(int $fid): array {
+        return $this->fields;
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      protected function inlineAlts(string $uri): array {
+        return $this->inline[$uri] ?? [];
+      }
+
+    };
+    $messages = [];
+    $exec = $this->createMock(MigrateExecutableInterface::class);
+    $exec->method('saveMessage')->willReturnCallback(function ($m) use (&$messages) {
+      $messages[] = $m;
+    });
+    $alt = $plugin->transform([12, $filename, $uri], $exec, new Row([], []), 'field_media_image/alt');
+    return [$alt, $messages];
+  }
+
+  /**
+   * The media migration uses the plugin, not the file name.
+   */
+  public function testMediaMigrationUsesThePlugin(): void {
+    $yml = Yaml::decode(file_get_contents(dirname(__DIR__, 3) . '/config/optional/migrate_plus.migration.spike_media.yml'));
+    $this->assertSame('spike_image_alt', $yml['process']['field_media_image/alt']['plugin']);
+  }
+
+  /**
+   * An image field's real alt comes over.
+   *
+   * @covers ::transform
+   */
+  public function testImageFieldAltIsCarried(): void {
+    [$alt, $messages] = $this->altFor(['', '  White Mountains,   New Hampshire  '], []);
+    $this->assertSame('White Mountains, New Hampshire', $alt);
+    $this->assertSame([], $messages);
+  }
+
+  /**
+   * No alt anywhere in D7: empty, and logged for the owner.
+   *
+   * @covers ::transform
+   */
+  public function testNoAltStaysEmptyAndIsLogged(): void {
+    [$alt, $messages] = $this->altFor([], ['<p><img src="/sites/default/files/homepage/eeb230_whitemtsnh_oct2013_edited-3.jpg" alt=""></p>']);
+    $this->assertSame('', $alt);
+    $this->assertCount(1, $messages);
+    $this->assertStringContainsString('owner to write it: eeb230_whitemtsnh_oct2013_edited-3.jpg', $messages[0]);
+  }
+
+  /**
+   * An alt that's only a file name is dropped, and logged.
+   *
+   * @covers ::transform
+   * @covers ::clean
+   */
+  public function testFileNameAltIsDroppedAndLogged(): void {
+    [$alt, $messages] = $this->altFor(['eeb230_whitemtsnh_oct2013_edited-3.jpg', 'eeb230_whitemtsnh_oct2013_edited-3'], ['<img src="/sites/default/files/homepage/eeb230_whitemtsnh_oct2013_edited-3.jpg" alt="IMG_0042.JPG">']);
+    $this->assertSame('', $alt);
+    $this->assertCount(1, $messages);
+    $this->assertSame('', ImageAlt::clean('some other photo.png', 'x.jpg'));
+    $this->assertSame('', ImageAlt::clean('Lab-Photo', 'lab-photo.webp'));
+    $this->assertSame('Lab photo from 2013', ImageAlt::clean('Lab photo from 2013', 'lab-photo.webp'));
+  }
+
+  /**
+   * With no field alt, the body's inline <img alt> for that file comes over.
+   *
+   * @covers ::transform
+   * @covers ::inlineAltMap
+   */
+  public function testInlineImgAltIsCarried(): void {
+    $bodies = [
+      '<p><img alt="Other image" src="/sites/default/files/other.jpg"></p>',
+      '<p><img style="float:left" src="https://eeb.yale.edu/sites/default/files/styles/large/public/homepage/eeb230_whitemtsnh_oct2013_edited-3.jpg?itok=abc" alt="Students hiking &amp; sampling"></p>',
+    ];
+    [$alt, $messages] = $this->altFor([], $bodies);
+    $this->assertSame('Students hiking & sampling', $alt);
+    $this->assertSame([], $messages);
+    // A field alt wins over the inline one.
+    $this->assertSame('Field alt', $this->altFor(['Field alt'], $bodies)[0]);
+  }
+
+  /**
+   * Round 7 (egyptology): alt over the field's limit is capped at 500.
+   *
+   * @covers ::transform
+   * @covers ::clean
+   */
+  public function testAltIsCappedAt500(): void {
+    [$alt] = $this->altFor([str_repeat('Hieroglyph ', 80)], []);
+    $this->assertSame(500, mb_strlen($alt));
+  }
+
+}

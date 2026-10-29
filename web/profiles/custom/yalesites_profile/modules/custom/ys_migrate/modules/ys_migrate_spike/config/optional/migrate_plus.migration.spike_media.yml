@@ -17,7 +17,8 @@ process:
   status: { plugin: default_value, default_value: 1 }
   uid: constants/admin_uid
   'field_media_image/target_id': { plugin: migration_lookup, migration: spike_files, source: fid, no_stub: true }
-  'field_media_image/alt': filename
+  # Calls board (alt-filename): D7's real alt, else empty and logged for the owner.
+  'field_media_image/alt': { plugin: spike_image_alt, source: [fid, filename, uri] }
 destination:
   plugin: entity:media
   default_bundle: image

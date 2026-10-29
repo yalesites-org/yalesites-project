@@ -3150,6 +3150,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $media = reset($found) ?: NULL;
     }
     $media = $media ?? $this->mediaFromStaged($uri, 'image', 'field_media_image', $alt);
+    // Calls board (alt-filename): an inline alt that's only a file name isn't one.
+    $alt = ImageAlt::clean($alt, basename($uri));
     if ($media && $alt !== '' && !$media->get('field_media_image')->alt) {
       $media->get('field_media_image')->alt = $alt;
       $media->save();
@@ -3330,8 +3332,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $file->save();
     // Round 7 (egyptology): an alt text over the field's 512 characters was a
     // fatal error that stopped the site's page migration at 20 of 125.
-    $alt = mb_substr(trim(preg_replace('/\s+/u', ' ', (string) $alt)), 0, 500);
-    $value = ['target_id' => $file->id()] + ($bundle === 'image' ? ['alt' => $alt ?: basename($uri)] : []);
+    // Calls board (alt-filename): never the file name; empty is logged.
+    $alt = ImageAlt::clean((string) $alt, basename($uri));
+    if ($bundle === 'image' && $alt === '') {
+      $this->report('Image alt text left empty (D7 had none, or only the file name), owner to write it: ' . basename($uri));
+    }
+    $value = ['target_id' => $file->id()] + ($bundle === 'image' ? ['alt' => $alt] : []);
     $media = $this->entityTypeManager->getStorage('media')->create([
       'bundle' => $bundle,
       'name' => basename($uri),
