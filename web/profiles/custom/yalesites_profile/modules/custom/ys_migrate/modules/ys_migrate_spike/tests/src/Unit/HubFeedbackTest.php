@@ -316,12 +316,15 @@ class HubFeedbackTest extends UnitTestCase {
    */
   public function testAllCapsLabelHeadingGoesToSentenceCase(): void {
     $html = self::text('<p><strong>OUTSIDE FELLOWSHIPS OR GRANTS:</strong></p><p>Students may apply.</p>'
-      . '<p><strong>YALE PHD AND MA FUNDING FROM NIH</strong></p><p>More.</p>');
+      . '<p><strong>YALE PHD AND MA FUNDING FROM NIH</strong></p><p>More.</p>'
+      . '<p><strong>CONTACT US:</strong></p><p>Email.</p>');
     $this->assertStringContainsString('<h2>Outside fellowships or grants</h2>', $html);
     $this->assertStringContainsString('<h2>Yale PhD and MA funding from NIH</h2>', $html);
+    $this->assertStringContainsString('<h2>Contact us</h2>', $html);
     $this->assertSame([
       "Heading changed from all caps to sentence case: 'OUTSIDE FELLOWSHIPS OR GRANTS:' -> 'Outside fellowships or grants'",
       "Heading changed from all caps to sentence case: 'YALE PHD AND MA FUNDING FROM NIH' -> 'Yale PhD and MA funding from NIH'",
+      "Heading changed from all caps to sentence case: 'CONTACT US:' -> 'Contact us'",
     ], HtmlToLayoutBuilder::splitNotes());
     $this->assertSame([], HtmlToLayoutBuilder::splitNotes());
   }
@@ -350,6 +353,22 @@ class HubFeedbackTest extends UnitTestCase {
     $this->assertStringContainsString('<ul><li>Jane Doe, Professor of History</li><li><a href="https://x.yale.edu">J. Robert van der Berg</a></li><li>Mary O\'Neil-Smith, <em>Smithsonian</em></li>', $html);
     $this->assertStringNotContainsString('<br', $html);
     $this->assertSame(['Line-per-name paragraph turned into a bulleted list (5 names)'], HtmlToLayoutBuilder::splitNotes());
+  }
+
+  /**
+   * A lead-in line ending in a colon stays a paragraph above the list.
+   *
+   * @covers ::splitHtml
+   */
+  public function testLeadInLineStaysAParagraphAboveTheNameList(): void {
+    $html = self::text('<p>Committee members:<br>Jane Doe<br>John Smith, Chair<br>Ana de la Cruz<br>Lee Wong</p>');
+    $this->assertStringContainsString('<p>Committee members:</p><ul><li>Jane Doe</li>', $html);
+    $this->assertSame(['Line-per-name paragraph turned into a bulleted list (4 names)'], HtmlToLayoutBuilder::splitNotes());
+    // A bold lead-in then reads as a label and becomes a heading (existing rule).
+    $bold = self::text('<p><strong>Committee members:</strong><br>Jane Doe<br>John Smith, Chair<br>Ana de la Cruz<br>Lee Wong</p>');
+    $this->assertStringContainsString('<h2>Committee members:</h2><ul><li>Jane Doe</li>', $bold);
+    // The lead-in doesn't count toward the 4 lines.
+    $this->assertStringNotContainsString('<ul>', self::text('<p>Committee members:<br>Jane Doe<br>John Smith<br>Lee Wong</p>'));
   }
 
   /**
