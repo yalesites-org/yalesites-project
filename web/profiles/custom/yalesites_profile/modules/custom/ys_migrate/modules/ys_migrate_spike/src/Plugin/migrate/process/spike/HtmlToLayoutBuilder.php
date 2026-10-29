@@ -2971,6 +2971,32 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Strips Word and IE conditional markup from pasted HTML.
+   *
+   * Hub fix (2026-10-29, batch-2): HTML pasted from Word carries
+   * "<!--[if gte mso 9]>...<![endif]-->" comments (only Word or old IE read
+   * them, so they go with their content) and "<![if !supportLists]>"
+   * marked sections, which browsers show. Their content stays, except a
+   * Word list bullet ("·", "o", "§") on its own: the text after it is the
+   * item. Numbers ("1.", "a)") stay, they're the owner's numbering.
+   */
+  public static function wordConditionals(string $html): string {
+    if (!str_contains($html, '<![') && !str_contains($html, '<!--[if')) {
+      return $html;
+    }
+    // Downlevel-revealed wrappers: "<!--[if gte IE 9]><!-->" and "<!--<![endif]-->".
+    $html = preg_replace('/<!--\[if[^\]]*\]><!-->|<!--<!\[endif\]-->/i', '', $html);
+    // Downlevel-hidden comments, with what's inside.
+    $html = preg_replace('/<!--\[if[^\]]*\]>.*?<!\[endif\]-->/is', '', $html);
+    $html = preg_replace_callback('/<!\[if\s+!supportLists\]>(.*?)<!\[endif\]>/is', static function ($m) {
+      $text = preg_replace('/[\s\x{00a0}]+/u', '', html_entity_decode(strip_tags($m[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+      return preg_match('/^[\x{00b7}\x{2022}\x{25aa}\x{25cf}\x{00a7}o\-\x{2013}*]?$/u', $text) ? '' : $m[1];
+    }, $html);
+    // Any other marked section keeps its content.
+    return preg_replace('/<!\[if[^\]]*\]>|<!\[endif\]>/i', '', $html);
+  }
+
+  /**
    * Splits body HTML into ordered parts.
    *
    * @return array<int, array<string, mixed>>
@@ -2981,6 +3007,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (trim($html) === '') {
       return [];
     }
+    $html = self::wordConditionals($html);
     $doc = new \DOMDocument();
     libxml_use_internal_errors(TRUE);
     $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
