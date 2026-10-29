@@ -407,4 +407,79 @@ class BatchTwoCallsTest extends UnitTestCase {
     }
   }
 
+  /**
+   * Yale College Science's homepage block as D7 has it (shortened).
+   */
+  private static function scienceHomepage(): string {
+    return '<h2>News and course offerings</h2><h4><strong>2026-2027 APPLICATION DATES &amp; EVENTS</strong></h4>' . "\n"
+      . '<p><strong><a href="https://science.yalecollege.yale.edu/stars-i">STARS I AY Program</a></strong><span> Application to open June 5, 2026.&nbsp; Application deadline: Friday, July 10, 2026, 5:00pm</span></p>' . "\n"
+      . '<p><strong><a href="https://science.yalecollege.yale.edu/tetelman">Tetelman Fellowship</a>&nbsp;</strong>Application&nbsp;<span>Deadline:</span><strong><span>&nbsp; Thursday, February 11, 2027, 11:00pm</span></strong></p>' . "\n"
+      . '<p><strong>INFORMATION SESSIONS&nbsp;</strong><span>*</span><span>Zoom link for all:</span> <strong><a href="https://yale.zoom.us/j/95631619283">https://yale.zoom.us/j/95631619283</a></strong></p>' . "\n"
+      . '<p><strong>STEM Summer Fellowships Information Session, </strong><span>Friday, October 2, 2026, 4:00-5:00pm</span><span>&nbsp;</span></p>' . "\n"
+      . '<p><strong>STEM Summer Fellowships Information Session:&nbsp; How to Find a Research Lab</strong>,<strong> </strong>Tuesday, October 13, 2026, 8:00-9:00pm</p>' . "\n"
+      . '<p><strong>STEM Fellowships Information Session:&nbsp; How to Write a Research Proposal</strong><span>, Monday, December 7, 2026, 11:00-1:00pm in <a href="/hq">HQ 276</a>, bring a draft</span></p>' . "\n"
+      . '<p><span>Beginning <strong>Wednesday, October 7, 2026</strong>, <strong>&ldquo;Talk STEM&rdquo;</strong> will be held the <strong>first Wednesday of each month</strong> from <strong>12:00-1:00pm</strong>.</span></p>' . "\n"
+      . '<p>&nbsp;</p>';
+  }
+
+  /**
+   * Science homepage: the dated information sessions become events.
+   *
+   * @covers ::homepageEventPlan
+   */
+  public function testHomepageInformationSessionsBecomeEvents(): void {
+    $plan = HtmlToLayoutBuilder::homepageEventPlan(self::scienceHomepage());
+    $this->assertSame([
+      'STEM Summer Fellowships Information Session',
+      'STEM Summer Fellowships Information Session: How to Find a Research Lab',
+      'STEM Fellowships Information Session: How to Write a Research Proposal',
+    ], array_column($plan['entries'], 'title'));
+    $zone = new \DateTimeZone('America/New_York');
+    $at = static fn(string $t): int => (new \DateTime($t, $zone))->getTimestamp();
+    $this->assertSame([$at('2026-10-02 16:00'), $at('2026-10-02 17:00')], [$plan['entries'][0]['start'], $plan['entries'][0]['end']]);
+    $this->assertSame([$at('2026-10-13 20:00'), $at('2026-10-13 21:00')], [$plan['entries'][1]['start'], $plan['entries'][1]['end']]);
+    // 11:00-1:00pm starts in the morning.
+    $this->assertSame([$at('2026-12-07 11:00'), $at('2026-12-07 13:00')], [$plan['entries'][2]['start'], $plan['entries'][2]['end']]);
+    $this->assertSame(['', '', '/hq'], array_column($plan['entries'], 'href'));
+    $this->assertSame(['', '', 'in HQ 276, bring a draft'], array_column($plan['entries'], 'description'));
+    // Deadlines, the Zoom lead-in and the monthly talk stay as text; the
+    // sessions are one marker where the first one was.
+    $this->assertStringContainsString('Tetelman Fellowship', $plan['html']);
+    $this->assertStringContainsString('Zoom link for all', $plan['html']);
+    $this->assertStringContainsString('Talk STEM', $plan['html']);
+    $this->assertStringNotContainsString('How to Find a Research Lab', $plan['html']);
+    $this->assertSame(1, substr_count($plan['html'], '<p>[[spike:events]]</p>'));
+    $this->assertLessThan(strpos($plan['html'], 'Talk STEM'), strpos($plan['html'], '[[spike:events]]'));
+    $this->assertGreaterThan(strpos($plan['html'], 'Zoom link'), strpos($plan['html'], '[[spike:events]]'));
+    $this->assertSame(self::scienceHomepage(), $plan['original']);
+  }
+
+  /**
+   * Dated lines that aren't a run of events stay as they are.
+   *
+   * @covers ::homepageEventPlan
+   */
+  public function testHomepageLinesThatAreNotEventsStay(): void {
+    $session = static fn(string $title, string $date): string => '<p><strong>' . $title . '</strong>, ' . $date . '</p>';
+    $cases = [
+      // Deadlines, one date and time each.
+      '<p><strong><a href="/a">Tetelman Fellowship</a></strong> Application Deadline: Thursday, February 11, 2027, 11:00pm</p>'
+      . '<p><strong><a href="/b">Dean\'s Fellowship</a></strong> Application Deadline: Thursday, February 18, 2027, 11:00pm</p>'
+      . '<p><strong><a href="/c">First-Year Fellowship</a></strong> Application Deadline: Wednesday, March 3, 2027, 11:00pm</p>',
+      // Only two sessions.
+      $session('Info session', 'Friday, October 2, 2026, 4:00-5:00pm') . $session('Q&amp;A', 'Thursday, November 5, 2026, 7:00-8:00pm'),
+      // No time span: a news line with a date.
+      $session('Grant awarded', 'October 2, 2026') . $session('Lab opens', 'October 9, 2026') . $session('Award', 'October 12, 2026'),
+      // The date isn't after a title (prose).
+      str_repeat('<p>On Friday, October 2, 2026, 4:00-5:00pm we met in <strong>HQ</strong>.</p>', 3),
+      // Two dates in one line.
+      str_repeat($session('Info session', 'Friday, October 2, 2026, 4:00-5:00pm or Friday, October 9, 2026, 4:00-5:00pm'), 3),
+      // Two runs: which one is the events list is a person's call.
+      str_repeat($session('Info session', 'Friday, October 2, 2026, 4:00-5:00pm'), 3) . '<h3>Spring</h3>' . str_repeat($session('Info session', 'Friday, March 2, 2027, 4:00-5:00pm'), 3),
+    ];
+    foreach ($cases as $html) {
+      $this->assertNull(HtmlToLayoutBuilder::homepageEventPlan($html), $html);
+    }
+  }
+
 }
