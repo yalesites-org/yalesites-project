@@ -1666,6 +1666,175 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Long footer text, trimmed: a repeated address goes, role emails move.
+   *
+   * Open-calls board (Michael, 2026-10-29, eeb-footer-trim): extends
+   * footerSplit(). An address shown twice in the footer text (compared with
+   * spaces and case ignored; a shorter copy that ends a fuller one counts)
+   * loses its shorter copy. A line that is a role label and one email
+   * ("DUS: name@yale.edu", "Director of Graduate Studies ... email") becomes
+   * a mailto footer link in a free link column; with no free column, or past
+   * a column's links, it stays in the text.
+   *
+   * @param string[] $texts
+   *   The footer texts, in order.
+   * @param int $max_columns
+   *   Free link columns.
+   * @param int $max_links
+   *   Links a column holds.
+   *
+   * @return array
+   *   'texts' (empty ones dropped), 'columns' (0 or 1, as footerSplit()) and
+   *   'notes' (one per change, for the run report).
+   */
+  public static function footerTrim(array $texts, int $max_columns = 2, int $max_links = 4): array {
+    $notes = [];
+    $clean = static fn(string $h): string => trim(preg_replace('/[\s\x{00a0}]+/u', ' ', html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5)), " \u{00a0}");
+    $norm = static fn(string $h): string => mb_strtolower(preg_replace('/[\s\x{00a0}]+/u', '', $clean($h)));
+    $sep = '/(\s*(?:\||&middot;|&bull;|\x{00b7}|\x{2022})\s*)/u';
+    $zip = '/\b(?:[A-Z]{2}|Connecticut)\.?,?\s+\d{5}(?:-\d{4})?\b/i';
+    $label = '/^\s*(?:<(strong|b)>\s*)?[\p{L} ]{1,30}:\s*(?:<\/\1>)?\s*/u';
+    // Every paragraph of every text, as lines.
+    $paras = static function (array $texts): array {
+      $out = [];
+      foreach ($texts as $t => $html) {
+        preg_match_all('#(<p\b[^>]*>)(.*?)</p>#is', $html, $m, PREG_OFFSET_CAPTURE | PREG_SET_ORDER);
+        foreach ($m as $pm) {
+          $out[] = ['t' => $t, 'off' => $pm[0][1], 'len' => strlen($pm[0][0]), 'open' => $pm[1][0], 'lines' => preg_split('#<br\s*/?>#i', $pm[2][0])];
+        }
+      }
+      return $out;
+    };
+    // Writes changed paragraphs back (last first, so offsets hold).
+    $write = static function (array $texts, array $paras, array $changed) use ($clean): array {
+      krsort($changed);
+      foreach (array_keys($changed) as $i) {
+        $p = $paras[$i];
+        $lines = array_values(array_filter($p['lines'], static fn($l) => $clean($l) !== '' || preg_match('/<img\b/i', $l)));
+        $html = $lines ? $p['open'] . implode('<br />', array_map('trim', $lines)) . '</p>' : '';
+        $texts[$p['t']] = substr_replace($texts[$p['t']], $html, $p['off'], $p['len']);
+      }
+      return $texts;
+    };
+
+    // 1. An address shown twice: each copy is the run of lines ending in a
+    // ZIP line (or the one segment of a "a | b" line holding the ZIP).
+    $ps = $paras($texts);
+    $copies = [];
+    foreach ($ps as $pi => $p) {
+      foreach ($p['lines'] as $li => $line) {
+        $segs = preg_split($sep, $line);
+        $hit = NULL;
+        foreach ($segs as $si => $seg) {
+          if (preg_match($zip, $clean($seg))) {
+            $hit = $si;
+            break;
+          }
+        }
+        if ($hit === NULL) {
+          continue;
+        }
+        $from = $li;
+        if (count($segs) > 1) {
+          $parts = [$segs[$hit]];
+        }
+        else {
+          while ($from > 0 && $li - $from < 4) {
+            $prev = $clean($p['lines'][$from - 1]);
+            if ($prev === '' || str_ends_with($prev, ':') || count(preg_split($sep, $p['lines'][$from - 1])) > 1) {
+              break;
+            }
+            $from--;
+          }
+          $parts = array_slice($p['lines'], $from, $li - $from + 1);
+          $hit = NULL;
+        }
+        $parts[0] = preg_replace($label, '', $parts[0]);
+        $copies[] = ['p' => $pi, 'from' => $from, 'to' => $li, 'seg' => $hit, 'norm' => $norm(implode(' ', $parts)), 'text' => $clean(implode(' ', $parts))];
+      }
+    }
+    $drop = [];
+    foreach ($copies as $i => $a) {
+      // A street number or box before the ZIP: an address, not just a town.
+      if (mb_strlen($a['norm']) < 20 || !preg_match('/\d.*[a-z]{2}\.?,?\d{5}/', $a['norm'])) {
+        continue;
+      }
+      foreach ($copies as $j => $b) {
+        if ($a['p'] !== $b['p'] && !isset($drop[$j]) && ($a['norm'] === $b['norm'] ? $i > $j : str_ends_with($b['norm'], $a['norm']))) {
+          $drop[$i] = TRUE;
+          break;
+        }
+      }
+    }
+    $changed = [];
+    foreach (array_keys($drop) as $i) {
+      $c = $copies[$i];
+      $lines = &$ps[$c['p']]['lines'];
+      if ($c['seg'] !== NULL) {
+        // Drop the segment and the separator next to it.
+        $bits = preg_split($sep, $lines[$c['to']], -1, PREG_SPLIT_DELIM_CAPTURE);
+        $k = 2 * $c['seg'];
+        array_splice($bits, $k === count($bits) - 1 ? $k - 1 : $k, 2);
+        $lines[$c['to']] = implode('', $bits);
+      }
+      else {
+        // A label line just above ("Mail:") goes with the address it labels.
+        $from = $c['from'] > 0 && !isset($lines[$c['to'] + 1]) && preg_match('/^[\p{L} ]{1,30}:$/u', $clean($lines[$c['from'] - 1])) ? $c['from'] - 1 : $c['from'];
+        for ($l = $from; $l <= $c['to']; $l++) {
+          $lines[$l] = '';
+        }
+      }
+      unset($lines);
+      $changed[$c['p']] = TRUE;
+      $notes[] = 'Footer text: dropped an address shown twice ("' . $c['text'] . '").';
+    }
+    $texts = $write($texts, $ps, $changed);
+
+    // 2. Role email lines become footer links, while a column is free.
+    $column = ['heading' => '', 'links' => []];
+    $role = '/\b(DUS|DGS|Director of (?:Undergraduate|Graduate) Studies)\b/';
+    $email = '/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/';
+    $ps = $paras($texts);
+    $changed = [];
+    foreach ($ps as $pi => $p) {
+      foreach ($p['lines'] as $li => $line) {
+        $text = $clean($line);
+        if ($max_columns < 1 || count($column['links']) >= $max_links || mb_strlen($text) > 200 || !preg_match_all($role, $text, $roles)) {
+          continue;
+        }
+        preg_match_all('#<a\b[^>]*\bhref=(["\'])(.*?)\1[^>]*>(.*?)</a>#is', $line, $a, PREG_SET_ORDER);
+        $outside = $clean(preg_replace('#<a\b.*?</a>#is', '', $line));
+        if (count($a) === 1 && preg_match('#^mailto:\s*(' . trim($email, '/') . ')#i', html_entity_decode(trim($a[0][2])), $to) && !preg_match($email, $outside)) {
+          [$url, $shown, $before] = ['mailto:' . $to[1], $clean($a[0][3]), $clean(strstr($line, $a[0][0], TRUE))];
+        }
+        elseif (!$a && preg_match_all($email, $text, $plain) === 1) {
+          [$url, $shown, $before] = ['mailto:' . $plain[0][0], $plain[0][0], trim(strstr($text, $plain[0][0], TRUE))];
+        }
+        else {
+          continue;
+        }
+        // The person's name: the link's words, or a name between the role
+        // and the email; else the email shown.
+        $after_role = trim(preg_replace('/^.*' . trim($role, '/') . '\s*[:,-]?\s*/s', '', $before), " ,:-\u{00a0}");
+        $name = match (TRUE) {
+          !preg_match($email, $shown) && $shown !== '' && mb_strlen($shown) <= 60 => $shown,
+          (bool) preg_match('/^(?:(?:Prof|Dr)\.?\s+)?\p{Lu}[\p{L}.\'-]*(?:\s+\p{Lu}[\p{L}.\'-]*){1,3}$/u', $after_role) => $after_role,
+          default => $shown,
+        };
+        $title = implode(' and ', array_unique($roles[1])) . ': ' . $name;
+        $column['links'][] = ['link_url' => $url, 'link_title' => $title];
+        $ps[$pi]['lines'][$li] = '';
+        $changed[$pi] = TRUE;
+        $shown_to = preg_match($email, $shown, $sm) && strcasecmp($sm[0], substr($url, 7)) !== 0 ? sprintf(' (its link text says %s but it emails %s)', $sm[0], substr($url, 7)) : '';
+        $notes[] = sprintf('Footer text: the line "%s" became the footer link "%s"%s.', $text, $title, $shown_to);
+      }
+    }
+    $texts = $write($texts, $ps, $changed);
+    $texts = array_values(array_filter($texts, static fn($t) => $clean($t) !== ''));
+    return ['texts' => $texts, 'columns' => $column['links'] ? [$column] : [], 'notes' => $notes];
+  }
+
+  /**
    * Sends a homepage social or newsletter block to Callouts closing the page.
    *
    * Homepage board ruling 7 (Michael): a Callout with a button for each link.
