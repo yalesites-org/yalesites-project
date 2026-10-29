@@ -60,4 +60,37 @@ class TypeMap extends ProcessPluginBase {
     return $notes;
   }
 
+  /**
+   * The D7 types the site settings step mapped to pages, besides "page".
+   *
+   * Courses ruling (Michael, night-calls board 2026-10-25): D7 courses come
+   * over as pages. The pages migration takes these types too.
+   *
+   * @param array $map
+   *   The stored D7 type => YaleSites bundle map.
+   *
+   * @return string[]
+   *   The D7 types that become pages.
+   */
+  public static function pageTypes(array $map): array {
+    return array_values(array_map('strval', array_keys(array_filter($map, static fn($b) => $b === 'page'))));
+  }
+
+  /**
+   * D7 types that become pages: courses.
+   *
+   * Courses ruling (Michael, night-calls board 2026-10-25): one page per D7
+   * course, keeping its URL, in a "Courses" content collection (the site
+   * settings step builds the collection after the pages exist).
+   *
+   * @param array $types
+   *   Published D7 node counts by type.
+   *
+   * @return array
+   *   Type => 'page', for the types this site has.
+   */
+  public static function pageMap(array $types): array {
+    return isset($types['course']) ? ['course' => 'page'] : [];
+  }
+
 }

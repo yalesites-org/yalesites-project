@@ -25,7 +25,8 @@ class FrontOnly extends ProcessPluginBase {
    */
   public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property) {
     [$type, $nid] = array_pad((array) $value, 2, '');
-    if (!static::keep((string) $type, (string) $nid, (string) \Drupal::state()->get('ys_migrate_spike.front_extra', ''))) {
+    $page_types = TypeMap::pageTypes((array) \Drupal::state()->get('ys_migrate_spike.type_map', []));
+    if (!static::keep((string) $type, (string) $nid, (string) \Drupal::state()->get('ys_migrate_spike.front_extra', ''), $page_types)) {
       // Recorded as ignored: left unprocessed, the slides kept the menu, alias
       // and redirect migrations that need spike_pages from running (round 10
       // regression check, six sites).
@@ -36,9 +37,12 @@ class FrontOnly extends ProcessPluginBase {
 
   /**
    * Pages always; another type only when it is the stored front node.
+   *
+   * Types the site settings step mapped to pages (courses ruling) always
+   * come over too.
    */
-  public static function keep(string $type, string $nid, string $front_extra): bool {
-    return $type === 'page' || ($front_extra !== '' && $nid === $front_extra);
+  public static function keep(string $type, string $nid, string $front_extra, array $page_types = []): bool {
+    return $type === 'page' || in_array($type, $page_types, TRUE) || ($front_extra !== '' && $nid === $front_extra);
   }
 
 }
