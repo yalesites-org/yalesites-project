@@ -160,4 +160,103 @@ class OpenCallsTest extends UnitTestCase {
     }
   }
 
+  /**
+   * Hebrew /samples-student-work as D7 has it (videos trimmed to one source).
+   */
+  private static function hebrewSamples(): string {
+    $f = static fn(string $file, string $title): string => '<a href="/sites/default/files/files/' . $file . '" target="_blank">' . $title . '</a>';
+    $video = static fn(string $file): string => '<div style="max-width: 900px; margin: 1rem 0;"><video controls="" preload="metadata" width="100%"><source src="https://hebrew.yale.edu/sites/default/files/videos/' . $file . '" type="video/mp4"> Your browser does not support the video tag. </video></div>';
+    return '<div><h3>HEBR 1100, Elementary Modern Hebrew - Fall Semester</h3>'
+      . '<p>Josh&nbsp;Scharff,&nbsp;' . $f('Josh%20-%20Who%20am%20I%20(riddle)(1).pdf', 'Who am I?') . '</p>'
+      . '<p><span>Carissa&nbsp;Youse&nbsp;and Michael&nbsp;Blech,&nbsp;</span>' . $f('Dialogue.pdf', 'Dialogue&nbsp;Conversation in Paris') . '</p>'
+      . '<h3><!-- First video --></h3><p>Laura Wagner:</p>' . $video('laura_wagner_-_final_project2_1.mp4')
+      . '<h3>&nbsp;</h3><!-- Second video --><p>Barkotel Zemenu:</p>' . $video('barkotel_hebrew_project_1.mp4') . '<hr />'
+      . '<h3>HEBR 1200, Elementary Modern Hebrew - Spring Semester</h3>'
+      . '<p><span>Nancy, Poem: ' . $f("Nancy's%20Poem%20HEBR120_updated%202025(1).pdf", 'typed') . ', ' . $f("Nancy's%20Poem%20handwritten%20HEBR120.pdf", 'handwritten') . '</span></p>'
+      . '<p>Marcelle Friedman,&nbsp;' . $f('J_Mitchell-BothSidesNow.pdf', 'Translation of poem by J. Mitchell - Both Sides Now') . '</p>'
+      . '<p>' . $f('TheIsraYalienewspaper.pdf', 'The IsraYalie newspaper') . ', Year-end project of Elementary Modern Hebrew students</p>'
+      . '<p>Class Project - Campus Tour Booklets: ' . $f('HEBR%20120%20-%20Spring%202023.pdf', 'Spring 2023') . ',&nbsp;' . $f('HEBR%20120%20-%20Spring%202024.pdf', 'Spring 2024') . '</p>'
+      . '<p>&nbsp;</p><hr />'
+      . '<h3><span>HEBR&nbsp;1300, Intermediate Modern Hebrew</span></h3>'
+      . '<p>Johanna Press,&nbsp;' . $f('Johanna%20Press%20Hebr%20130.pdf', 'A Touch Away, TV series analysis') . '&nbsp;and ' . $f('Johanna%20Press%20Hebr%20130%20slides_2025.pdf', 'PowerPoint') . '</p>'
+      . '<p>Becca and Judah, ' . $f('Return%20Story.jpg', 'Return Story') . '</p>'
+      . '<p>Class Project - &nbsp;Newspaper in Hebrew: ' . $f('HEBR%20130%20-%20Fall%202022(1).pdf', 'Fall 2022') . ', ' . $f('HEBR%20130%20-%20Fall%202024.pdf', 'Fall 2024&nbsp;') . '</p>'
+      . '<p>&nbsp;</p><hr />'
+      . '<h3>HEBR 1400, Intermediate Modern Hebrew</h3>'
+      . '<div><p><span>Anonymous,&nbsp;</span>' . $f('YOU.pdf', 'YOU') . '</p>'
+      . '<p><span>Bill Drexel, ' . $f('Grammar%20practice%20-%20Bill%20Drexel.pdf', 'Grammar Practice') . '</span></p></div>'
+      . '<p>Shira Winter, The story "Pocket knife" by Shalom Aleichem ' . $f('HaolarReport-ShiraW.pdf', 'Haolar Report') . '</p>'
+      . '</div>';
+  }
+
+  /**
+   * Hebrew: one Resource group per course heading; videos and JPGs stay.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::documentGroupsPlan
+   */
+  public function testDocumentPageGroupedByHeadingsGetsAViewPerHeading(): void {
+    $plan = HtmlToLayoutBuilder::documentGroupsPlan(self::hebrewSamples());
+    $this->assertSame('document_groups', $plan['kind']);
+    $this->assertSame([
+      'HEBR 1100, Elementary Modern Hebrew - Fall Semester',
+      'HEBR 1200, Elementary Modern Hebrew - Spring Semester',
+      'HEBR 1300, Intermediate Modern Hebrew',
+      'HEBR 1400, Intermediate Modern Hebrew',
+    ], array_column($plan['groups'], 'heading'));
+    $titles = array_map(static fn($g) => array_column($g['entries'], 'title'), $plan['groups']);
+    $this->assertSame([
+      ['Who am I?', 'Dialogue Conversation in Paris'],
+      ['Nancy, Poem', 'Translation of poem by J. Mitchell - Both Sides Now', 'The IsraYalie newspaper', 'Class Project - Campus Tour Booklets'],
+      ['A Touch Away, TV series analysis', 'Class Project - Newspaper in Hebrew'],
+      ['YOU', 'Grammar Practice', 'Haolar Report'],
+    ], $titles);
+    // A two-file line is one Resource: the first file, the second reported.
+    $nancy = $plan['groups'][1]['entries'][0];
+    $this->assertSame("/sites/default/files/files/Nancy's%20Poem%20HEBR120_updated%202025(1).pdf", $nancy['href']);
+    $this->assertSame([['title' => 'handwritten', 'href' => "/sites/default/files/files/Nancy's%20Poem%20handwritten%20HEBR120.pdf"]], $nancy['more']);
+    $this->assertSame([], $plan['groups'][0]['entries'][0]['more']);
+    $this->assertSame('PowerPoint', $plan['groups'][2]['entries'][0]['more'][0]['title']);
+    // Each heading keeps its place; its marker replaces its documents; the
+    // video lines and the JPG line stay under their heading.
+    $html = $plan['html'];
+    $order = ['HEBR 1100', '[[spike:documents:0]]', 'Laura Wagner:', 'laura_wagner', 'Barkotel Zemenu:', 'HEBR 1200', '[[spike:documents:1]]',
+      '1300, Intermediate', '[[spike:documents:2]]', 'Return Story.jpg', 'HEBR 1400', '[[spike:documents:3]]'];
+    $at = 0;
+    foreach ($order as $needle) {
+      $pos = strpos($html, $needle === 'Return Story.jpg' ? 'Return%20Story.jpg' : $needle, $at);
+      $this->assertNotFalse($pos, $needle);
+      $at = $pos;
+    }
+    foreach (['Dialogue.pdf', 'handwritten', 'YOU.pdf', 'HaolarReport', 'Spring 2024'] as $gone) {
+      $this->assertStringNotContainsString($gone, $html);
+    }
+  }
+
+  /**
+   * Pages that aren't documents grouped under headings stay as they are.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::documentGroupsPlan
+   */
+  public function testPagesThatAreNotGroupedDocumentsStay(): void {
+    $pdf = static fn(int $i): string => '<p><a href="/sites/default/files/files/doc' . $i . '.pdf">Document ' . $i . '</a></p>';
+    $cases = [
+      // One heading only.
+      '<h2>Forms</h2>' . $pdf(1) . $pdf(2) . $pdf(3) . $pdf(4),
+      // Only one heading has 2+ documents.
+      '<h2>Fall</h2>' . $pdf(1) . $pdf(2) . '<h2>Spring</h2>' . $pdf(3),
+      // Mostly web links, not documents.
+      '<h2>A</h2>' . $pdf(1) . $pdf(2) . '<h2>B</h2>' . $pdf(3) . $pdf(4)
+      . '<p><a href="/a">a</a> <a href="/b">b</a> <a href="/c">c</a> <a href="/d">d</a> <a href="/e">e</a></p>',
+      // Headings over prose that mentions documents.
+      str_repeat('<h3>Policy</h3>' . str_repeat('<p>The committee reviewed the full set of rules for the year, discussed them at length over several meetings, and published <a href="/sites/default/files/files/m.pdf">the minutes</a>.</p>', 2), 2),
+      // No documents at all.
+      '<h2>A</h2><p>Text</p><h2>B</h2><p>More</p>',
+    ];
+    foreach ($cases as $html) {
+      $this->assertNull(HtmlToLayoutBuilder::documentGroupsPlan($html), $html);
+    }
+    // Hebrew is grouped, so the single-list rule still leaves it alone.
+    $this->assertNull(HtmlToLayoutBuilder::documentListPlan(self::hebrewSamples()));
+  }
+
 }
