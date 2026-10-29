@@ -1594,6 +1594,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     self::divParagraphs($doc, $root);
     self::numberedParagraphs($doc, $root);
     self::invertedCapsHeaders($root);
+    self::proseSubSup($root);
     self::listItemParagraphs($root);
     self::boldParagraphsToHeadings($doc, $root);
     self::definitionLists($doc, $root);
@@ -2737,6 +2738,34 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $dl->parentNode->insertBefore($p, $dl);
       }
       $dl->parentNode->removeChild($dl);
+    }
+  }
+
+  /**
+   * Unwraps <sub>/<sup> used to shrink whole sentences (words kept).
+   *
+   * Hub feedback (2026-10-28, hebrew /courses, history phd overview): D7
+   * editors wrapped notes in <sub><sup> or <sup> to make them small. In
+   * YaleSites each level is 75% and nested ones compound, so the note came
+   * out unreadably tiny. Real footnote marks, ordinals and formulas (one or
+   * two words) keep their tag.
+   */
+  private static function proseSubSup(\DOMElement $root): void {
+    $els = [];
+    foreach (['sub', 'sup'] as $tag) {
+      foreach ($root->getElementsByTagName($tag) as $el) {
+        $els[] = $el;
+      }
+    }
+    foreach ($els as $el) {
+      $words = preg_split('/[\s\x{00a0}]+/u', trim($el->textContent, " \t\n\r\0\x0B\u{00a0}"), -1, PREG_SPLIT_NO_EMPTY);
+      if (count($words) < 3 || !$el->parentNode) {
+        continue;
+      }
+      while ($el->firstChild) {
+        $el->parentNode->insertBefore($el->firstChild, $el);
+      }
+      $el->parentNode->removeChild($el);
     }
   }
 
