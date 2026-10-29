@@ -188,6 +188,14 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     elseif ($bundle === 'page' && $nid !== '' && ($plan = self::documentListPlan($html))) {
       $html = $this->listPage($plan, (string) $row->getSourceProperty('title'));
     }
+    // Batch-2 calls board (Michael, 2026-10-29, single-person-letter-
+    // reference-card): a one-person letter whose person has a profile shows
+    // a reference card of that profile in place of the name and photo.
+    elseif ($bundle === 'page' && $nid !== '' && !$is_front && ($person = self::letterPerson($html))
+      && ($profile = $this->existingProfile(['name' => $person['name'], 'email' => $person['email']]))) {
+      $html = str_replace('<p>[[spike:person]]</p>', '<p>[[spike:reference:' . $profile->id() . ']]</p>', $person['html']);
+      $this->report('One-person letter page (single-person-letter-reference-card ruling): the name and photo of ' . $person['name'] . ' became a reference card of their profile');
+    }
     // Board 2026-10-24 (Michael): a D7 event's speaker field becomes a
     // "Speaker:" line at the top of the description, for now.
     if ($nid !== '' && $bundle === 'event') {
@@ -759,6 +767,104 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $term->save();
     }
     return (int) $term->id();
+  }
+
+  /**
+   * The one person a letter page is from: their name, and the page without it.
+   *
+   * Batch-2 calls board (Michael, 2026-10-29, History /welcome-dus): a
+   * letter that opens with the writer's name (a heading or a bold line) and
+   * photo. Conservative: exactly one name line next to a photo-only line in
+   * the page, and a letter's worth of text (60+ words) besides. Whether the
+   * person has a profile is checked by the caller.
+   *
+   * @return array|null
+   *   name; email (a mailto on the name line, or NULL); html (the page with
+   *   the name and photo replaced by <p>[[spike:person]]</p>). NULL when the
+   *   page doesn't fit.
+   */
+  public static function letterPerson(string $html): ?array {
+    if (stripos($html, '<img') === FALSE) {
+      return NULL;
+    }
+    $doc = new \DOMDocument();
+    libxml_use_internal_errors(TRUE);
+    $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    $root = $doc->getElementById('spike-root');
+    $clean = static fn(string $t): string => trim(preg_replace('/[\s\x{00a0}]+/u', ' ', $t));
+    // Top-level lines that say something (empty spacers don't count).
+    $lines = [];
+    foreach ($root->childNodes as $c) {
+      if ($c instanceof \DOMElement && ($clean($c->textContent) !== '' || $c->getElementsByTagName('img')->length || $c->nodeName === 'img')) {
+        $lines[] = $c;
+      }
+    }
+    $is_photo = static function (\DOMElement $el) use ($clean): bool {
+      return $el->nodeName === 'img' || ($clean($el->textContent) === '' && $el->getElementsByTagName('img')->length === 1 && in_array($el->nodeName, ['p', 'div', 'a'], TRUE));
+    };
+    $is_name = static function (\DOMElement $el) use ($clean): bool {
+      $text = $clean($el->textContent);
+      if ($el->getElementsByTagName('img')->length || str_contains($text, ',') || count(explode(' ', $text)) > 5 || !self::isNameLine($text)) {
+        return FALSE;
+      }
+      if (preg_match('/^h[1-4]$/', $el->nodeName)) {
+        return TRUE;
+      }
+      $bold = '';
+      foreach ($el->getElementsByTagName('*') as $b) {
+        $bold .= in_array($b->nodeName, ['strong', 'b'], TRUE) ? $b->textContent : '';
+      }
+      return in_array($el->nodeName, ['p', 'div'], TRUE) && $clean($bold) === $text;
+    };
+    $pairs = [];
+    foreach ($lines as $i => $el) {
+      if (!$is_name($el)) {
+        continue;
+      }
+      foreach ([$i - 1, $i + 1] as $j) {
+        if (isset($lines[$j]) && $is_photo($lines[$j])) {
+          $pairs[] = [$el, $lines[$j]];
+        }
+      }
+    }
+    if (count($pairs) !== 1) {
+      return NULL;
+    }
+    [$name_el, $photo_el] = $pairs[0];
+    $name = $clean($name_el->textContent);
+    $words = str_word_count($clean($root->textContent)) - str_word_count($name);
+    if ($words < 60) {
+      return NULL;
+    }
+    $email = NULL;
+    foreach ($name_el->getElementsByTagName('a') as $a) {
+      if (preg_match('/^mailto:([^?]+)/i', trim($a->getAttribute('href')), $m)) {
+        $email = rawurldecode($m[1]);
+      }
+    }
+    $marker = $doc->createElement('p', '[[spike:person]]');
+    $first = self::precedes($name_el, $photo_el) ? $name_el : $photo_el;
+    $root->insertBefore($marker, $first);
+    $root->removeChild($name_el);
+    $root->removeChild($photo_el);
+    $out = '';
+    foreach ($root->childNodes as $c) {
+      $out .= $doc->saveHTML($c);
+    }
+    return ['name' => $name, 'email' => $email, 'html' => trim($out)];
+  }
+
+  /**
+   * Whether sibling $a comes before sibling $b.
+   */
+  private static function precedes(\DOMNode $a, \DOMNode $b): bool {
+    for ($n = $a->nextSibling; $n; $n = $n->nextSibling) {
+      if ($n === $b) {
+        return TRUE;
+      }
+    }
+    return FALSE;
   }
 
   /**
@@ -2185,6 +2291,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         break;
 
+      case 'reference':
+        $blocks[] = $this->block('reference_card', 'Reference Card', ['field_content_ref' => ['target_id' => $part['nid']]]);
+        break;
+
       case 'quote':
         $fields = ['field_text' => ['value' => '<p>' . htmlspecialchars($part['text'], ENT_NOQUOTES) . '</p>', 'format' => 'heading_html']];
         if ($part['cite'] !== '') {
@@ -2542,6 +2652,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       [$filter, $heading, $limit, $href, $text] = str_contains($m[2], '|') ? array_pad(explode('|', $m[2], 5), 5, '') : ['', $m[2], '', '', ''];
       return [['type' => 'list', 'bundle' => $m[1], 'heading' => trim($heading), 'filter' => trim($filter),
         'limit' => (int) $limit, 'more' => trim($href) !== '' ? ['href' => html_entity_decode(trim($href)), 'text' => html_entity_decode(trim($text))] : NULL]];
+    }
+    // Batch-2 calls board: a reference card of a profile (letterPerson()).
+    if ($tag === 'p' && preg_match('/^\[\[spike:reference:(\d+)\]\]$/', trim($node->textContent), $m)) {
+      return [['type' => 'reference', 'nid' => (int) $m[1]]];
     }
     // Board ruling (POC round 2, hebrew Subpage 2): a blockquote that reads as
     // a quote becomes a Pull Quote. Long or structured ones stay as text.
