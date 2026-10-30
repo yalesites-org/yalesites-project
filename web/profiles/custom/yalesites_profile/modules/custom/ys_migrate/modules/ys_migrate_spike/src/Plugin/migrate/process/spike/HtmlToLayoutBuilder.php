@@ -875,6 +875,22 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       if (mb_strlen($clean($text)) - $link_words > 120) {
         return NULL;
       }
+      // Regrade (2026-10-30, yalesite39 Scholars' Day): two links with words
+      // between them ("Presenter: <bio>, Title: <slides>") are two labeled
+      // things, not one document in two versions, and naming the Resource by
+      // its lead-in lost the presenter. Only separators may sit between the
+      // files of one item ("typed, handwritten", "analysis and PowerPoint").
+      if (count($as) > 1) {
+        $between = $text;
+        $between = mb_substr($between, (int) mb_strpos($between, $as[0]->textContent) + mb_strlen($as[0]->textContent));
+        foreach (array_slice($as, 1) as $a) {
+          $at = mb_strpos($between, $a->textContent);
+          if ($at === FALSE || !preg_match('/^[\s,;\/|&]*(?:and|or)?[\s,;\/|&]*$/iu', $clean(mb_substr($between, 0, $at)))) {
+            return NULL;
+          }
+          $between = mb_substr($between, $at + mb_strlen($a->textContent));
+        }
+      }
       $title = $files[0]['title'];
       $lead = $clean(mb_substr($text, 0, (int) mb_strpos($text, $as[0]->textContent)));
       if (count($files) > 1 && preg_match('/^(.+?)\s*:$/u', $lead, $m)) {
@@ -902,30 +918,64 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return $clean($bold) === $text ? rtrim($text, ': ') : NULL;
     };
     $groups = [];
-    $walk = static function (\DOMElement $el) use (&$walk, &$groups, $item, $heading_of): void {
+    // What else sits under each heading, in order ('item', 'other' for a line
+    // of text, 'media' for an image, video or embed), for the check below.
+    $other = static function (\DOMElement $el) use ($clean): ?string {
+      if (preg_match('/^(img|iframe|video|object|embed)$/', $el->nodeName) || preg_match('/<(img|iframe|video|object|embed)\b/i', $el->ownerDocument->saveHTML($el))) {
+        return 'media';
+      }
+      return $clean($el->textContent) !== '' ? 'other' : NULL;
+    };
+    $walk = static function (\DOMElement $el) use (&$walk, &$groups, $item, $heading_of, $other): void {
       foreach (iterator_to_array($el->childNodes) as $c) {
         if (!$c instanceof \DOMElement) {
           continue;
         }
+        $last = array_key_last($groups);
         if (($heading = $heading_of($c)) !== NULL) {
-          $groups[] = ['heading' => $heading, 'items' => []];
+          $groups[] = ['heading' => $heading, 'items' => [], 'seq' => []];
         }
         elseif ($groups && $c->nodeName === 'p' && ($it = $item($c))) {
-          $groups[array_key_last($groups)]['items'][] = [$c, $it];
+          $groups[$last]['items'][] = [$c, $it];
+          $groups[$last]['seq'][] = 'item';
         }
         elseif ($groups && in_array($c->nodeName, ['ul', 'ol'], TRUE)) {
           foreach (iterator_to_array($c->childNodes) as $li) {
             if ($li instanceof \DOMElement && $li->nodeName === 'li' && ($it = $item($li))) {
-              $groups[array_key_last($groups)]['items'][] = [$li, $it];
+              $groups[$last]['items'][] = [$li, $it];
+              $groups[$last]['seq'][] = 'item';
+            }
+            elseif ($li instanceof \DOMElement && ($kind = $other($li))) {
+              $groups[$last]['seq'][] = $kind;
             }
           }
         }
         elseif (in_array($c->nodeName, ['div', 'section', 'article'], TRUE)) {
           $walk($c);
         }
+        elseif ($groups && ($kind = $other($c))) {
+          $groups[$last]['seq'][] = $kind;
+        }
       }
     };
     $walk($root);
+    // Regrade (2026-10-30, yalesite39 Scholars' Day): each poster there is an
+    // image, a "Title:" line with the PDF, then authors and contact lines.
+    // Only the title lines looked like items, so the View kept bare titles
+    // and lost the rest. When a heading's documents are interleaved with
+    // images or embeds, or with more lines of other text than there are
+    // gaps between the documents, the documents aren't the list: they carry
+    // things a Resource can't keep, so the whole page stays as it was.
+    foreach ($groups as $g) {
+      $at = array_keys($g['seq'], 'item', TRUE);
+      if (!$at) {
+        continue;
+      }
+      $inside = array_count_values(array_slice($g['seq'], $at[0], end($at) - $at[0] + 1)) + ['other' => 0, 'media' => 0];
+      if ($inside['media'] || $inside['other'] > count($at) - 1) {
+        return NULL;
+      }
+    }
     $groups = array_values(array_filter($groups, static fn($g) => $g['items']));
     if (count(array_filter($groups, static fn($g) => count($g['items']) >= 2)) < 2) {
       return NULL;
