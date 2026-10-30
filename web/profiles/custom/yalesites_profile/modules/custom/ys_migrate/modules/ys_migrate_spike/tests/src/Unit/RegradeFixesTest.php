@@ -101,6 +101,26 @@ class RegradeFixesTest extends UnitTestCase {
   }
 
   /**
+   * Yscscicomm: the sidebar logo's block title (its tagline) stays.
+   *
+   * D7 block 1 as placed on the front page: title "Graduate students and
+   * postdoctoral fellows communicate science.", body the YSC logo only.
+   *
+   * @covers ::footerLogos
+   * @covers ::keepsTitleAfterLogos
+   */
+  public function testTaglineStaysWhenItsLogoGoesToTheFooter(): void {
+    $body = "<p><img alt=\"\" src=\"/sites/default/files/images/YSC-logo_v2.png\" style=\"width: 800px; height: 1079px; margin: 10px;\" /></p>\r\n";
+    $found = HtmlToLayoutBuilder::footerLogos($body, 'yscscicomm.sites.yale.edu');
+    $this->assertCount(1, $found['logos']);
+    $this->assertSame('', $found['html']);
+    $this->assertTrue(HtmlToLayoutBuilder::keepsTitleAfterLogos('Graduate students and postdoctoral fellows communicate science.'));
+    // An untitled logo block has nothing left to show.
+    $this->assertFalse(HtmlToLayoutBuilder::keepsTitleAfterLogos(''));
+    $this->assertFalse(HtmlToLayoutBuilder::keepsTitleAfterLogos('&nbsp;'));
+  }
+
+  /**
    * Yalesite801 fellows: name lines became people, their bios didn't.
    *
    * The detector's plan for /presidential-visiting-fellows-2021-22 (4

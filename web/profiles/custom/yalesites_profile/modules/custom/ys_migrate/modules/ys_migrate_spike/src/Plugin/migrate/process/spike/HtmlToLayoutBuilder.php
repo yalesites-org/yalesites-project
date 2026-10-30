@@ -1694,14 +1694,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       if (!$custom) {
         continue;
       }
-      if ($is_front && ($custom->body = $this->logosToFooter((string) $custom->body)) === '') {
-        continue;
-      }
       $label = $label ?: '';
-      if ($is_front && ($this->toFooter($label, (string) $custom->body) || $this->toCallouts($label, (string) $custom->body))) {
+      $logo_only = FALSE;
+      if ($is_front && ($custom->body = $this->logosToFooter((string) $custom->body)) === '') {
+        if (!self::keepsTitleAfterLogos($label)) {
+          continue;
+        }
+        $logo_only = TRUE;
+        $this->report('Homepage sidebar block title kept after its logo moved to the footer: ' . $label);
+      }
+      if ($is_front && !$logo_only && ($this->toFooter($label, (string) $custom->body) || $this->toCallouts($label, (string) $custom->body))) {
         continue;
       }
-      if ($is_front && $this->band($label, self::linkListLinks((string) $custom->body), $b->delta)) {
+      if ($is_front && !$logo_only && $this->band($label, self::linkListLinks((string) $custom->body), $b->delta)) {
         continue;
       }
       $html = ($label !== '' ? '<h2>' . htmlspecialchars($label, ENT_NOQUOTES) . '</h2>' : '') . (string) $custom->body;
@@ -1766,6 +1771,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     \Drupal::state()->set('ys_migrate_spike.footer_contact', $stash);
     $this->report('Homepage contact block moved to the site footer: ' . ($title ?: 'untitled'));
     return TRUE;
+  }
+
+  /**
+   * Whether a homepage sidebar block whose logo went to the footer stays.
+   *
+   * Regrade (2026-10-30, yscscicomm): the sidebar block held the site's logo
+   * under a title that was its tagline ("Graduate students and postdoctoral
+   * fellows communicate science."). The logo moved to the footer and the
+   * whole block was dropped with it, tagline and all. A block with a title
+   * keeps the title where D7 showed it; an untitled one has nothing left.
+   */
+  public static function keepsTitleAfterLogos(string $label): bool {
+    return self::trimSpace(html_entity_decode(strip_tags($label), ENT_QUOTES | ENT_HTML5)) !== '';
   }
 
   /**
