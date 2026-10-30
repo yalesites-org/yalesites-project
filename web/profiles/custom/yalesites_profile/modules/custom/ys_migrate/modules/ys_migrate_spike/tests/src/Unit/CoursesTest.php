@@ -101,4 +101,30 @@ class CoursesTest extends UnitTestCase {
     $this->assertSame('', D7Context::courseListHtml([]));
   }
 
+  /**
+   * Course type groups read the list value, or the term name for a tid.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::courseTypeGroupQuery
+   */
+  public function testCourseTypeGroupQuery(): void {
+    // List field (eeb): reads the stored value.
+    $query = D7Context::courseTypeGroupQuery(['field_course_type_value']);
+    $this->assertStringStartsWith('SELECT field_course_type_value FROM {field_data_field_course_type}', $query);
+    $this->assertStringNotContainsString('taxonomy_term_data', $query);
+    // Value wins when both columns exist.
+    $this->assertSame($query, D7Context::courseTypeGroupQuery(['field_course_type_tid', 'field_course_type_value']));
+
+    // Term reference: joins the tid to the term's name.
+    $query = D7Context::courseTypeGroupQuery(['field_course_type_tid']);
+    $this->assertStringStartsWith('SELECT t.name FROM {field_data_field_course_type} f', $query);
+    $this->assertStringContainsString('INNER JOIN {taxonomy_term_data} t ON t.tid = f.field_course_type_tid', $query);
+    $this->assertStringContainsString(':n', $query);
+    // A tid with no term table can't be named.
+    $this->assertFalse(D7Context::courseTypeGroupQuery(['field_course_type_tid'], FALSE));
+
+    // Neither column (or no table): no grouping.
+    $this->assertFalse(D7Context::courseTypeGroupQuery([]));
+    $this->assertFalse(D7Context::courseTypeGroupQuery(['entity_id', 'delta']));
+  }
+
 }

@@ -985,6 +985,28 @@ final class D7Context {
   }
 
   /**
+   * The query that reads one course's "Course Type" group, or FALSE.
+   *
+   * field_course_type is a list (value) on most D7 sites and a term
+   * reference (tid) on some; a tid is read as the term's name.
+   *
+   * @param string[] $columns
+   *   Columns that exist on field_data_field_course_type (empty when the
+   *   table is missing).
+   * @param bool $term_table
+   *   Whether taxonomy_term_data exists.
+   */
+  public static function courseTypeGroupQuery(array $columns, bool $term_table = TRUE): string|false {
+    if (in_array('field_course_type_value', $columns, TRUE)) {
+      return "SELECT field_course_type_value FROM {field_data_field_course_type} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1";
+    }
+    if (in_array('field_course_type_tid', $columns, TRUE) && $term_table) {
+      return "SELECT t.name FROM {field_data_field_course_type} f INNER JOIN {taxonomy_term_data} t ON t.tid = f.field_course_type_tid WHERE f.entity_type = 'node' AND f.entity_id = :n AND f.deleted = 0 ORDER BY f.delta LIMIT 1";
+    }
+    return FALSE;
+  }
+
+  /**
    * The "Courses" landing page's list: a link to every course page.
    *
    * Courses ruling (2026-10-25). D7's course list grouped courses by their
