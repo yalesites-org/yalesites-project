@@ -1210,15 +1210,15 @@ if ($phase === 'post') {
       }
     }
     // field_course_type is a list (value) on most sites, a term reference (tid) on some.
-    $group_field = FALSE;
+    $group_columns = [];
     if ($d7->schema()->tableExists('field_data_field_course_type')) {
-      if ($d7->schema()->fieldExists('field_data_field_course_type', 'field_course_type_value')) {
-        $group_field = "SELECT field_course_type_value FROM {field_data_field_course_type} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1";
-      }
-      elseif ($d7->schema()->fieldExists('field_data_field_course_type', 'field_course_type_tid') && $d7->schema()->tableExists('taxonomy_term_data')) {
-        $group_field = "SELECT t.name FROM {field_data_field_course_type} f INNER JOIN {taxonomy_term_data} t ON t.tid = f.field_course_type_tid WHERE f.entity_type = 'node' AND f.entity_id = :n AND f.deleted = 0 ORDER BY f.delta LIMIT 1";
+      foreach (['field_course_type_value', 'field_course_type_tid'] as $col) {
+        if ($d7->schema()->fieldExists('field_data_field_course_type', $col)) {
+          $group_columns[] = $col;
+        }
       }
     }
+    $group_field = D7Context::courseTypeGroupQuery($group_columns, $d7->schema()->tableExists('taxonomy_term_data'));
     $group_labels = [];
     if ($group_field) {
       $cfg = @unserialize((string) $d7->query("SELECT data FROM {field_config} WHERE field_name = 'field_course_type'")->fetchField(), ['allowed_classes' => FALSE]) ?: [];
