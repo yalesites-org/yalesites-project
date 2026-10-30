@@ -88,4 +88,26 @@ class ScaleRunCrashesTest extends UnitTestCase {
     $this->assertSame([$citation, str_repeat('é', 300)], $cut);
   }
 
+  /**
+   * Yalesite833: a PDF named after a whole citation overflowed file_managed.uri.
+   *
+   * @covers ::fitFileUri
+   * @covers ::fileUrlPath
+   */
+  public function testLongFileUrisAreShortened(): void {
+    $uri = 'public://d7/files/[Publications of the Center for Middle Eastern Studies] Alexandre A_ Bennigsen, S_ Enders Wimbush - Muslim National Communism in the Soviet Union_ A Revolutionary Strategy for the Colonial World (1980, University Of Chicago Press) - lib (1).pdf';
+    $this->assertGreaterThan(255, mb_strlen($uri));
+    $fitted = HtmlToLayoutBuilder::fitFileUri($uri);
+    $this->assertLessThanOrEqual(255, mb_strlen($fitted));
+    $this->assertGreaterThan(245, mb_strlen($fitted));
+    $this->assertStringStartsWith('public://d7/files/[Publications of the Center', $fitted);
+    $this->assertMatchesRegularExpression('/-[0-9a-f]{8}\.pdf$/', $fitted);
+    // Same name, same result; a different long name gets a different file.
+    $this->assertSame($fitted, HtmlToLayoutBuilder::fitFileUri($uri));
+    $this->assertNotSame($fitted, HtmlToLayoutBuilder::fitFileUri(str_replace('1980', '1981', $uri)));
+    // Short ones are left alone.
+    $this->assertSame('public://d7/files/cv.pdf', HtmlToLayoutBuilder::fitFileUri('public://d7/files/cv.pdf'));
+    $this->assertSame('/sites/default/files/d7/files/My%20CV%20%5B2024%5D.pdf', HtmlToLayoutBuilder::fileUrlPath('public://d7/files/My CV [2024].pdf'));
+  }
+
 }
