@@ -955,13 +955,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return $clean($bold) === $text ? rtrim($text, ': ') : NULL;
     };
     $groups = [];
-    // What else sits under each heading, in order ('item', 'other' for a line
-    // of text, 'media' for an image, video or embed), for the check below.
+    // What else sits under each heading, in order ('item'; 'media' for an
+    // image, video or embed; 'link' for another line with a link, like
+    // Hebrew's JPG projects; 'other' for a line of text with no link), for
+    // the check below.
     $other = static function (\DOMElement $el) use ($clean): ?string {
       if (preg_match('/^(img|iframe|video|object|embed)$/', $el->nodeName) || preg_match('/<(img|iframe|video|object|embed)\b/i', $el->ownerDocument->saveHTML($el))) {
         return 'media';
       }
-      return $clean($el->textContent) !== '' ? 'other' : NULL;
+      if ($clean($el->textContent) === '') {
+        return NULL;
+      }
+      return $el->getElementsByTagName('a')->length ? 'link' : 'other';
     };
     $walk = static function (\DOMElement $el) use (&$walk, &$groups, $item, $heading_of, $other): void {
       foreach (iterator_to_array($el->childNodes) as $c) {
@@ -1000,9 +1005,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // image, a "Title:" line with the PDF, then authors and contact lines.
     // Only the title lines looked like items, so the View kept bare titles
     // and lost the rest. When a heading's documents are interleaved with
-    // images or embeds, or with more lines of other text than there are
-    // gaps between the documents, the documents aren't the list: they carry
-    // things a Resource can't keep, so the whole page stays as it was.
+    // images or embeds, or with more lines of plain text (no link) than there
+    // are gaps between the documents, the documents aren't the list: they
+    // carry things a Resource can't keep, so the whole page stays as it was.
+    // Other link lines between them (Hebrew's JPG projects) don't count.
     foreach ($groups as $g) {
       $at = array_keys($g['seq'], 'item', TRUE);
       if (!$at) {

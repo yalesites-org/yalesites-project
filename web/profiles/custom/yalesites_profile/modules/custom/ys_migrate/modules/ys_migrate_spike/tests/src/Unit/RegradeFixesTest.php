@@ -61,6 +61,33 @@ class RegradeFixesTest extends UnitTestCase {
   }
 
   /**
+   * Hebrew's real HEBR 1300 list: three JPG project lines between documents.
+   *
+   * Link lines between the documents don't make the page back off; plain
+   * text lines (authors, contacts) do.
+   *
+   * @covers ::documentGroupsPlan
+   */
+  public function testLinkLinesBetweenDocumentsStillGroup(): void {
+    $f = static fn(string $file, string $title): string => '<a href="/sites/default/files/files/' . $file . '">' . $title . '</a>';
+    $html = '<div><h3>HEBR 1300, Intermediate Modern Hebrew</h3>'
+      . '<p>Johanna Press,&nbsp;' . $f('Johanna%20Press%20Hebr%20130.pdf', 'A Touch Away, TV series analysis') . '&nbsp;and ' . $f('slides_2025.pdf', 'PowerPoint') . '</p>'
+      . '<p>Becca and Judah, ' . $f('Return%20Story.jpg', 'Return Story') . '</p>'
+      . '<p>Gabi, Jocelyn and Dalia, ' . $f('African%20Refugee%20Development%20Center.jpg', 'African Refugee Development Center') . '</p>'
+      . '<p>Jack and Ryan, ' . $f('Bridge%20to%20Youth.jpg', 'The Bridge to Youth') . '</p>'
+      . '<p>Class Project - &nbsp;Newspaper in Hebrew: ' . $f('Fall%202022.pdf', 'Fall 2022') . ', ' . $f('Fall%202024.pdf', 'Fall 2024') . '</p>'
+      . '<h3>HEBR 1400, Intermediate Modern Hebrew</h3>'
+      . '<p>Anonymous, ' . $f('YOU.pdf', 'YOU') . '</p><p>Bill Drexel, ' . $f('g.pdf', 'Grammar Practice') . '</p>'
+      . '<p>David Kahan, ' . $f('Final%20Journal_2025.pdf', 'Final Journal') . '</p><p>John (Billy) Toth, ' . $f('Bllymerchaknegiah.pdf', 'A Touch Away') . '</p></div>';
+    $plan = HtmlToLayoutBuilder::documentGroupsPlan($html);
+    $this->assertSame(['A Touch Away, TV series analysis', 'Class Project - Newspaper in Hebrew'], array_column($plan['groups'][0]['entries'], 'title'));
+    $this->assertStringContainsString('Bridge%20to%20Youth.jpg', $plan['html']);
+    // The same lines as plain text (an author line after each) back off.
+    $authors = str_replace(['Becca and Judah, ' . $f('Return%20Story.jpg', 'Return Story'), 'Jack and Ryan, ' . $f('Bridge%20to%20Youth.jpg', 'The Bridge to Youth')], ['Authors: Becca and Judah', 'Authors: Jack and Ryan'], $html);
+    $this->assertNull(HtmlToLayoutBuilder::documentGroupsPlan($authors));
+  }
+
+  /**
    * Two labeled links on one line aren't one document in two versions.
    *
    * @covers ::documentGroupsPlan
