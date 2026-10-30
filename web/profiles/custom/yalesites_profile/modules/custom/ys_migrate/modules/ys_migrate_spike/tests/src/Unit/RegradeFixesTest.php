@@ -77,4 +77,39 @@ class RegradeFixesTest extends UnitTestCase {
     $this->assertSame(['Poem 1', 'Poem 2'], array_column($plan['groups'][0]['entries'], 'title'));
   }
 
+  /**
+   * Yalesite801 fellows: name lines became people, their bios didn't.
+   *
+   * The detector's plan for /presidential-visiting-fellows-2021-22 (4
+   * people, "Name<br>Department", bios in the paragraphs after) listed 15
+   * bio paragraphs it couldn't place between the people.
+   *
+   * @covers ::peoplePlanDropsBios
+   */
+  public function testPeoplePageWhoseBiosDidNotParseStays(): void {
+    $person = static fn(string $name, string $dept): array => ['name' => $name, 'title' => $dept, 'email' => NULL, 'phone' => NULL, 'photo' => 'https://ling.yale.edu/x.jpg', 'bio' => '', 'affiliation' => 'Current'];
+    $bio = static fn(string $start): string => mb_substr($start . str_repeat(' is a scholar whose research and teaching span several fields and who has published widely.', 3), 0, 160);
+    $plan = [
+      'kind' => 'people',
+      'entries' => [
+        $person('Roslyn Burns', 'Linguistics Department'),
+        $person('Joshua Chambers-Letson', 'Theater and Performance Studies'),
+        $person('Anjanette Chan Tack', 'Sociology'),
+        $person('Brandon Terry', 'Political Science'),
+      ],
+      'misses' => [$bio('Roslyn'), $bio('Joshua Chambers-Letson'), $bio('He is the author of After the Party'), $bio('Anjanette Chan Tack'), 'Fall 2021', $bio('Brandon Terry')],
+    ];
+    $this->assertTrue(HtmlToLayoutBuilder::peoplePlanDropsBios($plan));
+    // A people page whose stray lines are short (a group note) still builds.
+    $misses = $plan['misses'];
+    $plan['misses'] = ['Fall 2021', 'On leave', $bio('Our fellows meet monthly')];
+    $this->assertFalse(HtmlToLayoutBuilder::peoplePlanDropsBios($plan));
+    // People who got their bios keep their cards, long stray lines or not.
+    $plan['misses'] = $misses;
+    $plan['entries'] = array_map(static fn($e) => ['bio' => '<p>' . $bio($e['name']) . '</p>'] + $e, $plan['entries']);
+    $this->assertFalse(HtmlToLayoutBuilder::peoplePlanDropsBios($plan));
+    // Citation plans never back off here.
+    $this->assertFalse(HtmlToLayoutBuilder::peoplePlanDropsBios(['kind' => 'citations', 'entries' => [], 'misses' => [$bio('a'), $bio('b')]]));
+  }
+
 }

@@ -206,7 +206,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // Round 6 (chat): a D7 page that lists people or citations becomes
     // Profiles or Resources plus list blocks; lines that don't parse stay as
     // text and are reported. The plan comes from poc/detect_lists.py.
-    if ($bundle === 'page' && $nid !== '' && ($plan = self::listPlan()[$nid] ?? NULL)) {
+    if ($bundle === 'page' && $nid !== '' && ($plan = self::listPlan()[$nid] ?? NULL) && self::peoplePlanDropsBios($plan)) {
+      $this->report('People list page left as it was: its bios would come apart from their names (' . count($plan['entries']) . ' people, ' . count($plan['misses'] ?? []) . ' lines not parsed)');
+    }
+    elseif ($bundle === 'page' && $nid !== '' && ($plan = self::listPlan()[$nid] ?? NULL)) {
       $html = $this->listPage($plan, (string) $row->getSourceProperty('title'), $html);
     }
     // Batch-2 calls board (Michael, 2026-10-29): a page that is mainly a list
@@ -427,6 +430,30 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $plan = $path && is_file($path) ? (json_decode((string) file_get_contents($path), TRUE) ?: []) : [];
     }
     return $plan;
+  }
+
+  /**
+   * Whether a people list plan would leave its people's bios behind.
+   *
+   * Regrade (2026-10-30, yalesite801 presidential visiting fellows): each
+   * fellow is a "Name<br>Department" line followed by bio paragraphs. The
+   * detector read the name lines as people but not the paragraphs after
+   * them, so the page became cards with all the bios piled up below. The
+   * detector reports text between its first and last entry it couldn't
+   * place (misses, cut at 160 characters). When more than half the people
+   * have no bio and at least two of those lines, and as many as half the
+   * people, are paragraph-length, the bios belong to the people: the page
+   * stays as it was rather than split them apart. Pages whose people did get
+   * their bios (yalesite458's Hutchinson fellows) still build.
+   */
+  public static function peoplePlanDropsBios(array $plan): bool {
+    if (($plan['kind'] ?? '') !== 'people' || empty($plan['entries'])) {
+      return FALSE;
+    }
+    $people = count($plan['entries']);
+    $no_bio = count(array_filter($plan['entries'], static fn($e) => trim(strip_tags((string) ($e['bio'] ?? ''))) === ''));
+    $long = count(array_filter($plan['misses'] ?? [], static fn($m) => mb_strlen((string) $m) >= 150));
+    return $no_bio > 0.5 * $people && $long >= max(2, 0.5 * $people);
   }
 
   /**
