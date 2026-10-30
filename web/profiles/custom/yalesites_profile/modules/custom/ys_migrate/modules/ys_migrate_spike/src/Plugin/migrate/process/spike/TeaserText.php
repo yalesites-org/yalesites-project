@@ -40,7 +40,7 @@ class TeaserText extends ProcessPluginBase {
     preg_match_all('#<p[^>]*>(.*?)</p>#is', $body, $m);
     $paras = $m[1] ?: [$body];
     foreach ($paras as $p) {
-      $text = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($p), ENT_QUOTES | ENT_HTML5)), " \u{00a0}");
+      $text = HtmlToLayoutBuilder::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($p), ENT_QUOTES | ENT_HTML5)));
       if (mb_strlen($text) < 20) {
         continue;
       }

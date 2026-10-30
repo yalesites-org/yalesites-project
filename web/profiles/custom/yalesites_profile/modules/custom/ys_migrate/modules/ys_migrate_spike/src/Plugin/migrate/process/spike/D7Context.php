@@ -268,7 +268,7 @@ final class D7Context {
     if (!$node || !(int) $node->status) {
       return '';
     }
-    $plain = static fn(string $h): string => trim(preg_replace('/\s+/u', ' ', strip_tags(html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5))), " \u{00a0}");
+    $plain = static fn(string $h): string => HtmlToLayoutBuilder::trimSpace(preg_replace('/\s+/u', ' ', strip_tags(html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5))));
     // D7 teasers: the type's own teaser field (andovernewton's news), else
     // the body summary, else the start of the body.
     $teaser = '';
@@ -437,7 +437,7 @@ final class D7Context {
     if (!$custom) {
       return FALSE;
     }
-    $text = trim(html_entity_decode(strip_tags((string) $custom->body)), " \t\n\r\0\x0B\u{00a0}");
+    $text = HtmlToLayoutBuilder::trimSpace(html_entity_decode(strip_tags((string) $custom->body)));
     return $text === '' && count(self::shownImages((string) $custom->body)) === 1;
   }
 
@@ -1299,7 +1299,7 @@ final class D7Context {
    * A D7 list row's title: its heading or title field, or short row text.
    */
   public static function rowTitle(\DOMElement $row): string {
-    $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', $t), " \u{00a0}");
+    $clean = static fn(string $t): string => HtmlToLayoutBuilder::trimSpace(preg_replace('/\s+/u', ' ', $t));
     foreach ($row->getElementsByTagName('*') as $node) {
       $tag = strtolower($node->tagName);
       if (in_array($tag, ['h2', 'h3', 'h4', 'h5'], TRUE) || preg_match('/views-field-title\b/', (string) $node->getAttribute('class'))) {
@@ -1335,7 +1335,7 @@ final class D7Context {
     foreach ($el->getElementsByTagName('a') as $a) {
       $parent = $a->parentNode;
       $cls = ($parent instanceof \DOMElement ? (string) $parent->getAttribute('class') : '') . ' ' . (string) $a->getAttribute('class');
-      $text = trim(preg_replace('/\s+/u', ' ', $a->textContent), " \u{00a0}");
+      $text = HtmlToLayoutBuilder::trimSpace(preg_replace('/\s+/u', ' ', $a->textContent));
       if (str_contains($cls, 'more-link') || preg_match('/^(more|view all|see all|all)\b/i', $text)) {
         $last = ['href' => (string) $a->getAttribute('href'), 'text' => rtrim($text, '. ')];
       }
@@ -1374,7 +1374,7 @@ final class D7Context {
       if ($b->module !== 'block' || !($custom = self::customBlock((string) $b->delta))) {
         continue;
       }
-      $text = trim(html_entity_decode(strip_tags((string) $custom->body)), " \t\n\r\0\x0B\u{00a0}");
+      $text = HtmlToLayoutBuilder::trimSpace(html_entity_decode(strip_tags((string) $custom->body)));
       // Round 1 (englishinstitute): a partner logo in the header is not a
       // banner. Only an image wide enough to span the D7 page counts.
       // Board 2026-10-24 (Michael): a header photo that isn't banner shaped

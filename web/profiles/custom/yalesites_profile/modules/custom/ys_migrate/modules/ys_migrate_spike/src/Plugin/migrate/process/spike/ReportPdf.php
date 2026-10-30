@@ -57,7 +57,7 @@ class ReportPdf extends ProcessPluginBase {
     if (!preg_match('/\.pdf$/i', (string) parse_url($href, PHP_URL_PATH))) {
       return NULL;
     }
-    $text = static fn(string $h): string => trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5)), " \u{00a0}");
+    $text = static fn(string $h): string => HtmlToLayoutBuilder::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5)));
     if (!preg_match('/\breports?\b/i', $title . ' ' . $text($label)) || mb_strlen($text(str_replace($whole, '', $body))) >= 300) {
       return NULL;
     }
