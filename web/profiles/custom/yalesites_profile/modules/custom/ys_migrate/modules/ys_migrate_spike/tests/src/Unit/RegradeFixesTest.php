@@ -121,6 +121,42 @@ class RegradeFixesTest extends UnitTestCase {
   }
 
   /**
+   * Yalesite389 full issues: D7's order, and the intro above the View.
+   *
+   * @covers ::documentListPlan
+   * @covers ::d7OrderResourcesMarker
+   * @covers ::resourceFilterSort
+   * @covers ::resourceViewParams
+   */
+  public function testIssueListKeepsD7OrderAndIntro(): void {
+    $issue = static fn(string $file, string $title): string => '<p><a href="https://reflections.yale.edu/sites/default/files/' . $file . '.pdf" rel="nofollow">' . $title . '</a></p>';
+    $html = '<p>Below are the full issues of <em>Reflections</em> in PDF format. You are invited to save, print, and share these issues for non-commercial purposes.</p>'
+      . $issue('reflect.fall_winter_04', '2004 Winter - <em>Violence and Theology</em>')
+      . $issue('reflections-fall-2004', '2004 Fall - <em>The Mighty and the Almighty</em>')
+      . $issue('reflections.spring.06_0', '<span>2006 Spring -</span><span>&nbsp;</span><em>Sex and the Church</em>')
+      . $issue('reflect.wint06', '2006 Fall/Winter - <em>The Future of the Prophetic Voice</em>')
+      . $issue('reflections_spring_2020', '2020 Spring - <em>Hard Times, Gospel Values</em>');
+    $plan = HtmlToLayoutBuilder::documentListPlan($html);
+    $this->assertSame('2004 Winter - Violence and Theology', $plan['entries'][0]['title']);
+    $this->assertCount(5, $plan['entries']);
+    $this->assertSame([], $plan['misses']);
+    $this->assertStringStartsWith('<p>Below are the full issues', $plan['html']);
+    $this->assertStringEndsWith('<p>[[spike:documents]]</p>', $plan['html']);
+    // The View lists them older first: undated Resources fall back on node
+    // ID, and they are created in D7's order.
+    $marker = HtmlToLayoutBuilder::d7OrderResourcesMarker(12);
+    $this->assertSame('<p>[[spike:resources:12~d7order|]]</p>', $marker);
+    $this->assertSame(['12', 'field_publish_date:ASC'], HtmlToLayoutBuilder::resourceFilterSort('12~d7order'));
+    $this->assertSame(['', 'field_publish_date:ASC'], HtmlToLayoutBuilder::resourceFilterSort('~d7order'));
+    $this->assertSame(['12', 'field_publish_date:DESC'], HtmlToLayoutBuilder::resourceFilterSort('12'));
+    $params = json_decode(HtmlToLayoutBuilder::resourceViewParams('12', 0, 'field_publish_date:ASC'), TRUE);
+    $this->assertSame('field_publish_date:ASC', $params['sort_by']);
+    $this->assertSame([12], $params['filters']['terms_include']);
+    // Citation Views stay newest first.
+    $this->assertSame('field_publish_date:DESC', json_decode(HtmlToLayoutBuilder::resourceViewParams('12'), TRUE)['sort_by']);
+  }
+
+  /**
    * Yalesite801 fellows: name lines became people, their bios didn't.
    *
    * The detector's plan for /presidential-visiting-fellows-2021-22 (4

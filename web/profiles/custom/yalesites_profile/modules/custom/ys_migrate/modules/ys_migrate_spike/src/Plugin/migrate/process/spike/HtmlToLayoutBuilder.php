@@ -571,11 +571,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $name = trim(html_entity_decode(strip_tags($title)));
       $tid = $name !== '' ? $this->term('resource_category', mb_substr($name, 0, 255)) : 0;
       [$made, $kept] = $this->documentResources($plan['entries'], $tid);
-      $this->report(sprintf('Document list page (document-list-pages ruling): %d resources created; the Resource View lists them by publish date, so check their order', $made));
+      $this->report(sprintf('Document list page (document-list-pages ruling): %d resources created; the Resource View keeps the D7 order (older first, as they have no dates)', $made));
       foreach ($plan['misses'] as $miss) {
         $this->report('List line not parsed, kept as text: ' . $miss);
       }
-      return str_replace('<p>[[spike:documents]]</p>', ($made ? '<p>[[spike:resources:' . ($tid ?: '') . '|]]</p>' : '') . $kept, $plan['html']);
+      return str_replace('<p>[[spike:documents]]</p>', ($made ? self::d7OrderResourcesMarker($tid) : '') . $kept, $plan['html']);
     }
     elseif ($plan['kind'] === 'document_groups') {
       // Open-calls board (samples-student-work): each heading's documents
@@ -587,7 +587,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $tid = $this->term('resource_category', mb_substr($group['heading'], 0, 255));
         [$n, $kept] = $this->documentResources($group['entries'], $tid);
         $made += $n;
-        $html = str_replace('<p>[[spike:documents:' . $i . ']]</p>', ($n ? '<p>[[spike:resources:' . ($tid ?: '') . '|]]</p>' : '') . $kept, $html);
+        $html = str_replace('<p>[[spike:documents:' . $i . ']]</p>', ($n ? self::d7OrderResourcesMarker($tid) : '') . $kept, $html);
       }
       $this->report(sprintf('Document page grouped under headings (samples-student-work ruling): %d resources created, one Resource View per heading (%d); each View lists them by publish date, so check their order', $made, count($plan['groups'])));
       return $html;
@@ -814,6 +814,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return NULL;
     }
     [$run, $items] = $found[0];
+    // Regrade (2026-10-30, yalesite389): a paragraph run's lead-in ("Below
+    // are the full issues...") isn't part of the list. It stays where it is,
+    // above the View, instead of moving below it with the lines that didn't
+    // parse.
+    if ($run[0]->nodeName !== 'li') {
+      while ($run && !$items[0]) {
+        array_shift($run);
+        array_shift($items);
+      }
+    }
     $plan = ['kind' => 'documents', 'entries' => [], 'misses' => []];
     $kept = '';
     foreach ($run as $i => $el) {
@@ -3002,7 +3012,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         if ($part['bundle'] === 'resources') {
           // Round 6: citations are Resources; Resource View, condensed (Michael:
           // Resource View is the exception to "prefer the View block").
-          $blocks[] = $this->block('resource_view', 'Resource View', ['field_view_resource_params' => ['params' => self::resourceViewParams($part['filter'] ?? '', (int) ($part['limit'] ?? 0))]] + $heading);
+          [$filter, $sort] = self::resourceFilterSort((string) ($part['filter'] ?? ''));
+          $blocks[] = $this->block('resource_view', 'Resource View', ['field_view_resource_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort)]] + $heading);
           if (!empty($part['more'])) {
             $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['more']['href']), 'title' => $part['more']['text']]]]);
           }
@@ -4000,9 +4011,35 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * The marker of a Resource View that keeps D7's order (document lists).
+   *
+   * Regrade (2026-10-30, yalesite389): document list Resources have no date
+   * (resource-no-year-no-date), so a View sorted newest first fell back on
+   * its tiebreaker, node ID newest first, and listed Reflections' issues in
+   * reverse. They are created in D7's order, so "older first" (node ID
+   * oldest first among equal dates) shows them as D7 did.
+   */
+  public static function d7OrderResourcesMarker(int $tid): string {
+    return '<p>[[spike:resources:' . ($tid ?: '') . '~d7order|]]</p>';
+  }
+
+  /**
+   * A resources marker's filter, split into its category filter and sort.
+   *
+   * @return string[]
+   *   [filter, sort_by].
+   */
+  public static function resourceFilterSort(string $filter): array {
+    if (str_ends_with($filter, '~d7order')) {
+      return [substr($filter, 0, -strlen('~d7order')), 'field_publish_date:ASC'];
+    }
+    return [$filter, 'field_publish_date:DESC'];
+  }
+
+  /**
    * Resource View block params: condensed, newest first, one category or all.
    */
-  public static function resourceViewParams(string $filter = '', int $limit = 0): string {
+  public static function resourceViewParams(string $filter = '', int $limit = 0, string $sort = 'field_publish_date:DESC'): string {
     return json_encode([
       'view_mode' => 'condensed',
       'filters' => ['types' => ['resource'], 'terms_include' => $filter !== '' ? [(int) $filter] : NULL, 'terms_exclude' => NULL],
@@ -4013,7 +4050,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       'category_included_terms' => NULL,
       'custom_vocab_included_terms' => NULL,
       'operator' => '+',
-      'sort_by' => 'field_publish_date:DESC',
+      'sort_by' => $sort,
       'display' => $limit ? 'limit' : 'all',
       'limit' => $limit,
       'offset' => 0,
