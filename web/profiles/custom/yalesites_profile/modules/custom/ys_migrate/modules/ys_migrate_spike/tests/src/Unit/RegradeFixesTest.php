@@ -1,0 +1,80 @@
+<?php
+
+namespace Drupal\Tests\ys_migrate_spike\Unit;
+
+use Drupal\Tests\UnitTestCase;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
+
+/**
+ * Fixtures for regressions the same-pages regrade found (2026-10-30).
+ *
+ * Each one is real D7 content (trimmed) that one of the week's new rules
+ * made worse. The rule now backs off and leaves the content as it was.
+ *
+ * @group ys_migrate_spike
+ * @coversDefaultClass \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder
+ */
+class RegradeFixesTest extends UnitTestCase {
+
+  /**
+   * Yalesite39 /2021-scholars-day as D7 has it (trimmed to 3 posters).
+   */
+  private static function scholarsDay(): string {
+    $f = static fn(string $file, string $title): string => '<a href="/sites/default/files/files/' . $file . '">' . $title . '</a>';
+    $talk = static fn(string $kind, string $who, string $title): string => '<p><strong>' . $kind . ' Presentation: </strong>' . $f($who . '_bio.pdf', $who . ', MSN, RN') . '<br />'
+      . '<strong>Title:&nbsp;</strong><em>&ldquo;' . $f($who . '_slides.pptx', $title) . '&rdquo;</em></p>';
+    $poster = static fn(string $who, string $title): string => '<hr /><p>&nbsp;</p>'
+      . '<p><img alt="" src="/sites/default/files/images/' . $who . '_PPTposter.png" style="width:560px; height:372px" /></p>'
+      . '<p><strong>Title:&nbsp;</strong><span>&quot;</span>' . $f($who . '_PPTposter.pdf', $title) . '<span>&quot;</span></p>'
+      . '<p><strong>Authors:</strong>&nbsp;<strong>' . $who . ', MSN</strong>; Joan A. Kearney, PhD, APRN, FAAN</p>'
+      . '<p><strong>Contact: </strong>' . strtolower($who) . '@yale.edu</p>';
+    return '<h3><em>Making a Difference Through Scholarship</em></h3>'
+      . '<div><strong>MSN, DNP, PhD &amp; Post Doc Presentations</strong></div><div>'
+      . $talk('Postdoc', 'Wilpers', 'The Parental Journey of Fetal Care')
+      . $talk('PhD', 'Hwang', 'Sleep in Young Women with Breast Cancer')
+      . $talk('DNP', 'Pavlovsky', 'A Nurse-Led Telephonic COPD Self-Management Program')
+      . $talk('DNP', 'Yolo', 'Preventing Hospital Readmission in the Sepsis Patient')
+      . '<hr /><p><strong>Virtual Poster Display</strong></p><p>&nbsp;</p>'
+      . '<div><iframe src="https://www.youtube.com/embed/tCf9Bqbwgxo" width="560px"></iframe></div>'
+      . '<p><strong>Title: </strong>&ldquo;' . $f('Breazeale.pdf', 'Symptom Cluster Profiles') . '&rdquo;</p>'
+      . '<p><strong>Authors:</strong> Stephen Breazeale, MSN, CNRP; Susan G. Dorsey, PhD, RN, FAAN</p>'
+      . '<p><strong>Contact: </strong>stephen.breazeale@yale.edu</p>'
+      . $poster('Christen', 'Addressing Nursing Retention')
+      . $poster('Condon', 'Intergenerational Transmission of Toxic Stress')
+      . $poster('Flaherty', 'Parenting Experiences and Outcomes')
+      . '</div>';
+  }
+
+  /**
+   * Yalesite39 Scholars' Day: posters with images, authors and contacts stay.
+   *
+   * The groups rule took each "Title:" line as a document and left the
+   * images, authors and contacts behind; it named each talk "DNP
+   * Presentation" and lost the presenter.
+   *
+   * @covers ::documentGroupsPlan
+   * @covers ::documentListPlan
+   */
+  public function testPostersWithImagesAndAuthorsStayAsTheyWere(): void {
+    $this->assertNull(HtmlToLayoutBuilder::documentGroupsPlan(self::scholarsDay()));
+    $this->assertNull(HtmlToLayoutBuilder::documentListPlan(self::scholarsDay()));
+  }
+
+  /**
+   * Two labeled links on one line aren't one document in two versions.
+   *
+   * @covers ::documentGroupsPlan
+   */
+  public function testLabeledTwoLinkLinesAreNotOneDocument(): void {
+    $line = static fn(string $who): string => '<p>Presenter: <a href="/sites/default/files/files/' . $who . '_bio.pdf">' . $who . '</a><br />Title: <a href="/sites/default/files/files/' . $who . '.pptx">Talk by ' . $who . '</a></p>';
+    $pdf = static fn(int $i): string => '<p><a href="/sites/default/files/files/doc' . $i . '.pdf">Document ' . $i . '</a></p>';
+    // The talks group has no items, so only one heading has 2+ documents.
+    $html = '<h2>Talks</h2>' . $line('Wilpers') . $line('Hwang') . '<h2>Forms</h2>' . $pdf(1) . $pdf(2);
+    $this->assertNull(HtmlToLayoutBuilder::documentGroupsPlan($html));
+    // Separators between the files still make one item (Hebrew's poem).
+    $two = static fn(int $i): string => '<p>Poem ' . $i . ': <a href="/sites/default/files/files/t' . $i . '.pdf">typed</a>, <a href="/sites/default/files/files/h' . $i . '.pdf">handwritten</a></p>';
+    $plan = HtmlToLayoutBuilder::documentGroupsPlan('<h2>Poems</h2>' . $two(1) . $two(2) . '<h2>Forms</h2>' . $pdf(1) . $pdf(2));
+    $this->assertSame(['Poem 1', 'Poem 2'], array_column($plan['groups'][0]['entries'], 'title'));
+  }
+
+}
