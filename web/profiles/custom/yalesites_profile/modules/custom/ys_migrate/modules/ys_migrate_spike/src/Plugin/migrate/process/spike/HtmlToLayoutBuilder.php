@@ -57,6 +57,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   const LINK_TITLE_MAX = 255;
 
   /**
+   * Characters file_managed.uri holds (varchar 255).
+   */
+  const FILE_URI_MAX = 255;
+
+  /**
    * Tags kept inside text blocks; everything else is unwrapped (content kept).
    *
    * Mirrors what basic_html allows, so what the migration writes is what an
@@ -4969,7 +4974,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (!$uri) {
       return NULL;
     }
-    $files = $this->entityTypeManager->getStorage('file')->loadByProperties(['uri' => $uri]);
+    $files = $this->entityTypeManager->getStorage('file')->loadByProperties(['uri' => self::fitFileUri($uri)]);
     $file = reset($files);
     $media = NULL;
     if ($file) {
@@ -5082,6 +5087,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return $html;
     }
     foreach (array_unique($m[1]) as $rel) {
+      $uri = 'public://' . $this->destDir() . '/' . rawurldecode(html_entity_decode($rel));
+      if (($fitted = self::fitFileUri($uri)) !== $uri && $this->documentMedia($rel)) {
+        // The file name was too long and the file was saved shorter: follow it.
+        $html = str_replace('href="/sites/default/files/' . $this->destDir() . '/' . $rel . '"', 'href="' . self::fileUrlPath($fitted) . '"', $html);
+        continue;
+      }
       if (!$this->documentMedia($rel)) {
         // Queue ruling (POC round 2): keep the text, remove the dead link.
         $this->report("Linked document not found in the D7 files: $rel");
@@ -5097,7 +5108,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   private function documentMedia(string $rel): ?object {
     // POC round 2 (hebrew): hrefs keep their %20s; staged files don't.
     $uri = 'public://' . $this->destDir() . '/' . rawurldecode(html_entity_decode($rel));
-    $files = $this->entityTypeManager->getStorage('file')->loadByProperties(['uri' => $uri]);
+    $files = $this->entityTypeManager->getStorage('file')->loadByProperties(['uri' => self::fitFileUri($uri)]);
     $file = reset($files);
     if ($file) {
       $has = $this->entityTypeManager->getStorage('media')->loadByProperties(['field_media_file.target_id' => $file->id()]);
@@ -5132,6 +5143,35 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * A public:// file URI that fits file_managed.uri, shortened if needed.
+   *
+   * Scale run (2026-10-30, yalesite833): a linked PDF named after a whole
+   * book citation made a URI over 255 characters, and saving its file entity
+   * stopped the posts migration. The file name is cut (extension kept) and
+   * a short hash of the full name keeps it unique.
+   */
+  public static function fitFileUri(string $uri): string {
+    if (mb_strlen($uri) <= self::FILE_URI_MAX) {
+      return $uri;
+    }
+    $dir = dirname($uri);
+    $base = basename($uri);
+    $dot = strrpos($base, '.');
+    $ext = $dot !== FALSE && strlen($base) - $dot <= 6 ? substr($base, $dot) : '';
+    $name = $ext !== '' ? substr($base, 0, $dot) : $base;
+    $hash = '-' . substr(md5($base), 0, 8);
+    $room = self::FILE_URI_MAX - mb_strlen($dir . '/') - mb_strlen($hash . $ext);
+    return $dir . '/' . rtrim(mb_substr($name, 0, max(1, $room)), ' ._-') . $hash . $ext;
+  }
+
+  /**
+   * The site-relative URL path of a public:// file URI.
+   */
+  public static function fileUrlPath(string $uri): string {
+    return '/sites/default/files/' . implode('/', array_map('rawurlencode', explode('/', substr($uri, strlen('public://')))));
+  }
+
+  /**
    * Creates file + media from the staged D7 files.
    *
    * Covers editor uploads D7 never tracked in file_managed, and documents
@@ -5150,6 +5190,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($bundle === 'image' && !self::imageMediaType($uri, $mime)) {
       $this->report('Image type YaleSites image media cannot show, kept as a link: ' . basename($uri));
       return NULL;
+    }
+    if (($fitted = self::fitFileUri($uri)) !== $uri) {
+      $this->report('File name too long for YaleSites (' . self::FILE_URI_MAX . ' characters with its folder), saved as ' . basename($fitted) . ', owner to check it: ' . basename($uri));
+      $uri = $fitted;
     }
     $dir = dirname($uri);
     $file_system->prepareDirectory($dir, FileSystemInterface::CREATE_DIRECTORY);
@@ -5349,7 +5393,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (str_starts_with($uri, 'public://')) {
       $rel = substr($uri, strlen('public://'));
       if ($this->mediaFromStaged('public://' . $this->destDir() . '/' . $rel, 'document', 'field_media_file', '')) {
-        $links[] = ['uri' => 'internal:/sites/default/files/' . $this->destDir() . '/' . implode('/', array_map('rawurlencode', explode('/', $rel))), 'title' => 'CV'];
+        $links[] = ['uri' => 'internal:' . self::fileUrlPath(self::fitFileUri('public://' . $this->destDir() . '/' . $rel)), 'title' => 'CV'];
       }
     }
     return $links ? [$this->block('button_link', 'Button Link', ['field_button_link' => $links])] : [];
