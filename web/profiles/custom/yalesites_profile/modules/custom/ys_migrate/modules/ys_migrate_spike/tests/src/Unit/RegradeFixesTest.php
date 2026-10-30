@@ -78,6 +78,29 @@ class RegradeFixesTest extends UnitTestCase {
   }
 
   /**
+   * Instrumentation: a wide logo stays put; the footer crops logos square.
+   *
+   * D7's homepage sidebar block 3 as stored.
+   *
+   * @covers ::footerLogos
+   */
+  public function testWideLogoStaysOutOfTheSquareFooterSlot(): void {
+    $html = '<p><a href="http://wlab.yale.edu"><img alt="Wright Lab logo" src="/sites/default/files/images/2-Line-small.png" style="width:251px; height:58px" /></a></p>';
+    $found = HtmlToLayoutBuilder::footerLogos($html, 'instrumentation.yale.edu');
+    $this->assertSame([], $found['logos']);
+    $this->assertSame($html, $found['html']);
+    // No size in the markup: the file's own size decides.
+    $bare = '<p><a href="http://wlab.yale.edu"><img alt="Wright Lab logo" src="/sites/default/files/images/2-Line-small.png" /></a></p>';
+    $this->assertSame([], HtmlToLayoutBuilder::footerLogos($bare, 'x.yale.edu', static fn() => [251, 58])['logos']);
+    $this->assertCount(1, HtmlToLayoutBuilder::footerLogos($bare, 'x.yale.edu', static fn() => [300, 280])['logos']);
+    // No size anywhere: it stays.
+    $this->assertSame([], HtmlToLayoutBuilder::footerLogos($bare, 'x.yale.edu', static fn() => NULL)['logos']);
+    // Yscscicomm's portrait logo (800x1079) is near enough to square.
+    $tall = '<p><img alt="" src="/sites/default/files/images/YSC-logo_v2.png" style="width: 800px; height: 1079px; margin: 10px;" /></p>';
+    $this->assertCount(1, HtmlToLayoutBuilder::footerLogos($tall, 'yscscicomm.sites.yale.edu')['logos']);
+  }
+
+  /**
    * Yalesite801 fellows: name lines became people, their bios didn't.
    *
    * The detector's plan for /presidential-visiting-fellows-2021-22 (4
