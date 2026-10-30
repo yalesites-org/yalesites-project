@@ -1780,7 +1780,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    *   The HTML without those paragraphs; '' when nothing else was left.
    */
   private function logosToFooter(string $html): string {
-    $found = self::footerLogos($html, (string) \Drupal::state()->get('ys_migrate_spike.host', ''));
+    $dest = $this->destDir();
+    $measure = static fn(string $src): ?array => ($uri = self::srcToUri($src, $dest)) ? self::imageSize($uri, $src) : NULL;
+    $found = self::footerLogos($html, (string) \Drupal::state()->get('ys_migrate_spike.host', ''), $measure);
     if (!$found['logos'] && !$found['yale']) {
       return $html;
     }
@@ -1806,11 +1808,26 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * Facebook, X, Instagram and the like, or named facebook.png, twitter.png)
    * aren't partner logos; a paragraph with one stays where it is.
    *
+   * Regrade (2026-10-30, instrumentation): the YaleSites footer shows each
+   * logo in a square crop (the image_logos style, 1:1), so Wright Lab's
+   * 251x58 two-line logo came out cropped to "igh / bor". A logo goes only
+   * when it is near square (width over height between 2:3 and 3:2) as D7
+   * sized it, or as the file is when D7 gave no size; when the size can't be
+   * told, or the logo is wider or taller than that, its paragraph stays.
+   *
+   * @param string $html
+   *   The homepage body or block HTML.
+   * @param string $own_host
+   *   The D7 site's host (links there aren't outside links).
+   * @param callable|null $measure
+   *   Given an image src, its [width, height] or NULL; used when D7's markup
+   *   doesn't give both.
+   *
    * @return array
    *   'logos' (each src, alt, url), 'yale' (count of Yale's own logos left
    *   out) and 'html' ('' when only rules and empty paragraphs are left).
    */
-  public static function footerLogos(string $html, string $own_host = ''): array {
+  public static function footerLogos(string $html, string $own_host = '', ?callable $measure = NULL): array {
     $none = ['logos' => [], 'yale' => 0, 'html' => $html];
     if (!preg_match('/<img\b/i', $html)) {
       return $none;
@@ -1842,6 +1859,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           continue 2;
         }
         $own = preg_match('#^(https?:)?//(www\.)?yale\.edu/?$#i', $href) || preg_match('/yale[_ -]?(univ|university|logo|wordmark)/i', rawurldecode(basename((string) parse_url($src, PHP_URL_PATH))) . ' ' . $alt);
+        if (!$own) {
+          $wh = [0, 0];
+          foreach ($dims as $d) {
+            $wh[strtolower($d[1]) === 'width' ? 0 : 1] = $wh[strtolower($d[1]) === 'width' ? 0 : 1] ?: (int) $d[2];
+          }
+          if ((!$wh[0] || !$wh[1]) && $measure && ($real = $measure($src))) {
+            $wh = [(int) $real[0], (int) $real[1]];
+          }
+          if (!$wh[0] || !$wh[1] || $wh[0] / $wh[1] > 1.5 || $wh[0] / $wh[1] < 2 / 3) {
+            continue 2;
+          }
+        }
         $found[] = $own ? NULL : ['src' => $src, 'alt' => $alt, 'url' => $href];
       }
       if (!$found) {
