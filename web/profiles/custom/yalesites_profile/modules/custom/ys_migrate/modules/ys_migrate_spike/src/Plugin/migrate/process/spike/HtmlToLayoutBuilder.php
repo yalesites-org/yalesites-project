@@ -52,6 +52,11 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryPluginInterface {
 
   /**
+   * Characters a link field's title column holds (varchar 255).
+   */
+  const LINK_TITLE_MAX = 255;
+
+  /**
    * Tags kept inside text blocks; everything else is unwrapped (content kept).
    *
    * Mirrors what basic_html allows, so what the migration writes is what an
@@ -633,7 +638,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       ];
       // The item's words when they say more than the title (a student's
       // name), as text: the link itself is the Resource's file or source.
-      $words = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($e['html']), ENT_QUOTES | ENT_HTML5)), " \u{00a0}");
+      $words = self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($e['html']), ENT_QUOTES | ENT_HTML5)));
       if ($words !== $e['title']) {
         $fields['field_citation'] = ['value' => '<p>' . htmlspecialchars($words, ENT_NOQUOTES) . '</p>', 'format' => 'basic_html'];
       }
@@ -705,7 +710,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
     libxml_clear_errors();
     $root = $doc->getElementById('spike-root');
-    $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', html_entity_decode($t, ENT_QUOTES | ENT_HTML5)), " \u{00a0}");
+    $clean = static fn(string $t): string => self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode($t, ENT_QUOTES | ENT_HTML5)));
     $is_doc = static fn(string $href): bool => (bool) preg_match('/\.(?:pdf|docx?|xlsx?|pptx?)$/i', rawurldecode((string) parse_url(trim($href), PHP_URL_PATH)));
     $links = 0;
     foreach ($root->getElementsByTagName('a') as $a) {
@@ -829,7 +834,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
     libxml_clear_errors();
     $root = $doc->getElementById('spike-root');
-    $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', html_entity_decode($t, ENT_QUOTES | ENT_HTML5)), " \u{00a0}");
+    $clean = static fn(string $t): string => self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode($t, ENT_QUOTES | ENT_HTML5)));
     $is_doc = static fn(string $href): bool => (bool) preg_match('/\.(?:pdf|docx?|xlsx?|pptx?)$/i', rawurldecode((string) parse_url(trim($href), PHP_URL_PATH)));
     $links = 0;
     $docs = 0;
@@ -942,6 +947,43 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     $plan['html'] = trim($plan['html']);
     return $plan;
+  }
+
+  /**
+   * Trims whitespace and non-breaking spaces without splitting characters.
+   *
+   * Scale run (2026-10-30): trim($s, " \u{00a0}") is byte-based, so it took
+   * the 0xC2 and 0xA0 bytes off the ends of characters like ®, § and † and
+   * left invalid UTF-8 behind. Every /u regex then fails on it (preg_split
+   * returned FALSE and count() threw on seven sites). This trims whole
+   * characters only.
+   *
+   * @param string|null $s
+   *   The text (NULL, e.g. from a failed preg_replace, counts as empty).
+   * @param string $extra
+   *   Extra characters to trim, e.g. ',;'.
+   * @param string $side
+   *   'both', 'left' or 'right'.
+   */
+  public static function trimSpace(?string $s, string $extra = '', string $side = 'both'): string {
+    $s = (string) $s;
+    $set = '\s\x{00a0}\x00' . preg_quote($extra, '/');
+    $pattern = match ($side) {
+      'left' => "/^[$set]+/u",
+      'right' => "/[$set]+\$/Du",
+      default => "/^[$set]+|[$set]+\$/Du",
+    };
+    $out = preg_replace($pattern, '', $s);
+    if ($out !== NULL) {
+      return $out;
+    }
+    // Already invalid UTF-8: trim ASCII only, which never splits a character.
+    $ascii = " \t\n\r\0\x0B" . $extra;
+    return match ($side) {
+      'left' => ltrim($s, $ascii),
+      'right' => rtrim($s, $ascii),
+      default => trim($s, $ascii),
+    };
   }
 
   /**
@@ -1770,7 +1812,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
     libxml_clear_errors();
     $root = $doc->getElementById('spike-root');
-    $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', $t), " \u{00a0}");
+    $clean = static fn(string $t): string => self::trimSpace(preg_replace('/\s+/u', ' ', $t));
     // Only links, separated by line breaks, bars or dots: the links, else NULL.
     $links_of = static function (\DOMNode $el) use ($clean): ?array {
       $links = [];
@@ -1889,7 +1931,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
   public static function footerTrim(array $texts, int $max_columns = 2, int $max_links = 4): array {
     $notes = [];
-    $clean = static fn(string $h): string => trim(preg_replace('/[\s\x{00a0}]+/u', ' ', html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5)), " \u{00a0}");
+    $clean = static fn(string $h): string => self::trimSpace(preg_replace('/[\s\x{00a0}]+/u', ' ', html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5)));
     $norm = static fn(string $h): string => mb_strtolower(preg_replace('/[\s\x{00a0}]+/u', '', $clean($h)));
     $sep = '/(\s*(?:\||&middot;|&bull;|\x{00b7}|\x{2022})\s*)/u';
     $zip = '/\b(?:[A-Z]{2}|Connecticut)\.?,?\s+\d{5}(?:-\d{4})?\b/i';
@@ -2015,7 +2057,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         // The person's name: the link's words, or a name between the role
         // and the email; else the email shown.
-        $after_role = trim(preg_replace('/^.*' . trim($role, '/') . '\s*[:,-]?\s*/s', '', $before), " ,:-\u{00a0}");
+        $after_role = self::trimSpace(preg_replace('/^.*' . trim($role, '/') . '\s*[:,-]?\s*/s', '', $before), ',:-');
         $name = match (TRUE) {
           !preg_match($email, $shown) && $shown !== '' && mb_strlen($shown) <= 60 => $shown,
           (bool) preg_match('/^(?:(?:Prof|Dr)\.?\s+)?\p{Lu}[\p{L}.\'-]*(?:\s+\p{Lu}[\p{L}.\'-]*){1,3}$/u', $after_role) => $after_role,
@@ -2093,7 +2135,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (!$root) {
       return NULL;
     }
-    $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', html_entity_decode($t)), " \u{00a0}");
+    $clean = static fn(string $t): string => self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode($t)));
     $social = '#^(https?:)?//([\w-]+\.)*(facebook\.com|twitter\.com|x\.com|instagram\.com|linkedin\.com|youtube\.com|youtu\.be|bsky\.app|threads\.net|tiktok\.com|flickr\.com|vimeo\.com|mastodon\.social)(/|$)#i';
     $news_words = '/\b(newsletters?|subscribe|mailing list|listserv|e-?mail list|sign up for)\b/i';
     $news_href = '#list-manage\.com|mailchi\.mp|eepurl\.com|constantcontact\.com|lists\.yale\.edu|/newsletter#i';
@@ -2257,7 +2299,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $links = [];
     $outside = $root->textContent;
     foreach ($root->getElementsByTagName('a') as $a) {
-      $text = trim(preg_replace('/\s+/u', ' ', $a->textContent), " \u{00a0}");
+      $text = self::trimSpace(preg_replace('/\s+/u', ' ', $a->textContent));
       $href = trim((string) $a->getAttribute('href'));
       if ($text === '' || $href === '') {
         return [];
@@ -2630,7 +2672,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // node title.
     $fields = ['field_media' => ['target_id' => $media_id]];
     // Round 1 (world-toolkit): entities decoded, so no literal "&nbsp;".
-    $caption = trim(html_entity_decode(strip_tags((string) ($slide['caption'] ?? '')), ENT_QUOTES | ENT_HTML5), " \t\n\r\0\x0B\u{00a0}");
+    $caption = self::trimSpace(html_entity_decode(strip_tags((string) ($slide['caption'] ?? '')), ENT_QUOTES | ENT_HTML5));
     if ($caption !== '') {
       $caption = htmlspecialchars($caption, ENT_NOQUOTES);
       $text = $slide['link'] ? '<p><a href="' . htmlspecialchars((string) $slide['link'], ENT_QUOTES) . "\">$caption</a></p>" : "<p>$caption</p>";
@@ -3040,14 +3082,14 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             break;
           }
           if ($node instanceof \DOMElement && in_array(strtolower($node->tagName), ['h2', 'h3', 'h4'], TRUE)) {
-            $items[] = ['heading' => trim(preg_replace('/\s+/u', ' ', $node->textContent), " \u{00a0}"), 'html' => ''];
+            $items[] = ['heading' => self::trimSpace(preg_replace('/\s+/u', ' ', $node->textContent)), 'html' => ''];
             continue;
           }
           if (!$items) {
             // Day round 16 (legacy.yalesites): content before the first
             // heading stays above the accordion. No invented "More" item
             // (no-new-content rule); blank space is dropped.
-            if (trim($node->textContent, " \t\n\r\0\x0B\u{00a0}") !== '' || ($node instanceof \DOMElement && $node->getElementsByTagName('img')->length + $node->getElementsByTagName('iframe')->length)) {
+            if (self::trimSpace($node->textContent) !== '' || ($node instanceof \DOMElement && $node->getElementsByTagName('img')->length + $node->getElementsByTagName('iframe')->length)) {
               array_push($pieces, ...self::walk($node, $dest_dir));
             }
             continue;
@@ -3079,7 +3121,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $text = '';
     $flush = static function () use (&$text, &$parts): void {
       $clean = trim(preg_replace('/(<p>\s*(&nbsp;|\x{00a0})?\s*<\/p>\s*)+/u', '', $text) ?? '');
-      if ($clean !== '' && trim(html_entity_decode(strip_tags($clean)), " \t\n\r\0\x0B\u{00a0}") !== '') {
+      if ($clean !== '' && self::trimSpace(html_entity_decode(strip_tags($clean))) !== '') {
         $parts[] = ['type' => 'text', 'html' => $clean];
       }
       $text = '';
@@ -3386,7 +3428,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
   public static function mergedPiece(\DOMElement $el): ?array {
     $imgs = iterator_to_array($el->getElementsByTagName('img'));
-    if (count($imgs) !== 2 || trim(html_entity_decode($el->textContent), " \t\n\r\0\x0B\u{00a0}") !== '') {
+    if (count($imgs) !== 2 || self::trimSpace(html_entity_decode($el->textContent)) !== '') {
       return NULL;
     }
     $width = 0;
@@ -3424,7 +3466,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $doc->loadHTML('<?xml encoding="utf-8"?><div id="n">' . $body . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
     libxml_clear_errors();
     $root = $doc->getElementById('n');
-    $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', html_entity_decode($t)), " \u{00a0}");
+    $clean = static fn(string $t): string => self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode($t)));
     if (!$root || mb_strlen($clean($root->textContent)) > 400) {
       return NULL;
     }
@@ -3466,7 +3508,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (!preg_match('/icon/i', basename((string) parse_url((string) $img->getAttribute('src'), PHP_URL_PATH)) . ' ' . $img->getAttribute('class'))) {
       return FALSE;
     }
-    $words = trim(preg_replace('/\s+/u', ' ', html_entity_decode($parent->textContent)), " \u{00a0}");
+    $words = self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode($parent->textContent)));
     if ($words === '') {
       return FALSE;
     }
@@ -3524,7 +3566,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * the link. A generic label becomes "Learn more".
    */
   public static function cardPiece(\DOMElement $el, int $max = 300): ?array {
-    $clean = static fn(string $t): string => trim(preg_replace('/\s+/u', ' ', html_entity_decode($t)), " \u{00a0}");
+    $clean = static fn(string $t): string => self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode($t)));
     $heading = NULL;
     foreach (['h2', 'h3', 'h4'] as $h) {
       if ($el->getElementsByTagName($h)->length === 1) {
@@ -3736,8 +3778,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         return NULL;
       }
       $as = $li->getElementsByTagName('a');
-      $text = trim(preg_replace('/\s+/u', ' ', $li->textContent), " \u{00a0}");
-      if ($as->length !== 1 || trim(preg_replace('/\s+/u', ' ', $as->item(0)->textContent), " \u{00a0}") !== $text || $text === '') {
+      $text = self::trimSpace(preg_replace('/\s+/u', ' ', $li->textContent));
+      if ($as->length !== 1 || self::trimSpace(preg_replace('/\s+/u', ' ', $as->item(0)->textContent)) !== $text || $text === '') {
         return NULL;
       }
       $links[] = ['title' => $text, 'url' => (string) $as->item(0)->getAttribute('href')];
@@ -3892,7 +3934,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     $paras = [];
     foreach ($bq->childNodes as $c) {
-      $t = trim(preg_replace('/\s+/u', ' ', $c->textContent), " \t\n\r\0\x0B\u{00a0}");
+      $t = self::trimSpace(preg_replace('/\s+/u', ' ', $c->textContent));
       if ($t !== '') {
         $paras[] = $t;
       }
@@ -3994,7 +4036,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return;
     }
     $xpath = new \DOMXPath($h->ownerDocument);
-    $texts = array_values(array_filter(iterator_to_array($xpath->query('.//text()', $h)), static fn($t) => trim($t->nodeValue, " \t\n\r\0\x0B\u{a0}") !== ''));
+    $texts = array_values(array_filter(iterator_to_array($xpath->query('.//text()', $h)), static fn($t) => self::trimSpace($t->nodeValue) !== ''));
     $first = TRUE;
     foreach ($texts as $i => $t) {
       // A leading section number ("II.", "3)") stays as typed.
@@ -4126,10 +4168,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $li->appendChild($n);
         }
         if ($li->firstChild instanceof \DOMText) {
-          $li->firstChild->nodeValue = ltrim($li->firstChild->nodeValue, " \t\n\r\0\x0B\u{a0}");
+          $li->firstChild->nodeValue = self::trimSpace($li->firstChild->nodeValue, '', 'left');
         }
         if ($li->lastChild instanceof \DOMText) {
-          $li->lastChild->nodeValue = rtrim($li->lastChild->nodeValue, " \t\n\r\0\x0B\u{a0}");
+          $li->lastChild->nodeValue = self::trimSpace($li->lastChild->nodeValue, '', 'right');
         }
       }
       if ($lead) {
@@ -4307,7 +4349,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $text .= $n->wholeText;
         }
       }
-      if (count($els) === 1 && strtolower($els[0]->tagName) === 'p' && trim($text, " \t\n\r\0\x0B\u{00a0}") === '') {
+      if (count($els) === 1 && strtolower($els[0]->tagName) === 'p' && self::trimSpace($text) === '') {
         // Drop the whitespace around the <p> first: libxml merges a moved text
         // node into an adjacent one and PHP then shows it twice (round 5,
         // sharecenter: "[undergraduate students] [undergraduate students]").
@@ -4340,7 +4382,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $bold = 0;
     $first = TRUE;
     foreach ($xpath->query('.//text()', $p) as $t) {
-      $v = trim($t->nodeValue, " \t\n\r\0\x0B\u{00a0}");
+      $v = self::trimSpace($t->nodeValue);
       if ($v === '') {
         continue;
       }
@@ -4427,7 +4469,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     foreach ($els as $el) {
-      $words = preg_split('/[\s\x{00a0}]+/u', trim($el->textContent, " \t\n\r\0\x0B\u{00a0}"), -1, PREG_SPLIT_NO_EMPTY);
+      // FALSE only on invalid UTF-8; then leave the tag alone.
+      $words = preg_split('/[\s\x{00a0}]+/u', self::trimSpace($el->textContent), -1, PREG_SPLIT_NO_EMPTY) ?: [];
       if (count($words) < 3 || !$el->parentNode) {
         continue;
       }
@@ -4540,6 +4583,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($type === 'image_banner' && !isset($fields['field_style_variation'])) {
       $fields['field_style_variation'] = $this->bannerSizeFor((int) ($fields['field_media']['target_id'] ?? 0));
     }
+    $fields = $this->fitLinks($fields);
     $block = $this->entityTypeManager->getStorage('block_content')->create([
       'type' => $type,
       'info' => $info,
@@ -4760,10 +4804,58 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Link fields with their text cut to fit, each cut reported for the owner.
+   */
+  private function fitLinks(array $fields): array {
+    $cut = [];
+    $fields = self::fitLinkTitles($fields, $cut);
+    foreach ($cut as $title) {
+      $this->report('Link text was over ' . self::LINK_TITLE_MAX . ' characters and was shortened, owner to check it: ' . mb_substr($title, 0, 120) . '…');
+    }
+    return $fields;
+  }
+
+  /**
+   * Shortens link titles longer than the link field's title column.
+   *
+   * Scale run (2026-10-30, yalesite378): a D7 page listed whole citations as
+   * link text, and one over 255 characters ("Data too long for column
+   * 'field_links_title'") stopped the pages migration for the whole site.
+   * Titles are cut at a word boundary with an ellipsis.
+   *
+   * @param array $fields
+   *   Entity field values; link items are arrays with 'uri' and 'title'.
+   * @param string[] $cut
+   *   Collects the original text of every title that was shortened.
+   */
+  public static function fitLinkTitles(array $fields, array &$cut = []): array {
+    foreach ($fields as $name => $value) {
+      if (!is_array($value)) {
+        continue;
+      }
+      if (array_key_exists('uri', $value) && is_string($value['title'] ?? NULL)) {
+        if (mb_strlen($value['title']) > self::LINK_TITLE_MAX) {
+          $cut[] = $value['title'];
+          $short = mb_substr($value['title'], 0, self::LINK_TITLE_MAX - 1);
+          $space = mb_strrpos($short, ' ');
+          if ($space !== FALSE && $space > self::LINK_TITLE_MAX / 2) {
+            $short = mb_substr($short, 0, $space);
+          }
+          $fields[$name]['title'] = rtrim($short, ' ,;:-') . '…';
+        }
+      }
+      elseif (array_is_list($value)) {
+        $fields[$name] = self::fitLinkTitles($value, $cut);
+      }
+    }
+    return $fields;
+  }
+
+  /**
    * Creates and saves a paragraph, returning a reference value for a field.
    */
   private function paragraph(string $type, array $fields): array {
-    $paragraph = $this->entityTypeManager->getStorage('paragraph')->create(['type' => $type] + $fields);
+    $paragraph = $this->entityTypeManager->getStorage('paragraph')->create(['type' => $type] + $this->fitLinks($fields));
     $paragraph->save();
     return ['target_id' => $paragraph->id(), 'target_revision_id' => $paragraph->getRevisionId()];
   }

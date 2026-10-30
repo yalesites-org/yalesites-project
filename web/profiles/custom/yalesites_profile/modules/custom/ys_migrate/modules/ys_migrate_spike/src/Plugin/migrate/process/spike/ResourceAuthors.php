@@ -104,7 +104,7 @@ class ResourceAuthors extends ProcessPluginBase {
    * "Last, F.M., Last, G. and Last, H." ("et al" is dropped).
    */
   public static function names(string $text): array {
-    $text = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($text))), " ,;\u{00a0}");
+    $text = HtmlToLayoutBuilder::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($text))), ',;');
     $text = preg_replace('/,?\s*\bet al\.?$/i', '', $text);
     if ($text === '') {
       return [];
