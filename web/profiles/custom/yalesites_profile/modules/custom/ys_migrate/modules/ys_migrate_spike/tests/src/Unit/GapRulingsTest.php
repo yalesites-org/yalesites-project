@@ -71,4 +71,39 @@ class GapRulingsTest extends UnitTestCase {
     $this->assertNull($service('<form action="/send-us-your-feedback" id="webform-client-form-58" class="webform-client-form"></form>'));
   }
 
+  /**
+   * Homepage slides with their own text: Action Banner or Grand Hero.
+   *
+   * @covers ::slideBlock
+   */
+  public function testSlideWithTextPicksItsBanner(): void {
+    // Carbon: a news headline, a sentence and a link D7 drew as "Read more".
+    $carbon = HtmlToLayoutBuilder::slideBlock(['title' => 'Presidential Carbon Charge Task Force to consider carbon pricing for Yale', 'caption' => 'On August 27, 2014, President Salovey created a university task force to evaluate carbon pricing as a potential sustainability strategy.', 'link' => 'reports/announcements/formation-task-force', 'link_text' => '']);
+    $this->assertSame('grand_hero', $carbon['type']);
+    $this->assertSame('Read more', $carbon['link_text']);
+    $this->assertStringStartsWith('Presidential', $carbon['heading']);
+    // Global Justice: placeholder title, a linked caption, a bare domain.
+    $gj = HtmlToLayoutBuilder::slideBlock(['title' => 'Image 1', 'caption' => 'FemPov: In search of a just and gender-sensitive measure of poverty.', 'link' => 'www.academicsstand.org', 'link_text' => NULL]);
+    $this->assertSame('grand_hero', $gj['type']);
+    $this->assertSame('FemPov: In search of a just and gender-sensitive measure of poverty.', $gj['heading']);
+    $this->assertSame('', $gj['text']);
+    $this->assertSame('http://www.academicsstand.org', $gj['link']);
+    // Egyptology: a mission statement, no link.
+    $eg = HtmlToLayoutBuilder::slideBlock(['title' => 'Feature Image', 'caption' => 'Dedicated to the study and exploration of the civilizations, languages, and history of the Nile Valley and its desert hinterlands from prehistory to late antiquity.', 'link' => NULL]);
+    $this->assertSame('grand_hero', $eg['type']);
+    $this->assertSame('', $eg['link']);
+    // A short heading with an action link: the call to action leads.
+    $apply = HtmlToLayoutBuilder::slideBlock(['title' => 'Summer Fellowships', 'caption' => 'Applications for 2027 are open until March 1.', 'link' => '/fellowships/apply', 'link_text' => 'Apply now']);
+    $this->assertSame('cta_banner', $apply['type']);
+    $this->assertSame('Apply now', $apply['link_text']);
+    // The same link under a long statement: the image leads.
+    $long = HtmlToLayoutBuilder::slideBlock(['title' => 'Summer Fellowships', 'caption' => str_repeat('We fund student research across the sciences and humanities. ', 4), 'link' => '/apply', 'link_text' => 'Learn more']);
+    $this->assertSame('grand_hero', $long['type']);
+    // No text fields, or a wide text strip: still an Image Banner.
+    $this->assertSame('image_banner', HtmlToLayoutBuilder::slideBlock(['title' => 'Slide 3', 'caption' => '', 'link' => ''])['type']);
+    $this->assertSame('image_banner', HtmlToLayoutBuilder::slideBlock(['title' => 'Welcome', 'caption' => 'Short words', 'link' => '/x', 'link_text' => 'Join us'], 2000, 300)['type']);
+    // No heading and a paragraph too long for one: the caption stays.
+    $this->assertSame('image_banner', HtmlToLayoutBuilder::slideBlock(['title' => 'Image 2', 'caption' => str_repeat('A long paragraph of slide text. ', 10), 'link' => ''])['type']);
+  }
+
 }

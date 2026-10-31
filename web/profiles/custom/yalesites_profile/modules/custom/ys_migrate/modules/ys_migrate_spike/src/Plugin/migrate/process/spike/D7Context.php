@@ -732,11 +732,14 @@ final class D7Context {
         if ($f = $first($show[$key])) {
           $join .= " LEFT JOIN {field_data_$f} $key ON $key.entity_id = n.nid AND $key.entity_type = 'node'";
           $cols .= ", $key.$f$suffix AS $key";
+          // Gap board (homepage-slide-text): the link's own text, if any.
+          $cols .= $key === 'link' ? ", link.{$f}_title AS link_text" : '';
         }
         else {
-          $cols .= ", NULL AS $key";
+          $cols .= ", NULL AS $key" . ($key === 'link' ? ', NULL AS link_text' : '');
         }
       }
+      $cols .= ", '" . $show['type'] . "' AS kind";
       $slides = $db->query("SELECT n.title, f.{$image}_fid AS fid, fm.uri$cols FROM {node} n
         JOIN {field_data_$image} f ON f.entity_id = n.nid AND f.entity_type = 'node' AND f.delta = 0
         LEFT JOIN {file_managed} fm ON fm.fid = f.{$image}_fid
