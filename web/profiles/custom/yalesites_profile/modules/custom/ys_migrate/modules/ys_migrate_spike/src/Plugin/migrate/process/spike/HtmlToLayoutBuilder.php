@@ -2837,6 +2837,29 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $this->report('Homepage banner image was not among the migrated media' . ($caption !== '' ? ": its caption text was not carried over (\"" . mb_substr($caption, 0, 80) . '")' : ''));
       return NULL;
     }
+    // Gap board (Michael, 2026-10-30, homepage-slide-text): a slide with its
+    // own text (title, sentence, link fields) is an Action Banner when a call
+    // to action leads, a Grand Hero when the image does. Slides with no text
+    // fields (rotating header images, slideshow nodes) and wide text strips
+    // stay an Image Banner.
+    if (!empty($slide['kind']) && !in_array($slide['kind'], ['rotating_header_image', 'slideshow'], TRUE)) {
+      [$w, $h] = $this->mediaSize((int) $media_id);
+      $plan = self::slideBlock($slide, $w, $h);
+      if ($plan['type'] !== 'image_banner') {
+        $fields = [
+          'field_media' => ['target_id' => $media_id],
+          'field_heading' => $plan['heading'],
+        ];
+        if ($plan['text'] !== '') {
+          $fields['field_text'] = ['value' => '<p>' . htmlspecialchars($plan['text'], ENT_NOQUOTES) . '</p>', 'format' => 'basic_html'];
+        }
+        if ($plan['link'] !== '') {
+          $fields['field_link'] = [['uri' => self::linkUri($plan['link']), 'title' => $plan['link_text']]];
+        }
+        $this->report(sprintf('Homepage slide with its own text became %s (homepage-slide-text ruling): %s', $plan['type'] === 'cta_banner' ? 'an Action Banner' : 'a Grand Hero', $plan['reason']));
+        return $this->block($plan['type'], $plan['type'] === 'cta_banner' ? 'Action Banner' : 'Grand Hero', $fields);
+      }
+    }
     // D7 slides show the image (and a caption when there is one), not the
     // node title.
     $fields = ['field_media' => ['target_id' => $media_id]];
@@ -2848,6 +2871,92 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $fields['field_text'] = ['value' => $text, 'format' => 'basic_html'];
     }
     return $this->block('image_banner', 'Image Banner', $fields);
+  }
+
+  /**
+   * Link text that asks the visitor to act (homepage-slide-text heuristic).
+   */
+  private const ACTION_LINK = '/^\s*(apply|register|join|sign\s*up|subscribe|donate|give|rsvp|enroll|nominate|attend|get\s+involved|learn\s+more|find\s+out\s+more|contact\s+us|submit|reserve|book|watch|listen|explore|discover|visit|start|request|download)\b/i';
+
+  /**
+   * Which banner a homepage slide with its own text becomes, and with what.
+   *
+   * Gap board (Michael, 2026-10-30, homepage-slide-text): "Action Banner
+   * when there is a clear call to action as a primary focus, and Grand Hero
+   * when the image is the primary focus, text/links are secondary. Its not
+   * black/white." A link is a signal, not the whole rule. The heuristic:
+   * - No sentence and no link: no text of its own, so an Image Banner.
+   * - A wide text strip (4:1 or wider, text baked in) stays an Image Banner
+   *   (homepage-banner-text-strip).
+   * - Action Banner: a link whose own words ask the visitor to act (Apply,
+   *   Register, Join, Learn more...), a heading of 10 words or fewer and a
+   *   sentence of 30 words or fewer. The call to action leads.
+   * - Anything else is a Grand Hero: a story teaser ("Read more", or a link
+   *   with no words of its own), a long statement, or no link. The image
+   *   leads; the words and link come along.
+   * Placeholder titles ("Image 1", "Feature Image", a file name) aren't
+   * headings. A Grand Hero with no usable title takes the sentence as its
+   * statement (up to 200 characters; longer, it stays an Image Banner with a
+   * caption). A link with no words of its own gets "Read more", the button
+   * the Yale D7 themes drew for it.
+   *
+   * @param array $slide
+   *   title, caption, link, link_text.
+   *
+   * @return array
+   *   type (image_banner, cta_banner, grand_hero), heading, text, link,
+   *   link_text, reason.
+   */
+  public static function slideBlock(array $slide, int $width = 0, int $height = 0): array {
+    $clean = static fn($s) => self::trimSpace(html_entity_decode(strip_tags((string) $s), ENT_QUOTES | ENT_HTML5));
+    $words = static fn(string $s) => $s === '' ? 0 : count(preg_split('/\s+/u', $s));
+    $title = $clean($slide['title'] ?? '');
+    $text = $clean($slide['caption'] ?? '');
+    $link = trim((string) ($slide['link'] ?? ''));
+    // D7's link field took "www.example.org" and "bit.ly/x" as outside links.
+    if ($link !== '' && !preg_match('#^([a-z][a-z0-9+.-]*:|/|\#)#i', $link) && preg_match('#^[a-z0-9-]+(\.[a-z0-9-]+)+(/|$)#i', $link)) {
+      $link = 'http://' . $link;
+    }
+    $link_text = $clean($slide['link_text'] ?? '');
+    if (preg_match('/^(image|slide|photo|picture|banner|feature(\s+image)?|slideshow|rotating\s+feature)\s*#?\s*\d*$/i', $title) || preg_match('/\.(jpe?g|png|gif|webp)$/i', $title) || $title === $text) {
+      $title = '';
+    }
+    $out = ['type' => 'image_banner', 'heading' => '', 'text' => '', 'link' => '', 'link_text' => '', 'reason' => ''];
+    if ($text === '' && $link === '') {
+      $out['reason'] = 'no text of its own';
+      return $out;
+    }
+    if ($width > 0 && $height > 0 && $width >= 4 * $height) {
+      $out['reason'] = 'a wide text strip';
+      return $out;
+    }
+    $action = $link !== '' && $link_text !== '' && preg_match(self::ACTION_LINK, $link_text);
+    if ($action && $title !== '' && $words($title) <= 10 && $words($text) <= 30) {
+      return ['type' => 'cta_banner', 'heading' => $title, 'text' => $text, 'link' => $link, 'link_text' => $link_text,
+        'reason' => "short heading and an action link (\"$link_text\")"];
+    }
+    // A Grand Hero heading holds a statement, not a paragraph: with no title
+    // and a long sentence, the slide stays an Image Banner with its caption.
+    if ($title === '' && mb_strlen($text) > 200) {
+      $out['reason'] = 'no heading and a sentence too long for one';
+      return $out;
+    }
+    $reason = match (TRUE) {
+      $link === '' => 'no link, so the image and its words lead',
+      $action => 'a long heading or statement, so the image and its words lead',
+      default => 'the link reads as more of the story ("' . ($link_text ?: 'Read more') . '"), not a call to action',
+    };
+    return ['type' => 'grand_hero', 'heading' => $title !== '' ? $title : $text, 'text' => $title !== '' ? $text : '',
+      'link' => $link, 'link_text' => $link !== '' ? ($link_text ?: 'Read more') : '', 'reason' => $reason];
+  }
+
+  /**
+   * A migrated media entity's image size, or [0, 0].
+   */
+  private function mediaSize(int $media_id): array {
+    $media = $media_id ? $this->entityTypeManager->getStorage('media')->load($media_id) : NULL;
+    $file = $media ? $this->entityTypeManager->getStorage('file')->load((int) $media->getSource()->getSourceFieldValue($media)) : NULL;
+    return ($file ? self::imageSize($file->getFileUri()) : NULL) ?? [0, 0];
   }
 
   /**
