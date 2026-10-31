@@ -2711,35 +2711,37 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $this->report('Quick Tabs tab shows a D7 list with no YaleSites list to match, not carried over: ' . ($t['label'] ?: $t['view']));
         continue;
       }
-      $markers[$i] = [$kind . '|' . $filter, '<p>[[spike:' . $kind . ':' . $filter . '|{{tab-heading}}' . ($kind === 'resources' || $is_front ? self::homepageListTail($is_front, $kind, $t['view'], $nid) : '') . ']]</p>'];
+      $markers[$i] = '<p>[[spike:' . $kind . ':' . $filter . '|{{tab-heading}}' . ($kind === 'resources' || $is_front ? self::homepageListTail($is_front, $kind, $t['view'], $nid) : '') . ']]</p>';
     }
-    // Tabs that are the same YaleSites list (familyweekend's Friday, Saturday
-    // and Sunday are one event list split by date, which the View block
-    // can't do) become one list with no heading; the labels are reported.
-    $same = [];
-    foreach ($markers as $i => [$key]) {
-      $same[$key][] = $i;
-    }
+    $out = self::quicktabsStack($tabs, $markers);
+    $this->report(sprintf('Quick Tabs (tabs-quicktabs ruling): %d tabs became %d stacked list(s) under their tab labels%s', count($tabs), count($markers), $plan['embeds'] ? ', with their text and embed tabs as headings plus content' : ''));
+    return $out;
+  }
+
+  /**
+   * A stacked Quick Tabs set in tab order: each list under its tab label.
+   *
+   * Michael (chat 2026-10-31, familyweekend): "Yes, split them." Tabs that
+   * come out as the same YaleSites list (Friday, Saturday, Sunday) still
+   * stack one per tab, each with its own D7 label as the heading.
+   *
+   * @param array[] $tabs
+   *   From D7Context::quicktabsTabs().
+   * @param string[] $markers
+   *   List markers by tab index, with {{tab-heading}} for the label. Tabs
+   *   with no marker and no HTML are left out.
+   */
+  public static function quicktabsStack(array $tabs, array $markers): string {
     $out = '';
-    $done = [];
     foreach ($tabs as $i => $t) {
       $label = htmlspecialchars($t['label'], ENT_NOQUOTES);
       if ($t['source'] === 'html') {
         $out .= ($label !== '' ? "<h2>$label</h2>" : '') . $t['html'];
-        continue;
       }
-      if (!isset($markers[$i]) || isset($done[$markers[$i][0]])) {
-        continue;
+      elseif (isset($markers[$i])) {
+        $out .= str_replace('{{tab-heading}}', str_replace('|', ' ', $label), $markers[$i]);
       }
-      [$key, $marker] = $markers[$i];
-      $done[$key] = TRUE;
-      if (count($same[$key]) > 1) {
-        $this->report(sprintf("Quick Tabs tabs %s show the same YaleSites list (it can't split them the way D7 did), so they became one list with no heading",
-          implode(', ', array_map(static fn($j) => '"' . $tabs[$j]['label'] . '"', $same[$key]))));
-      }
-      $out .= str_replace('{{tab-heading}}', count($same[$key]) > 1 ? '' : str_replace('|', '', $label), $marker);
     }
-    $this->report(sprintf('Quick Tabs (tabs-quicktabs ruling): %d tabs became %d stacked list(s) under their tab labels%s', count($tabs), count($done), $plan['embeds'] ? ', with their text and embed tabs as headings plus content' : ''));
     return $out;
   }
 

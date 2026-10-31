@@ -137,4 +137,28 @@ class GapRulingsTest extends UnitTestCase {
     $this->assertStringContainsString('Intro.', $parts[0]['html']);
   }
 
+  /**
+   * Michael (chat 2026-10-31, familyweekend): "Yes, split them." Day tabs
+   * that are the same YaleSites list still stack, one per tab, each under
+   * its own tab label.
+   *
+   * @covers ::quicktabsStack
+   */
+  public function testSameListTabsStackUnderTheirOwnLabels(): void {
+    $tabs = [
+      ['label' => 'Friday', 'source' => 'view'],
+      ['label' => 'Saturday', 'source' => 'view'],
+      ['label' => 'Sunday', 'source' => 'view'],
+      ['label' => 'Notes', 'source' => 'html', 'html' => '<p>Times are ET.</p>'],
+    ];
+    $marker = '<p>[[spike:event_list:@all|{{tab-heading}}]]</p>';
+    $html = HtmlToLayoutBuilder::quicktabsStack($tabs, [0 => $marker, 1 => $marker, 2 => $marker]);
+    $this->assertSame('<p>[[spike:event_list:@all|Friday]]</p><p>[[spike:event_list:@all|Saturday]]</p><p>[[spike:event_list:@all|Sunday]]</p><h2>Notes</h2><p>Times are ET.</p>', $html);
+    $parts = HtmlToLayoutBuilder::splitHtml($html);
+    $lists = array_values(array_filter($parts, static fn($p) => $p['type'] === 'list'));
+    $this->assertSame(['Friday', 'Saturday', 'Sunday'], array_column($lists, 'heading'));
+    // A tab with no list to match is skipped; a "|" in a label can't break the marker.
+    $this->assertSame('<p>[[spike:event_list:@all|A B]]</p>', HtmlToLayoutBuilder::quicktabsStack([['label' => 'A|B', 'source' => 'view'], ['label' => 'Gone', 'source' => 'view']], [0 => $marker]));
+  }
+
 }
