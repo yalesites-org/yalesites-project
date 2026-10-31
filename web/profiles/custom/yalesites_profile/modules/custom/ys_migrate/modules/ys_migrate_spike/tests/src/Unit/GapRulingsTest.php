@@ -106,4 +106,35 @@ class GapRulingsTest extends UnitTestCase {
     $this->assertSame('image_banner', HtmlToLayoutBuilder::slideBlock(['title' => 'Image 2', 'caption' => str_repeat('A long paragraph of slide text. ', 10), 'link' => ''])['type']);
   }
 
+  /**
+   * Quick Tabs: text tabs make a Tabs block, any list or embed stacks.
+   *
+   * @covers ::quicktabsPlan
+   * @covers ::splitHtml
+   */
+  public function testQuickTabsSplitByContent(): void {
+    // familyweekend: Friday, Saturday, Sunday are three event list displays.
+    $days = array_map(static fn($d, $i) => ['label' => $d, 'source' => 'view', 'view' => 'event_schedule-block' . ($i ? "_$i" : ''), 'detail' => 'view'], ['Friday', 'Saturday', 'Sunday'], [0, 1, 2]);
+    $this->assertSame(['route' => 'lists', 'embeds' => FALSE], HtmlToLayoutBuilder::quicktabsPlan($days));
+    // faculty: notes in one tab, a Power BI dashboard in the others.
+    $faculty = [
+      ['label' => 'All Faculty', 'source' => 'html', 'html' => '<iframe src="https://app.powerbi.com/view?r=x"></iframe>'],
+      ['label' => 'Notes and Definitions', 'source' => 'html', 'html' => '<p>Ladder faculty are...</p>'],
+    ];
+    $this->assertSame(['route' => 'lists', 'embeds' => TRUE], HtmlToLayoutBuilder::quicktabsPlan($faculty));
+    // Text in every tab: a Tabs block.
+    $text = [
+      ['label' => 'Overview', 'source' => 'html', 'html' => '<p>What we do.</p>'],
+      ['label' => 'History', 'source' => 'html', 'html' => '<h3>Founding</h3><p>Since 1990.</p>'],
+    ];
+    $this->assertSame(['route' => 'tabs', 'embeds' => FALSE], HtmlToLayoutBuilder::quicktabsPlan($text));
+
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>Intro.</p><div data-spike-tabs="1"><div data-spike-tab="Overview"><p>What we do.</p></div><div data-spike-tab="History &amp; people"><h3>Founding</h3><p>Since 1990.</p></div></div>');
+    $tabs = array_values(array_filter($parts, static fn($p) => $p['type'] === 'tabs'));
+    $this->assertCount(1, $tabs);
+    $this->assertSame(['Overview', 'History & people'], array_column($tabs[0]['items'], 'heading'));
+    $this->assertStringContainsString('Since 1990.', $tabs[0]['items'][1]['html']);
+    $this->assertStringContainsString('Intro.', $parts[0]['html']);
+  }
+
 }

@@ -606,6 +606,57 @@ final class D7Context {
   }
 
   /**
+   * The tabs of a D7 Quick Tabs block, in tab order.
+   *
+   * Gap board (Michael, 2026-10-30, tabs-quicktabs). Each tab is one of:
+   * a list (a view, or a views block), a custom block or a node (its HTML),
+   * or something else (another Quick Tabs set, a callback).
+   *
+   * @return array[]|null
+   *   Each: label, source (view, html or other), view (view-display) or
+   *   html. NULL when the Quick Tabs set isn't in the database.
+   */
+  public static function quicktabsTabs(string $machine): ?array {
+    $db = self::db();
+    if (!$db->schema()->tableExists('quicktabs')) {
+      return NULL;
+    }
+    $row = $db->query('SELECT title, tabs FROM {quicktabs} WHERE machine_name = :m', [':m' => $machine])->fetchObject();
+    if (!$row) {
+      return NULL;
+    }
+    $tabs = (array) (@unserialize((string) $row->tabs, ['allowed_classes' => FALSE]) ?: []);
+    uasort($tabs, static fn($a, $b) => (int) ($a['weight'] ?? 0) <=> (int) ($b['weight'] ?? 0));
+    $out = [];
+    foreach ($tabs as $t) {
+      $tab = ['label' => trim(strip_tags(html_entity_decode((string) ($t['title'] ?? ''), ENT_QUOTES | ENT_HTML5))), 'source' => 'other', 'detail' => (string) ($t['type'] ?? '')];
+      $bid = (string) ($t['bid'] ?? '');
+      if (($t['type'] ?? '') === 'view' && !empty($t['vid'])) {
+        $tab += ['view' => $t['vid'] . '-' . ($t['display'] ?? 'default')];
+        $tab['source'] = 'view';
+      }
+      elseif (($t['type'] ?? '') === 'block' && str_starts_with($bid, 'views_delta_')) {
+        $tab += ['view' => self::viewDelta(substr($bid, strlen('views_delta_')))];
+        $tab['source'] = 'view';
+      }
+      elseif (($t['type'] ?? '') === 'block' && preg_match('/^block_delta_(\d+)$/', $bid, $m) && ($custom = self::customBlock($m[1]))) {
+        $tab += ['html' => (string) $custom->body];
+        $tab['source'] = 'html';
+      }
+      elseif (($t['type'] ?? '') === 'node' && !empty($t['nid'])) {
+        $body = $db->schema()->tableExists('field_data_body') ? $db->query("SELECT body_value FROM {field_data_body} WHERE entity_type = 'node' AND entity_id = :n AND delta = 0", [':n' => $t['nid']])->fetchField() : FALSE;
+        if ($body !== FALSE) {
+          $tab += ['html' => (string) $body];
+          $tab['source'] = 'html';
+        }
+      }
+      $tab['detail'] = $bid !== '' ? $bid : $tab['detail'];
+      $out[] = $tab;
+    }
+    return $out;
+  }
+
+  /**
    * D7 HTML with its PHP code removed (D7 ran it; only the HTML around it showed).
    */
   public static function withoutPhp(string $html): string {
@@ -859,7 +910,7 @@ final class D7Context {
    *
    * @return array{0: string[], 1: int}
    */
-  public static function personViewGroups(string $view_delta): array {
+  public static function personViewGroups(string $view_delta, ?array $types = NULL): array {
     $view_delta = self::viewDelta($view_delta);
     [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
     $db = self::db();
@@ -873,7 +924,12 @@ final class D7Context {
       }
     }
     $names = [];
-    $query = $db->select('node', 'n')->condition('n.status', 1)->condition('n.type', self::viewDisplayTypes($view_delta) ?: ['-'], 'IN');
+    // Gap board (tabs-quicktabs, cie): a view of D7 user accounts (people
+    // type as a user field) counts accounts; those became profiles.
+    $users = $types === ['user'];
+    $query = $users
+      ? $db->select('users', 'n')->condition('n.status', 1)->condition('n.uid', 0, '>')
+      : $db->select('node', 'n')->condition('n.status', 1)->condition('n.type', ($types ?? self::viewDisplayTypes($view_delta)) ?: ['-'], 'IN');
     foreach ($filters as $f) {
       $field = preg_replace('/_(tid|value)$/', '', (string) ($f['field'] ?? ''));
       if (!str_starts_with($field, 'field_') || !is_array($f['value'] ?? NULL) || !$f['value']) {
@@ -886,7 +942,8 @@ final class D7Context {
       }
       $names[] = array_values(array_filter($group));
       $col = $db->schema()->fieldExists("field_data_$field", "{$field}_tid") ? "{$field}_tid" : "{$field}_value";
-      $alias = $query->join("field_data_$field", NULL, "%alias.entity_id = n.nid AND %alias.entity_type = 'node'");
+      $alias = $users ? $query->join("field_data_$field", NULL, "%alias.entity_id = n.uid AND %alias.entity_type = 'user'")
+        : $query->join("field_data_$field", NULL, "%alias.entity_id = n.nid AND %alias.entity_type = 'node'");
       $query->condition("$alias.$col", $values, 'IN');
     }
     $count = (int) $query->countQuery()->execute()->fetchField();
@@ -962,6 +1019,42 @@ final class D7Context {
   public static function displayTitle(array $default, array $display): string {
     $title = array_key_exists('title', $display) ? $display['title'] : ($default['title'] ?? '');
     return trim(strip_tags(html_entity_decode((string) $title, ENT_QUOTES | ENT_HTML5)));
+  }
+
+  /**
+   * The content types holding the fields a D7 views display filters on.
+   *
+   * Gap board (tabs-quicktabs, cie): a people view with no type filter,
+   * only "People type is Faculty", lists the type that has that field
+   * (["user"] for a view of D7 accounts).
+   */
+  public static function viewFilterBundles(string $view_delta): array {
+    $view_delta = self::viewDelta($view_delta);
+    [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
+    $db = self::db();
+    $rows = $db->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
+      [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    $filters = [];
+    foreach (['default', $display] as $id) {
+      $o = isset($rows[$id]) ? (@unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) ?: []) : [];
+      if (isset($o['filters'])) {
+        $filters = $o['filters'];
+      }
+    }
+    $fields = [];
+    foreach ($filters as $f) {
+      $field = preg_replace('/_(tid|value)$/', '', (string) ($f['field'] ?? ''));
+      if (str_starts_with($field, 'field_')) {
+        $fields[] = $field;
+      }
+    }
+    if (!$fields) {
+      return [];
+    }
+    // A users view filters on user fields: "user" stands for D7 accounts.
+    $base = (string) $db->query('SELECT base_table FROM {views_view} WHERE name = :v', [':v' => $view])->fetchField();
+    $entity = $base === 'users' ? 'user' : 'node';
+    return $db->query("SELECT DISTINCT bundle FROM {field_config_instance} WHERE entity_type = :e AND deleted = 0 AND field_name IN (:f[])", [':e' => $entity, ':f[]' => $fields])->fetchCol();
   }
 
   public static function viewDisplayTypes(string $view_delta): array {
