@@ -161,4 +161,27 @@ class GapRulingsTest extends UnitTestCase {
     $this->assertSame('<p>[[spike:event_list:@all|A B]]</p>', HtmlToLayoutBuilder::quicktabsStack([['label' => 'A|B', 'source' => 'view'], ['label' => 'Gone', 'source' => 'view']], [0 => $marker]));
   }
 
+  /**
+   * Michael (chat 2026-10-31): "Keep split, flag it." Tabs whose lists are
+   * the same are named for the owner, who sets each list's dates by hand.
+   *
+   * @covers ::sameListTabs
+   * @covers ::sameListReport
+   */
+  public function testSameListTabsAreFlagged(): void {
+    $tabs = [
+      ['label' => 'Friday', 'source' => 'view'],
+      ['label' => 'Saturday', 'source' => 'view'],
+      ['label' => 'Sunday', 'source' => 'view'],
+      ['label' => 'Faculty', 'source' => 'view'],
+    ];
+    $event = '<p>[[spike:event_list:@all|{{tab-heading}}]]</p>';
+    $groups = HtmlToLayoutBuilder::sameListTabs($tabs, [0 => $event, 1 => $event, 2 => $event, 3 => '<p>[[spike:profiles:1:card|{{tab-heading}}]]</p>']);
+    $this->assertSame([['kind' => 'event_list', 'labels' => ['Friday', 'Saturday', 'Sunday']]], $groups);
+    $this->assertSame('Quick Tabs lists show the same events (quicktabs-same-list): "Friday", "Saturday", "Sunday". D7 showed different items in each tab; set each list\'s dates or filters by hand',
+      HtmlToLayoutBuilder::sameListReport($groups[0]['kind'], $groups[0]['labels']));
+    // cie: Faculty, Students and Staff filter on different terms, so no flag.
+    $this->assertSame([], HtmlToLayoutBuilder::sameListTabs($tabs, [0 => '<p>[[spike:profiles:1:card|{{tab-heading}}]]</p>', 1 => '<p>[[spike:profiles:3:list_item|{{tab-heading}}]]</p>']));
+  }
+
 }

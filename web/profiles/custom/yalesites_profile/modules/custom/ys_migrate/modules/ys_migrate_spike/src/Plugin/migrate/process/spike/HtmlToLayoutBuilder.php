@@ -2714,6 +2714,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $markers[$i] = '<p>[[spike:' . $kind . ':' . $filter . '|{{tab-heading}}' . ($kind === 'resources' || $is_front ? self::homepageListTail($is_front, $kind, $t['view'], $nid) : '') . ']]</p>';
     }
     $out = self::quicktabsStack($tabs, $markers);
+    // Michael (chat 2026-10-31): "Keep split, flag it."
+    foreach (self::sameListTabs($tabs, $markers) as $group) {
+      $this->report(self::sameListReport($group['kind'], $group['labels']));
+    }
     $this->report(sprintf('Quick Tabs (tabs-quicktabs ruling): %d tabs became %d stacked list(s) under their tab labels%s', count($tabs), count($markers), $plan['embeds'] ? ', with their text and embed tabs as headings plus content' : ''));
     return $out;
   }
@@ -2743,6 +2747,37 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return $out;
+  }
+
+  /**
+   * Quick Tabs whose lists came out the same, grouped: kind and tab labels.
+   *
+   * Michael (chat 2026-10-31, familyweekend): "Keep split, flag it." D7
+   * showed something different in each tab (a day's events); the YaleSites
+   * lists can't split them that way, so the owner sets each one by hand.
+   * Lists that differ (cie's people by role) aren't flagged.
+   */
+  public static function sameListTabs(array $tabs, array $markers): array {
+    $groups = [];
+    foreach ($markers as $i => $marker) {
+      $groups[$marker][] = $tabs[$i]['label'];
+    }
+    $out = [];
+    foreach ($groups as $marker => $labels) {
+      if (count($labels) > 1 && preg_match('/^<p>\[\[spike:([a-z_]+):/', $marker, $m)) {
+        $out[] = ['kind' => $m[1], 'labels' => $labels];
+      }
+    }
+    return $out;
+  }
+
+  /**
+   * The report line for same-list Quick Tabs (handoff: "show the same").
+   */
+  public static function sameListReport(string $kind, array $labels): string {
+    $items = ['event_list' => 'events', 'post_list' => 'news', 'profiles' => 'people', 'resources' => 'resources'][$kind] ?? 'items';
+    return "Quick Tabs lists show the same $items (quicktabs-same-list): " . implode(', ', array_map(static fn($l) => '"' . $l . '"', $labels))
+      . ". D7 showed different items in each tab; set each list's dates or filters by hand";
   }
 
   /**
