@@ -100,7 +100,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Parts the 70/30 section's content region accepts (page allow-list).
    */
-  private const TWO_COLUMN_SAFE = ['text', 'image', 'embed', 'video', 'divider', 'unsupported', 'embed_unsupported', 'gallery', 'accordion', 'quote', 'link_grid', 'list', 'newsletter_form'];
+  private const TWO_COLUMN_SAFE = ['text', 'image', 'embed', 'video', 'divider', 'unsupported', 'embed_unsupported', 'gallery', 'accordion', 'quote', 'link_grid', 'list', 'newsletter_form', 'tabs'];
 
   /**
    * Blocks a 70/30 sidebar accepts (page allow-list); others are reported.
@@ -2580,6 +2580,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][] = [$b->pos ?? PHP_INT_MAX, $chunk];
         continue;
       }
+      // Gap board (Michael, 2026-10-30, tabs-quicktabs): text tabs become a
+      // Tabs block; list tabs become stacked lists under their tab labels.
+      if ($b->module === 'quicktabs' && $bundle === 'page' && ($chunk = $this->quicktabsHtml((string) $b->delta, $is_front, $nid)) !== NULL) {
+        $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][] = [$b->pos ?? PHP_INT_MAX, $chunk];
+        continue;
+      }
       $this->report("Block beside the body not carried over ({$b->module}): " . (trim((string) $b->title) ?: $b->delta));
     }
     $render = function (array $rows, array $extra, bool $above = FALSE) use ($bundle, $is_front): string {
@@ -2626,6 +2632,142 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return implode('', array_column($keyed, 2));
     };
     return $render($around['above'], $markers['above'], TRUE) . $html . $render($around['below'], $markers['below']);
+  }
+
+  /**
+   * A D7 Quick Tabs set as the HTML the converter places, or NULL.
+   *
+   * Gap board (Michael, 2026-10-30, tabs-quicktabs): a set whose tabs all
+   * hold text becomes a YaleSites Tabs block, same labels and order. One
+   * with any list becomes the lists stacked in tab order, each under its tab
+   * label as the list block's heading; text and embed tabs in it follow as
+   * a heading plus their content (a tab can't hold an embed).
+   */
+  private function quicktabsHtml(string $machine, bool $is_front, int $nid): ?string {
+    try {
+      $tabs = D7Context::quicktabsTabs($machine);
+    }
+    catch (\Exception) {
+      return NULL;
+    }
+    if (!$tabs) {
+      return NULL;
+    }
+    $plan = self::quicktabsPlan($tabs);
+    if ($plan['route'] === 'tabs') {
+      $out = '<div data-spike-tabs="1">';
+      foreach ($tabs as $t) {
+        $out .= '<div data-spike-tab="' . htmlspecialchars($t['label'], ENT_QUOTES) . '">' . $t['html'] . '</div>';
+      }
+      $this->report(sprintf('Quick Tabs (tabs-quicktabs ruling): %d text tabs became a Tabs block, same labels and order', count($tabs)));
+      return $out . '</div>';
+    }
+    $markers = [];
+    foreach ($tabs as $i => $t) {
+      if ($t['source'] === 'html') {
+        continue;
+      }
+      if ($t['source'] !== 'view') {
+        $this->report("Quick Tabs tab not carried over ({$t['detail']}): " . ($t['label'] ?: $machine));
+        continue;
+      }
+      $kind = NULL;
+      $filter = '';
+      try {
+        $kind = D7Context::listKindFor($t['view']);
+        $types = NULL;
+        // cie: a people view with no type filter, only a people-type field
+        // filter, lists the type that has that field.
+        if ($kind === NULL && !D7Context::viewDisplayTypes($t['view'])) {
+          $types = D7Context::viewFilterBundles($t['view']);
+          $map = \Drupal::state()->get('ys_migrate_spike.type_map', []);
+          // D7 accounts became profiles (spike_profiles).
+          $kind = $types && ($types === ['user'] || !array_diff(array_map(static fn($x) => $map[$x] ?? '', $types), ['profile'])) ? 'profiles' : NULL;
+        }
+        if ($kind === 'event_list') {
+          $filter = '@' . D7Context::eventPeriod($t['view']);
+        }
+        elseif ($kind === 'profiles') {
+          [$groups, $count] = D7Context::personViewGroups($t['view'], $types);
+          $tids = [];
+          foreach ($groups as $names) {
+            $ids = $names ? \Drupal::entityQuery('taxonomy_term')->accessCheck(FALSE)->condition('vid', 'affiliation')->condition('name', $names, 'IN')->execute() : [];
+            if ($ids) {
+              $tids[] = reset($ids);
+            }
+          }
+          $filter = implode('&', $tids) . ':' . ($count <= 3 ? 'list_item' : 'card');
+          // No published people, or a role with no YaleSites term (the list
+          // would show everyone): like an empty D7 list, it doesn't come over.
+          if (!$count || (array_filter($groups) && !$tids)) {
+            $this->report('Quick Tabs tab lists no published people that came over as profiles, not carried over: ' . ($t['label'] ?: $t['view']));
+            continue;
+          }
+        }
+      }
+      catch (\Exception) {
+      }
+      if (!$kind) {
+        $this->report('Quick Tabs tab shows a D7 list with no YaleSites list to match, not carried over: ' . ($t['label'] ?: $t['view']));
+        continue;
+      }
+      $markers[$i] = [$kind . '|' . $filter, '<p>[[spike:' . $kind . ':' . $filter . '|{{tab-heading}}' . ($kind === 'resources' || $is_front ? self::homepageListTail($is_front, $kind, $t['view'], $nid) : '') . ']]</p>'];
+    }
+    // Tabs that are the same YaleSites list (familyweekend's Friday, Saturday
+    // and Sunday are one event list split by date, which the View block
+    // can't do) become one list with no heading; the labels are reported.
+    $same = [];
+    foreach ($markers as $i => [$key]) {
+      $same[$key][] = $i;
+    }
+    $out = '';
+    $done = [];
+    foreach ($tabs as $i => $t) {
+      $label = htmlspecialchars($t['label'], ENT_NOQUOTES);
+      if ($t['source'] === 'html') {
+        $out .= ($label !== '' ? "<h2>$label</h2>" : '') . $t['html'];
+        continue;
+      }
+      if (!isset($markers[$i]) || isset($done[$markers[$i][0]])) {
+        continue;
+      }
+      [$key, $marker] = $markers[$i];
+      $done[$key] = TRUE;
+      if (count($same[$key]) > 1) {
+        $this->report(sprintf("Quick Tabs tabs %s show the same YaleSites list (it can't split them the way D7 did), so they became one list with no heading",
+          implode(', ', array_map(static fn($j) => '"' . $tabs[$j]['label'] . '"', $same[$key]))));
+      }
+      $out .= str_replace('{{tab-heading}}', count($same[$key]) > 1 ? '' : str_replace('|', '', $label), $marker);
+    }
+    $this->report(sprintf('Quick Tabs (tabs-quicktabs ruling): %d tabs became %d stacked list(s) under their tab labels%s', count($tabs), count($done), $plan['embeds'] ? ', with their text and embed tabs as headings plus content' : ''));
+    return $out;
+  }
+
+  /**
+   * Which way a Quick Tabs set goes: a Tabs block, or stacked lists.
+   *
+   * @param array[] $tabs
+   *   From D7Context::quicktabsTabs().
+   *
+   * @return array
+   *   route (tabs or lists), embeds (TRUE when a text tab holds an embed).
+   */
+  public static function quicktabsPlan(array $tabs): array {
+    // A YaleSites tab holds text: images and embeds take the list route.
+    $embed = static fn(string $html) => (bool) preg_match('#<(iframe|embed|object|script|form|video|audio|img)\b#i', $html);
+    $text = TRUE;
+    $embeds = FALSE;
+    foreach ($tabs as $t) {
+      if ($t['source'] !== 'html') {
+        $text = FALSE;
+        continue;
+      }
+      if ($embed((string) $t['html'])) {
+        $text = FALSE;
+        $embeds = TRUE;
+      }
+    }
+    return ['route' => $text ? 'tabs' : 'lists', 'embeds' => $embeds];
   }
 
   /**
@@ -3273,6 +3415,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $blocks[] = $this->placeholder($part['src']);
         break;
 
+      case 'tabs':
+        $items = [];
+        foreach ($part['items'] as $item) {
+          $text = $this->paragraph('text', ['field_text' => ['value' => $this->ensureDocuments($item['html']), 'format' => 'basic_html']]);
+          $items[] = $this->paragraph('tab', [
+            'field_heading' => ['value' => $item['heading'], 'format' => 'plain_text'],
+            'field_content' => [$text],
+          ]);
+        }
+        $blocks[] = $this->block('tabs', 'Tabs', ['field_tabs' => $items]);
+        break;
+
       case 'newsletter_form':
         $named = $part['service'] === 'signup' ? 'signup' : $part['service'] . ' signup';
         $this->report(self::newsletterReport($part['service'], $part['action']));
@@ -3503,6 +3657,21 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // unwrapping it printed raw CSS at the top of five pages.
     if (in_array($tag, ['style', 'link', 'meta'], TRUE)) {
       return [];
+    }
+    // Gap board (Michael, 2026-10-30, tabs-quicktabs): a Quick Tabs set of
+    // text tabs (quicktabsHtml) is one Tabs block, a tab per D7 tab.
+    if ($tag === 'div' && $node->hasAttribute('data-spike-tabs')) {
+      $items = [];
+      foreach ($node->childNodes as $tab) {
+        if ($tab instanceof \DOMElement && $tab->hasAttribute('data-spike-tab')) {
+          $html = '';
+          foreach (self::mergeText(self::walkChildren($tab, $dest_dir)) as $p) {
+            $html .= $p['type'] === 'text' ? $p['html'] : '';
+          }
+          $items[] = ['heading' => $tab->getAttribute('data-spike-tab'), 'html' => trim($html)];
+        }
+      }
+      return $items ? [['type' => 'tabs', 'items' => $items]] : [];
     }
     // Gap board (Michael, 2026-10-30, newsletter-embedded-forms): a signup
     // form pasted into the page leaves a placeholder; the owner rebuilds it
