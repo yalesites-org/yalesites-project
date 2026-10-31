@@ -930,6 +930,37 @@ final class D7Context {
     return 0;
   }
 
+  /**
+   * The title a D7 views block display shows when its block title is blank.
+   *
+   * Gap board (Michael, 2026-10-30, homepage-list-headings): D7 shows the
+   * view display's own title ("Lab News") over a block whose title is left
+   * blank; '' when the view has none.
+   */
+  public static function viewDisplayTitle(string $view_delta): string {
+    $view_delta = self::viewDelta($view_delta);
+    [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
+    $db = self::db();
+    if (!$db->schema()->tableExists('views_display')) {
+      return '';
+    }
+    $rows = $db->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
+      [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    $options = [];
+    foreach (['default', $display] as $id) {
+      $options[$id] = isset($rows[$id]) ? (@unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) ?: []) : [];
+    }
+    return self::displayTitle($options['default'], $options[$display]);
+  }
+
+  /**
+   * A views display's title: its own when it overrides one, else the default's.
+   */
+  public static function displayTitle(array $default, array $display): string {
+    $title = array_key_exists('title', $display) ? $display['title'] : ($default['title'] ?? '');
+    return trim(strip_tags(html_entity_decode((string) $title, ENT_QUOTES | ENT_HTML5)));
+  }
+
   public static function viewDisplayTypes(string $view_delta): array {
     $view_delta = self::viewDelta($view_delta);
     [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];

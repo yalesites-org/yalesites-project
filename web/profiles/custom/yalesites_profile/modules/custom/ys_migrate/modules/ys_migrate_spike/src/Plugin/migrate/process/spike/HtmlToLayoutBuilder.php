@@ -2511,6 +2511,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       if ($kind) {
         $placed[$kind] = TRUE;
         $title = trim((string) $b->title);
+        // Gap board (Michael, 2026-10-30, homepage-list-headings): a homepage
+        // news or events list keeps the heading D7 showed over it, which for a
+        // blank block title is the view's own title. Never invented.
+        if ($is_front && in_array($kind, ['post_list', 'event_list'], TRUE)) {
+          $view_title = '';
+          try {
+            $view_title = $title === '' ? D7Context::viewDisplayTitle((string) $b->delta) : '';
+          }
+          catch (\Exception) {
+          }
+          $title = self::listHeading($title, $view_title);
+        }
         $markers[$b->side ?? ($b->region === 'content' || in_array($b->region, D7Context::BELOW_REGIONS, TRUE) ? 'below' : 'above')][]
           = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:' . $kind . ':'
           // Day round 13 (directedstudies): the D7 list's own date filter
@@ -2644,6 +2656,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $this->report('D7 inline block token not carried over: ' . trim(strip_tags($all)));
       return '';
     }, $html) ?? $html;
+  }
+
+  /**
+   * The heading D7 shows over a views block: its block title, '<none>' for
+   * none, or the view's own title when the block title is blank.
+   */
+  public static function listHeading(string $block_title, string $view_title): string {
+    $block_title = trim($block_title);
+    if ($block_title === '<none>') {
+      return '<none>';
+    }
+    return $block_title !== '' ? $block_title : trim($view_title);
   }
 
   /**
