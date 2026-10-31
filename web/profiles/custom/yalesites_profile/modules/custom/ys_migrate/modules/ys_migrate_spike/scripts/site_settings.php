@@ -644,7 +644,9 @@ if ($phase === 'post') {
         $body = preg_replace('#<!--\s*Begin\s+Mail\s*Chimp.*?End\s+mc_embed_signup\s*-->#is', '', $body);
         $body = preg_replace('#<form\b.*?</form>#is', '', $body);
         $body = preg_replace('#<(h[1-6]|p|strong)\b[^>]*>[^<]*\b(subscribe|sign up|updates by e-?mail|newsletter|mailing list)\b[^<]*</\1>\s*(<div[^>]*>\s*</div>\s*)*$#is', '', trim($body));
-        $out['notes'][] = 'Soft blocker: D7 footer had a newsletter signup form (posts to ' . (parse_url($fm[1], PHP_URL_HOST) ?: $fm[1]) . '); forms can\'t come over, so it was left out. A person decides (an outside signup link, or drop it).';
+        // Gap board (Michael, 2026-10-30, newsletter-embedded-forms): the
+        // owner rebuilds it as a Microsoft Form.
+        $out['notes'][] = 'Soft blocker: D7 footer had a newsletter signup form (posts to ' . (parse_url(str_starts_with($fm[1], '//') ? 'https:' . $fm[1] : $fm[1], PHP_URL_HOST) ?: $fm[1]) . '); forms can\'t come over and the footer can\'t hold one, so it was left out. Rebuild it as a Microsoft Form on a page (Embed block) and link to that page from the footer (newsletter-embedded-forms ruling).';
       }
       $title = $b->title !== '<none>' ? trim((string) $b->title) : '';
       $doc = new \DOMDocument();

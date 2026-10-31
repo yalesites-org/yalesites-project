@@ -95,12 +95,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Blocks the column layouts accept (page allow-lists); others are downgraded.
    */
-  private const COLUMN_SAFE = ['text', 'image', 'embed', 'video', 'divider', 'unsupported', 'embed_unsupported', 'link_grid'];
+  private const COLUMN_SAFE = ['text', 'image', 'embed', 'video', 'divider', 'unsupported', 'embed_unsupported', 'link_grid', 'newsletter_form'];
 
   /**
    * Parts the 70/30 section's content region accepts (page allow-list).
    */
-  private const TWO_COLUMN_SAFE = ['text', 'image', 'embed', 'video', 'divider', 'unsupported', 'embed_unsupported', 'gallery', 'accordion', 'quote', 'link_grid', 'list'];
+  private const TWO_COLUMN_SAFE = ['text', 'image', 'embed', 'video', 'divider', 'unsupported', 'embed_unsupported', 'gallery', 'accordion', 'quote', 'link_grid', 'list', 'newsletter_form'];
 
   /**
    * Blocks a 70/30 sidebar accepts (page allow-list); others are reported.
@@ -3164,6 +3164,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $blocks[] = $this->placeholder($part['src']);
         break;
 
+      case 'newsletter_form':
+        $named = $part['service'] === 'signup' ? 'signup' : $part['service'] . ' signup';
+        $this->report(self::newsletterReport($part['service'], $part['action']));
+        $blocks[] = $this->textBlock('<p><strong>Signup form to rebuild:</strong> this ' . htmlspecialchars($named, ENT_NOQUOTES)
+          . " form couldn't come over. Rebuild it as a Microsoft Form and add it here with an Embed block.</p>");
+        break;
+
       case 'unsupported':
         if (in_array($part['tag'], ['video', 'audio'], TRUE)) {
           // Queue ruling: the owner re-hosts self-hosted video on YouTube or
@@ -3387,6 +3394,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // unwrapping it printed raw CSS at the top of five pages.
     if (in_array($tag, ['style', 'link', 'meta'], TRUE)) {
       return [];
+    }
+    // Gap board (Michael, 2026-10-30, newsletter-embedded-forms): a signup
+    // form pasted into the page leaves a placeholder; the owner rebuilds it
+    // as a Microsoft Form.
+    if ($tag === 'form' && ($service = self::newsletterService($node))) {
+      return [['type' => 'newsletter_form', 'service' => $service, 'action' => trim((string) $node->getAttribute('action'))]];
     }
     if (in_array($tag, self::UNSUPPORTED_TAGS, TRUE)) {
       return [[
@@ -4990,6 +5003,39 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   private function textBlock(string $html): BlockContentInterface {
     $this->noteContextPatterns($html);
     return $this->block('text', 'Text', ['field_text' => ['value' => $html, 'format' => 'basic_html']]);
+  }
+
+  /**
+   * The mailing tool a pasted signup form posts to, or NULL for other forms.
+   *
+   * Gap board (Michael, 2026-10-30, newsletter-embedded-forms): Mailchimp
+   * (fore, iedl), Constant Contact (ypps), Mailman (archaeology) and Yale's
+   * own subscribe forms (frankeprogram). Search forms and D7 webforms are
+   * not signup forms.
+   */
+  public static function newsletterService(\DOMElement $form): ?string {
+    $action = (string) $form->getAttribute('action');
+    $id = $form->getAttribute('id') . ' ' . $form->getAttribute('class') . ' ' . $form->getAttribute('name');
+    if (preg_match('/search|webform/i', $id)) {
+      return NULL;
+    }
+    $all = $action . ' ' . $id;
+    return match (TRUE) {
+      (bool) preg_match('/list-manage\.com|mailchimp|mc-embedded|mc_embed/i', $all) => 'Mailchimp',
+      (bool) preg_match('/constantcontact|constant-contact|ctctcdn|\bctct/i', $all) => 'Constant Contact',
+      (bool) preg_match('#/mailman/#i', $action) => 'Mailman',
+      (bool) preg_match('/subscribe|sign-?up|newsletter|mailing-?list|listserv/i', $all) => 'signup',
+      default => NULL,
+    };
+  }
+
+  /**
+   * The report line for a pasted signup form (handoff: "Newsletter signup form").
+   */
+  public static function newsletterReport(string $service, string $action = ''): string {
+    $host = (string) (parse_url(str_starts_with($action, '//') ? 'https:' . $action : $action, PHP_URL_HOST) ?: '');
+    return 'Newsletter signup form (' . ($service === 'signup' ? 'signup form' : $service) . ($host !== '' ? ", posts to $host" : '')
+      . ") pasted into the page couldn't come over (newsletter-embedded-forms ruling): a placeholder marks the spot; rebuild it as a Microsoft Form and embed it there";
   }
 
   /**
