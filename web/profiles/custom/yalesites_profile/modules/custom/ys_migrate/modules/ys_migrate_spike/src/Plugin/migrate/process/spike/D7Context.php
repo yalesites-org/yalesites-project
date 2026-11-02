@@ -1057,6 +1057,44 @@ final class D7Context {
     return $db->query("SELECT DISTINCT bundle FROM {field_config_instance} WHERE entity_type = :e AND deleted = 0 AND field_name IN (:f[])", [':e' => $entity, ':f[]' => $fields])->fetchCol();
   }
 
+  /**
+   * The field value filters of a D7 views display: [field, column, values].
+   *
+   * Batch-3 hub feedback (2026-11-01, Environmental Humanities /grant-news
+   * and /publications): D7 listed only the news with "Type" set to "Public
+   * Humanities Grant" (or "Publications"), but the YaleSites View listed
+   * every post. A display's own filters replace the default display's.
+   * Only "is one of" filters on a field count (not type, status or "is not").
+   *
+   * @param array $default
+   *   The default display's options.
+   * @param array $display
+   *   The page display's options.
+   *
+   * @return array[]
+   *   Each ['field' => 'field_type', 'column' => 'value' or 'tid',
+   *   'values' => string[]].
+   */
+  public static function viewFieldFilters(array $default, array $display): array {
+    $filters = isset($display['filters']) ? (array) $display['filters'] : (array) ($default['filters'] ?? []);
+    $out = [];
+    foreach ($filters as $f) {
+      if (!preg_match('/^(field_[a-z0-9_]+)_(value|tid)$/', (string) ($f['field'] ?? ''), $m)) {
+        continue;
+      }
+      if (!in_array((string) ($f['operator'] ?? 'or'), ['or', 'in', '='], TRUE) || !empty($f['exposed'])) {
+        continue;
+      }
+      $value = $f['value'] ?? NULL;
+      $values = is_array($value) ? array_keys(array_filter($value, static fn($v) => $v !== 0 && $v !== '0' && $v !== '')) : ((string) $value !== '' ? [$value] : []);
+      $values = array_values(array_map('strval', $values));
+      if ($values) {
+        $out[] = ['field' => $m[1], 'column' => $m[2], 'values' => $values];
+      }
+    }
+    return $out;
+  }
+
   public static function viewDisplayTypes(string $view_delta): array {
     $view_delta = self::viewDelta($view_delta);
     [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];

@@ -3,6 +3,7 @@
 namespace Drupal\Tests\ys_migrate_spike\Unit;
 
 use Drupal\Tests\UnitTestCase;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 
 /**
@@ -50,6 +51,44 @@ class BatchThreeHubFixesTest extends UnitTestCase {
     $this->assertStringContainsString('<a href="https://twitter.com/x">', $out);
     $this->assertStringContainsString('<a href="/b.pdf">Words</a>', $out);
     $this->assertNotContains('Link with no words unwrapped (it showed a stray link or file icon)', HtmlToLayoutBuilder::splitNotes());
+  }
+
+  /**
+   * Environmental Humanities /grant-news and /publications: field filters.
+   *
+   * The display options as stored (yalesite900, views grant_news and news):
+   * grant_news-page inherits the default's "Type is Public Humanities Grant"
+   * filter; news-page_1 (/publications) overrides it with "Publications".
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::viewFieldFilters
+   */
+  public function testViewFieldFiltersFollowTheDisplay(): void {
+    $grant_default = ['filters' => [
+      'status' => ['field' => 'status', 'table' => 'node', 'value' => 1],
+      'type' => ['field' => 'type', 'table' => 'node', 'operator' => 'in', 'value' => ['news' => 'news']],
+      'field_type_value' => ['field' => 'field_type_value', 'table' => 'field_data_field_type', 'operator' => 'or', 'value' => ['Public Humanities Grant' => 'Public Humanities Grant']],
+    ]];
+    $this->assertSame([['field' => 'field_type', 'column' => 'value', 'values' => ['Public Humanities Grant']]],
+      D7Context::viewFieldFilters($grant_default, ['path' => 'grant-news']));
+
+    $news_default = ['filters' => [
+      'type' => ['field' => 'type', 'table' => 'node', 'value' => ['news' => 'news']],
+      'status' => ['field' => 'status', 'table' => 'node', 'value' => '1'],
+    ]];
+    $this->assertSame([], D7Context::viewFieldFilters($news_default, ['path' => 'news']));
+    $publications = ['path' => 'publications', 'filters' => $news_default['filters'] + [
+      'field_type_value' => ['field' => 'field_type_value', 'table' => 'field_data_field_type', 'operator' => 'or', 'value' => ['Publications' => 'Publications']],
+    ]];
+    $this->assertSame([['field' => 'field_type', 'column' => 'value', 'values' => ['Publications']]],
+      D7Context::viewFieldFilters($news_default, $publications));
+
+    // A term filter keeps its term IDs; "is not" and exposed filters don't
+    // limit the list.
+    $this->assertSame([['field' => 'field_topic', 'column' => 'tid', 'values' => ['12', '14']]], D7Context::viewFieldFilters([], ['filters' => [
+      ['field' => 'field_topic_tid', 'operator' => 'or', 'value' => [12 => 12, 14 => 14]],
+      ['field' => 'field_type_value', 'operator' => 'not', 'value' => ['Events' => 'Events']],
+      ['field' => 'field_region_tid', 'operator' => 'or', 'exposed' => TRUE, 'value' => [3 => 3]],
+    ]]));
   }
 
 }
