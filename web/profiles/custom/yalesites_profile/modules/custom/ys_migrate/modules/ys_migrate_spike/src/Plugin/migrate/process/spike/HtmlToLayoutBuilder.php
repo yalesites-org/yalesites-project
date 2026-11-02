@@ -2682,7 +2682,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $types = D7Context::viewFilterBundles($t['view']);
           $map = \Drupal::state()->get('ys_migrate_spike.type_map', []);
           // D7 accounts became profiles (spike_profiles).
-          $kind = $types && ($types === ['user'] || !array_diff(array_map(static fn($x) => $map[$x] ?? '', $types), ['profile'])) ? 'profiles' : NULL;
+          $kind = D7Context::listsPeople($types, $map) ? 'profiles' : NULL;
         }
         if ($kind === 'event_list') {
           $filter = '@' . D7Context::eventPeriod($t['view']);
