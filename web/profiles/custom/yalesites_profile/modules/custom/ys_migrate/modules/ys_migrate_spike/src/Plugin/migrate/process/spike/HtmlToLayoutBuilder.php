@@ -3538,6 +3538,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     self::divParagraphs($doc, $root);
     self::numberedParagraphs($doc, $root);
     self::invertedCapsHeaders($root);
+    self::emptyLinks($root);
     self::proseSubSup($root);
     self::listItemParagraphs($root);
     self::nameLinesToList($doc, $root);
@@ -4756,6 +4757,42 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * nAME" showed as capitals on D7, whose theme uppercased table headers.
    * YaleSites shows the text as typed.
    */
+  /**
+   * Unwraps links with no words or image in them (their spaces are kept).
+   *
+   * Batch-3 hub feedback (2026-11-01, Environmental Humanities archived
+   * courses): D7 had a link around a lone &nbsp; right after a link to
+   * another file. YaleSites adds a file icon to every file link, so the
+   * empty one showed a second download icon beside the first. A link with
+   * no text reads as nothing to a screen reader either. Named anchors (no
+   * href) stay.
+   */
+  private static function emptyLinks(\DOMElement $root): void {
+    foreach (iterator_to_array($root->getElementsByTagName('a')) as $a) {
+      if (trim((string) $a->getAttribute('href')) === ''
+        || preg_replace('/[\s\x{a0}\x{200b}]+/u', '', $a->textContent) !== ''
+        || $a->getElementsByTagName('img')->length || $a->getElementsByTagName('svg')->length
+        || $a->getElementsByTagName('picture')->length || $a->getElementsByTagName('drupal-media')->length) {
+        continue;
+      }
+      // Only spaces in plain inline wrappers: an icon-font element (<i
+      // class="fa ...">) is a link's visible face, so it stays.
+      foreach ($a->getElementsByTagName('*') as $el) {
+        if (!in_array($el->nodeName, ['span', 'strong', 'em', 'b', 'u', 'font', 'br'], TRUE) || $el->getAttribute('class') !== '') {
+          continue 2;
+        }
+      }
+      $parent = $a->parentNode;
+      while ($a->firstChild) {
+        $parent->insertBefore($a->firstChild, $a);
+      }
+      $parent->removeChild($a);
+      // One text node again, as if the link had never been there.
+      $parent->normalize();
+      self::$splitNotes[] = 'Link with no words unwrapped (it showed a stray link or file icon)';
+    }
+  }
+
   private static function invertedCapsHeaders(\DOMElement $root): void {
     foreach ($root->getElementsByTagName('th') as $th) {
       $xpath = new \DOMXPath($th->ownerDocument);
