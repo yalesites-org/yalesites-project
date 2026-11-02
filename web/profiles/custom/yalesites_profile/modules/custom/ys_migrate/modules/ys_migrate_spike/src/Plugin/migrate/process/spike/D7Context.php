@@ -870,14 +870,16 @@ final class D7Context {
     if ($kind === NULL) {
       // Hub feedback (2026-10-27, Title IX): a view of a person type that
       // became profiles is a profile list, whatever the view is called.
+      // Batch-3 hub (2026-11-01, Global Justice /people): a view with no type
+      // filter, only "People type is Director", lists the type that has that
+      // field, or D7 accounts; those became profiles too.
       try {
-        $types = self::viewDisplayTypes($view_delta);
+        $types = self::viewDisplayTypes($view_delta) ?: self::viewFilterBundles($view_delta);
       }
       catch (\Exception) {
         return NULL;
       }
-      $map = \Drupal::state()->get('ys_migrate_spike.type_map', []);
-      return $types && !array_diff(array_map(static fn($t) => $map[$t] ?? '', $types), ['profile']) ? 'profiles' : NULL;
+      return self::listsPeople($types, \Drupal::state()->get('ys_migrate_spike.type_map', [])) ? 'profiles' : NULL;
     }
     try {
       $types = self::viewDisplayTypes($view_delta);
@@ -926,10 +928,13 @@ final class D7Context {
     $names = [];
     // Gap board (tabs-quicktabs, cie): a view of D7 user accounts (people
     // type as a user field) counts accounts; those became profiles.
+    // Batch-3 hub (Global Justice /people): with no type filter, the type
+    // holding the filtered field (or D7 accounts) is what the view lists.
+    $types ??= self::viewDisplayTypes($view_delta) ?: self::viewFilterBundles($view_delta);
     $users = $types === ['user'];
     $query = $users
       ? $db->select('users', 'n')->condition('n.status', 1)->condition('n.uid', 0, '>')
-      : $db->select('node', 'n')->condition('n.status', 1)->condition('n.type', ($types ?? self::viewDisplayTypes($view_delta)) ?: ['-'], 'IN');
+      : $db->select('node', 'n')->condition('n.status', 1)->condition('n.type', $types ?: ['-'], 'IN');
     foreach ($filters as $f) {
       $field = preg_replace('/_(tid|value)$/', '', (string) ($f['field'] ?? ''));
       if (!str_starts_with($field, 'field_') || !is_array($f['value'] ?? NULL) || !$f['value']) {
@@ -1034,20 +1039,11 @@ final class D7Context {
     $db = self::db();
     $rows = $db->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
       [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
-    $filters = [];
+    $options = [];
     foreach (['default', $display] as $id) {
-      $o = isset($rows[$id]) ? (@unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) ?: []) : [];
-      if (isset($o['filters'])) {
-        $filters = $o['filters'];
-      }
+      $options[$id] = isset($rows[$id]) ? (@unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) ?: []) : [];
     }
-    $fields = [];
-    foreach ($filters as $f) {
-      $field = preg_replace('/_(tid|value)$/', '', (string) ($f['field'] ?? ''));
-      if (str_starts_with($field, 'field_')) {
-        $fields[] = $field;
-      }
-    }
+    $fields = self::filterFields($options['default'], $options[$display] ?? []);
     if (!$fields) {
       return [];
     }
@@ -1055,6 +1051,41 @@ final class D7Context {
     $base = (string) $db->query('SELECT base_table FROM {views_view} WHERE name = :v', [':v' => $view])->fetchField();
     $entity = $base === 'users' ? 'user' : 'node';
     return $db->query("SELECT DISTINCT bundle FROM {field_config_instance} WHERE entity_type = :e AND deleted = 0 AND field_name IN (:f[])", [':e' => $entity, ':f[]' => $fields])->fetchCol();
+  }
+
+  /**
+   * The fields a D7 views display filters on (its own filters, else the
+   * default display's), without their _value or _tid column.
+   *
+   * @return string[]
+   *   Field names, e.g. ['field_people_type'].
+   */
+  public static function filterFields(array $default, array $display): array {
+    $filters = isset($display['filters']) ? (array) $display['filters'] : (array) ($default['filters'] ?? []);
+    $fields = [];
+    foreach ($filters as $f) {
+      $field = preg_replace('/_(tid|value)$/', '', (string) ($f['field'] ?? ''));
+      if (str_starts_with($field, 'field_')) {
+        $fields[] = $field;
+      }
+    }
+    return array_values(array_unique($fields));
+  }
+
+  /**
+   * Whether a D7 view of these types lists people that became profiles.
+   *
+   * @param string[] $types
+   *   The view's node types, or ['user'] for a view of D7 accounts.
+   * @param array<string, string> $map
+   *   D7 type => YaleSites type (the ys_migrate_spike.type_map state).
+   */
+  public static function listsPeople(array $types, array $map): bool {
+    if (!$types) {
+      return FALSE;
+    }
+    // D7 accounts with a people type became profiles (spike_profiles).
+    return $types === ['user'] || !array_diff(array_map(static fn($t) => $map[$t] ?? '', $types), ['profile']);
   }
 
   /**
