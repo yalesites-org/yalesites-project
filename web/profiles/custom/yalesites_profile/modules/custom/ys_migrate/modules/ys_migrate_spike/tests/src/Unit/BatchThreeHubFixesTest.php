@@ -128,4 +128,24 @@ class BatchThreeHubFixesTest extends UnitTestCase {
     $this->assertFalse(D7Context::listsPeople([], $map));
   }
 
+  /**
+   * Global Justice homepage: the slide link "www.academicsstand.org".
+   *
+   * D7 stored the first slide's link without a scheme (yalesite66,
+   * rotating_feature). The Grand Hero already added one; the Image Banner
+   * caption wrote it as is, a link to /www.academicsstand.org.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::slideLink
+   */
+  public function testSlideLinkWithNoSchemeIsAnOutsideLink(): void {
+    $this->assertSame('http://www.academicsstand.org', HtmlToLayoutBuilder::slideLink(' www.academicsstand.org '));
+    $this->assertSame('http://bit.ly/x', HtmlToLayoutBuilder::slideLink('bit.ly/x'));
+    $this->assertSame('https://globaljustice.yale.edu/', HtmlToLayoutBuilder::slideLink('https://globaljustice.yale.edu/'));
+    $this->assertSame('/people', HtmlToLayoutBuilder::slideLink('/people'));
+    $this->assertSame('', HtmlToLayoutBuilder::slideLink(''));
+    $plan = HtmlToLayoutBuilder::slideBlock(['title' => 'Image 1', 'caption' => 'Academics Stand Against Poverty: mobilizing the resources and capabilities of academics to accelerate the end of poverty.', 'link' => 'www.academicsstand.org', 'link_text' => '']);
+    $this->assertSame('grand_hero', $plan['type']);
+    $this->assertSame('http://www.academicsstand.org', $plan['link']);
+  }
+
 }
