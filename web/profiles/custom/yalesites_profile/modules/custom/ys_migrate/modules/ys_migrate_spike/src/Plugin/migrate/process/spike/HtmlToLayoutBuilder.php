@@ -3046,7 +3046,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $caption = self::trimSpace(html_entity_decode(strip_tags((string) ($slide['caption'] ?? '')), ENT_QUOTES | ENT_HTML5));
     if ($caption !== '') {
       $caption = htmlspecialchars($caption, ENT_NOQUOTES);
-      $text = $slide['link'] ? '<p><a href="' . htmlspecialchars((string) $slide['link'], ENT_QUOTES) . "\">$caption</a></p>" : "<p>$caption</p>";
+      $link = self::slideLink((string) ($slide['link'] ?? ''));
+      $text = $link !== '' ? '<p><a href="' . htmlspecialchars($link, ENT_QUOTES) . "\">$caption</a></p>" : "<p>$caption</p>";
       $fields['field_text'] = ['value' => $text, 'format' => 'basic_html'];
     }
     return $this->block('image_banner', 'Image Banner', $fields);
@@ -3091,11 +3092,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $words = static fn(string $s) => $s === '' ? 0 : count(preg_split('/\s+/u', $s));
     $title = $clean($slide['title'] ?? '');
     $text = $clean($slide['caption'] ?? '');
-    $link = trim((string) ($slide['link'] ?? ''));
-    // D7's link field took "www.example.org" and "bit.ly/x" as outside links.
-    if ($link !== '' && !preg_match('#^([a-z][a-z0-9+.-]*:|/|\#)#i', $link) && preg_match('#^[a-z0-9-]+(\.[a-z0-9-]+)+(/|$)#i', $link)) {
-      $link = 'http://' . $link;
-    }
+    $link = self::slideLink((string) ($slide['link'] ?? ''));
     $link_text = $clean($slide['link_text'] ?? '');
     if (preg_match('/^(image|slide|photo|picture|banner|feature(\s+image)?|slideshow|rotating\s+feature)\s*#?\s*\d*$/i', $title) || preg_match('/\.(jpe?g|png|gif|webp)$/i', $title) || $title === $text) {
       $title = '';
@@ -3127,6 +3124,21 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     };
     return ['type' => 'grand_hero', 'heading' => $title !== '' ? $title : $text, 'text' => $title !== '' ? $text : '',
       'link' => $link, 'link_text' => $link !== '' ? ($link_text ?: 'Read more') : '', 'reason' => $reason];
+  }
+
+  /**
+   * A D7 slide link as an href.
+   *
+   * D7's link field took "www.example.org" and "bit.ly/x" as outside links.
+   * Batch-3 hub (2026-11-01, Global Justice homepage): written as is, the
+   * Image Banner caption linked to /www.academicsstand.org on the new site.
+   */
+  public static function slideLink(string $link): string {
+    $link = trim($link);
+    if ($link !== '' && !preg_match('#^([a-z][a-z0-9+.-]*:|/|\#)#i', $link) && preg_match('#^[a-z0-9-]+(\.[a-z0-9-]+)+(/|$)#i', $link)) {
+      $link = 'http://' . $link;
+    }
+    return $link;
   }
 
   /**
