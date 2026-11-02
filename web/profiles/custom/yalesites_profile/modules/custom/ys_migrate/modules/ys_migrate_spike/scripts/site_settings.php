@@ -1129,6 +1129,68 @@ if ($phase === 'post') {
         }
       }
     }
+    // Batch-3 hub feedback (2026-11-01, Environmental Humanities): a D7 news
+    // page filtered on a field ("Type" is "Public Humanities Grant") listed
+    // only those news. The posts with those values get post categories of
+    // the same names (as the term-menu-links ruling does for topics) and
+    // the View lists only those categories.
+    $category_note = '';
+    if ($filter === '' && $kind === 'post_list' && $row->display_options !== '') {
+      $default_opts = @unserialize((string) $d7->query("SELECT d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id = 'default'",
+        [':v' => $row->name])->fetchField(), ['allowed_classes' => FALSE]) ?: [];
+      $field_filters = D7Context::viewFieldFilters($default_opts, $row_opts);
+      // Several fields are all required ('&'), which the View can only say
+      // when each has one value; otherwise the first field alone.
+      if (count($field_filters) > 1 && array_filter($field_filters, static fn($ff) => count($ff['values']) > 1)) {
+        $field_filters = array_slice($field_filters, 0, 1);
+      }
+      $groups = [];
+      $names = [];
+      $tagged = 0;
+      $terms = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+      foreach ($field_filters as $ff) {
+        $table = "field_data_{$ff['field']}";
+        $col = "{$ff['field']}_{$ff['column']}";
+        if (!$d7->schema()->tableExists($table) || !$d7->schema()->fieldExists($table, $col)) {
+          continue;
+        }
+        $group = [];
+        foreach ($ff['values'] as $value) {
+          $name = $ff['column'] === 'tid'
+            ? (string) ($d7->query('SELECT name FROM {taxonomy_term_data} WHERE tid = :t', [':t' => (int) $value])->fetchField() ?: '')
+            : $value;
+          $name = mb_substr(trim(strip_tags(html_entity_decode($name))), 0, 255);
+          if ($name === '') {
+            continue;
+          }
+          $found = $terms->loadByProperties(['vid' => 'post_category', 'name' => $name]);
+          $term = $found ? reset($found) : $terms->create(['vid' => 'post_category', 'name' => $name]);
+          $term->isNew() && $term->save();
+          $tid = (int) $term->id();
+          foreach ($d7->query("SELECT DISTINCT entity_id FROM {{$table}} WHERE entity_type = 'node' AND deleted = 0 AND $col = :v", [':v' => $value])->fetchCol() as $d7_nid) {
+            $post = ($pid = $lookup('migrate_map_spike_posts', $d7_nid)) ? $nodes->load($pid) : NULL;
+            if (!$post || $post->bundle() !== 'post') {
+              continue;
+            }
+            $have = array_map('intval', array_column($post->get('field_category')->getValue(), 'target_id'));
+            if (!in_array($tid, $have, TRUE)) {
+              $post->set('field_category', array_map(static fn($t) => ['target_id' => $t], array_merge($have, [$tid])));
+              $post->save();
+              $tagged++;
+            }
+          }
+          $group[] = $tid;
+          $names[] = $name;
+        }
+        if ($group) {
+          $groups[] = $group;
+        }
+      }
+      if ($groups) {
+        $filter = count($groups) > 1 ? implode('&', array_merge(...$groups)) : implode(',', $groups[0]);
+        $category_note = ', post categories ' . implode(', ', array_map(static fn($n) => "\"$n\"", $names)) . " as on D7 ($tagged post(s) tagged)";
+      }
+    }
     $params = HtmlToLayoutBuilder::viewParams($kind, $filter, '', $kind === 'event_list' ? D7Context::eventPeriod("{$row->name}-{$row->id}") : '');
     // Night-calls board (2026-10-25): a listing whose D7 menu item had topic
     // links under it gets the Category filter in their place.
@@ -1181,7 +1243,7 @@ if ($phase === 'post') {
     $link->set('link', ['uri' => 'entity:node/' . $page->id()] + ($link->get('link')->first()?->getValue() ?? []));
     $link->save();
     $view_pages++;
-    $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 Views page /$path: a YaleSites page there now holds a View block ($kind" . ($filter !== '' ? ", affiliation {$filter}" : '') . ($with_topics ? ', with a Category filter for its topics' : '') . ').';
+    $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 Views page /$path: a YaleSites page there now holds a View block ($kind" . ($category_note !== '' ? $category_note : ($filter !== '' ? ", affiliation {$filter}" : '')) . ($with_topics ? ', with a Category filter for its topics' : '') . ').';
     if ($calendar) {
       $out['notes'][] = "Calendar landing page /$path (calendar-landing-pages ruling): upcoming events, soonest first, then \"Past events\", newest first, 5 per page with a pager.";
     }
