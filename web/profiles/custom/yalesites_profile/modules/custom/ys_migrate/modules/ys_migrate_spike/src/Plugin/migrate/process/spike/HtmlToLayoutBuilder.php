@@ -2222,6 +2222,137 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * A footer's contact, short: one address, one phone, one email.
+   *
+   * Batch-3 calls board (Michael, 2026-11-02, footer-short-contact): the
+   * footer carries an address, a phone and one email, nothing else. Lines the
+   * YaleSites footer already shows (Accessibility at Yale, privacy policy,
+   * copyright) go. Text that is already short (200 characters or fewer, one
+   * email at most, one address at most) keeps its lines. Longer text is cut
+   * to its street address (else its postal one), its first phone that isn't
+   * a fax, and one email: the first that isn't a person's (no dot, dash or
+   * underscore before the @), else the only one. Replaces footerSplit() and
+   * footerTrim().
+   *
+   * @param string[] $texts
+   *   The footer texts, in order.
+   *
+   * @return array
+   *   'text': the short contact HTML ('' for none). 'roster': the footer text
+   *   without the platform lines when it named two or more people's emails
+   *   (for a Contact page), else ''. 'notes': what was left out.
+   */
+  public static function footerShortContact(array $texts): array {
+    $clean = static fn(string $h): string => self::trimSpace(preg_replace('/[\s\x{00a0}]+/u', ' ', html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5)));
+    $dupe = '/accessibility at yale|privacy policy|copyright|\x{00a9}|all rights reserved/iu';
+    $sep = '/\s*(?:\||&middot;|&bull;|\x{00b7}|\x{2022})\s*/u';
+    $zip = '/\b(?:[A-Z]{2}|Connecticut)\.?,?\s+\d{5}(?:-\d{4})?\b/i';
+    $street = '/^\d+[\p{L}]?\s+[\p{L} .\']+\b(?:st(?:reet)?|ave(?:nue)?|road|rd|walk|place|pl|drive|dr|way|lane|ln|blvd|boulevard|court|ct)\.?$/iu';
+    $building = '/\b(?:hall|lab(?:oratory)?|building|center|centre|house|room|suite|floor|library)\b/i';
+    $phone = '/\(?(?<!\d)\d{3}\)?[-.\s)]*\d{3}[-.\s]\d{4}(?!\d)/';
+    $email = '/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/';
+    $label = '/^[\p{L} ()]{1,40}:\s*/u';
+
+    // Every line of every text (<br> and block ends split lines).
+    $lines = [];
+    $emails = [];
+    foreach ($texts as $html) {
+      preg_match_all('#mailto:([^"\'?]+)#i', $html, $m);
+      $emails = array_merge($emails, array_map('strtolower', array_map('rawurldecode', $m[1])));
+      foreach (preg_split('#<br\s*/?>|</?(?:p|div|h[1-6]|li|ul|ol|tr|td|table|tbody)\b[^>]*>#i', $html) as $raw) {
+        $plain = $clean($raw);
+        if ($plain !== '' && !preg_match($dupe, $plain)) {
+          $lines[] = ['raw' => trim(strip_tags($raw, '<a><strong><em><b><i>')), 'plain' => $plain];
+        }
+      }
+    }
+    $dropped_dupes = count($lines) < count(array_filter(array_map($clean, preg_split('#<br\s*/?>|</?(?:p|div|h[1-6]|li)\b[^>]*>#i', implode("\n", $texts)))));
+    foreach ($lines as $l) {
+      preg_match_all($email, $l['plain'], $m);
+      $emails = array_merge($emails, array_map('strtolower', $m[0]));
+    }
+    $emails = array_values(array_unique($emails));
+    $person = array_values(array_filter($emails, static fn($e) => preg_match('/[._-]/', strstr($e, '@', TRUE))));
+    $notes = $dropped_dupes ? ['Footer text: left out the accessibility, privacy and copyright lines the YaleSites footer already shows.'] : [];
+
+    // Addresses: a ZIP segment, or a street line, with the street and
+    // building lines just before it.
+    $segs = [];
+    foreach ($lines as $l) {
+      foreach (preg_split($sep, $l['plain']) as $s) {
+        if (trim($s) !== '') {
+          $segs[] = trim($s);
+        }
+      }
+    }
+    $addresses = [];
+    $used = [];
+    foreach ($segs as $i => $s) {
+      $bare = preg_replace($label, '', $s);
+      if (isset($used[$i]) || !(preg_match($zip, $bare) || preg_match($street, $bare)) || preg_match($email, $s)) {
+        continue;
+      }
+      $parts = [$bare];
+      for ($j = $i - 1; $j >= 0 && $i - $j <= 3; $j--) {
+        $prev = $segs[$j];
+        if (str_ends_with($prev, ':') || preg_match($email, $prev) || preg_match($phone, $prev) || isset($used[$j])
+          || !(preg_match('/\d/', $prev) || preg_match($building, $prev))) {
+          break;
+        }
+        array_unshift($parts, preg_replace($label, '', $prev));
+        $used[$j] = TRUE;
+      }
+      // "New Haven, CT 06511" right after its own street line: one address.
+      if ($addresses && !preg_match('/\d/', preg_replace($zip, '', $bare)) && $i > 0 && end($addresses)['end'] === $i - 1) {
+        $last = array_pop($addresses);
+        $parts = array_merge($last['parts'], [$bare]);
+      }
+      $used[$i] = TRUE;
+      $phone_in = preg_match($phone, preg_replace($zip, '', $bare));
+      $addresses[] = ['parts' => $phone_in ? array_slice($parts, 0, -1) : $parts, 'end' => $i];
+    }
+    $addresses = array_values(array_filter($addresses, static fn($a) => $a['parts'] !== []));
+
+    $plain_all = implode(' ', array_column($lines, 'plain'));
+    if ($lines && mb_strlen($plain_all) <= 200 && count($emails) <= 1 && count($addresses) <= 1) {
+      return ['text' => '<p>' . implode('<br />', array_column($lines, 'raw')) . '</p>', 'roster' => '', 'notes' => $notes];
+    }
+    if (!$lines) {
+      return ['text' => '', 'roster' => '', 'notes' => $notes];
+    }
+
+    $street_first = array_values(array_filter($addresses, static fn($a) => !preg_match('/\bp\.?\s*o\.?\s*box\b|mail ?code/i', implode(' ', $a['parts']))));
+    $address = ($street_first ?: $addresses)[0]['parts'] ?? [];
+    $tel = '';
+    foreach ($segs as $s) {
+      if (!preg_match('/fax/i', $s) && preg_match($phone, preg_replace($zip, '', $s), $pm)) {
+        $tel = trim($pm[0]);
+        break;
+      }
+    }
+    $generic = array_values(array_diff($emails, $person));
+    $mail = $generic[0] ?? (count($emails) === 1 ? $emails[0] : '');
+
+    $out = [];
+    if ($address) {
+      $out[] = '<p>' . implode('<br />', array_map('htmlspecialchars', $address)) . '</p>';
+    }
+    $contact = array_filter([$tel !== '' ? 'Phone: ' . htmlspecialchars($tel) : '', $mail !== '' ? '<a href="mailto:' . htmlspecialchars($mail) . '">' . htmlspecialchars($mail) . '</a>' : '']);
+    if ($contact) {
+      $out[] = '<p>' . implode('<br />', $contact) . '</p>';
+    }
+    $notes[] = sprintf('Footer cut to short contact (footer-short-contact ruling): kept %s; left out %d other line(s).',
+      implode(', ', array_filter([$address ? 'the address' : '', $tel !== '' ? 'the phone' : '', $mail !== '' ? $mail : ''])) ?: 'nothing',
+      max(0, count($lines) - count($address) - ($tel !== '' ? 1 : 0) - ($mail !== '' ? 1 : 0)));
+    $roster = '';
+    if (count($person) >= 2) {
+      $roster = implode("\n", array_map(static fn($l) => '<p>' . $l['raw'] . '</p>', $lines));
+      $notes[] = sprintf('Footer named %d people\'s emails: the full list moved to a Contact page.', count($person));
+    }
+    return ['text' => implode("\n", $out), 'roster' => $roster, 'notes' => $notes];
+  }
+
+  /**
    * Sends a homepage social or newsletter block to Callouts closing the page.
    *
    * Homepage board ruling 7 (Michael): a Callout with a button for each link.

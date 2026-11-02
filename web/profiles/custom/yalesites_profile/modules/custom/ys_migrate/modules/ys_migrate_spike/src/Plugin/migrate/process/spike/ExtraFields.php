@@ -118,6 +118,16 @@ class ExtraFields extends ProcessPluginBase {
       $out[$profile || self::isByline($f) ? 'top' : 'bottom'] .= $page_mode && count($values) > 1 && $f['type'] === 'entityreference'
         ? self::listLine($f['label'], $values) : self::line($f['label'], $values);
     }
+    // Batch-3 calls board (Michael, 2026-11-02, menu-linked-views-pages): a
+    // listed type with a multi-image field (eall's galleries) shows those
+    // images under the body; three or more become a Gallery block.
+    if ($page_mode && (\Drupal::state()->get('ys_migrate_spike.listed_types', [])[(string) $type] ?? '') === 'gallery') {
+      try {
+        $out['bottom'] .= self::galleryHtml(array_values(array_filter(array_map(static fn($i) => $i->type === 'image' ? (string) $i->field_name : '', $instances))), (int) $nid);
+      }
+      catch (\Exception) {
+      }
+    }
     $out['tags'] = array_values(array_unique($out['tags']));
     return $out;
   }
@@ -125,6 +135,27 @@ class ExtraFields extends ProcessPluginBase {
   /**
    * The field's shown values on the node: plain text, a link, or term names.
    */
+  /**
+   * A node's images in the given image fields, as <img> tags in a paragraph.
+   *
+   * The file URLs use /sites/default/files/, as D7Context::attachmentsHtml().
+   */
+  public static function galleryHtml(array $fields, int $nid): string {
+    $db = D7Context::db();
+    $imgs = '';
+    foreach ($fields as $field) {
+      if (!preg_match('/^field_[a-z0-9_]+$/', $field) || !$db->schema()->tableExists("field_data_$field")) {
+        continue;
+      }
+      foreach ($db->query("SELECT fm.uri, a.{$field}_alt AS alt FROM {field_data_$field} a JOIN {file_managed} fm ON fm.fid = a.{$field}_fid
+        WHERE a.entity_type = 'node' AND a.entity_id = :n AND a.deleted = 0 AND fm.uri LIKE 'public://%' ORDER BY a.delta", [':n' => $nid])->fetchAll() as $img) {
+        $rel = substr((string) $img->uri, strlen('public://'));
+        $imgs .= '<img src="/sites/default/files/' . htmlspecialchars(implode('/', array_map('rawurlencode', explode('/', $rel))), ENT_QUOTES) . '" alt="' . htmlspecialchars(trim((string) $img->alt), ENT_QUOTES) . '">';
+      }
+    }
+    return $imgs !== '' ? "<div>$imgs</div>" : '';
+  }
+
   private static function values(array $f, int $nid): array {
     $db = D7Context::db();
     $table = 'field_data_' . $f['name'];
