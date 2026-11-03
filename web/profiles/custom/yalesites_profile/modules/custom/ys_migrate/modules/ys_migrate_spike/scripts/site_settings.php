@@ -788,25 +788,44 @@ if ($phase === 'post') {
       $out['notes'][] = "Footer block {$b->module}:{$b->delta} ({$b->region}) has no mega footer slot: rebuild by hand if it matters.";
     }
   }
-  // Homepage board ruling 6 (Michael, 2026-10-24): the homepage contact block
-  // (the converter set it aside) joins the footer text, unless the footer
-  // already shows the same details.
-  $footer_plain = preg_replace('/\s+/', ' ', strip_tags(implode(' ', $texts)));
-  foreach (\Drupal::state()->get('ys_migrate_spike.footer_contact', []) as $contact) {
-    $plain = trim(preg_replace('/\s+/', ' ', strip_tags(preg_replace('#<h2>.*?</h2>#s', '', $contact))));
-    if ($plain !== '' && !str_contains($footer_plain, $plain)) {
-      $texts[] = $contact;
-      $out['notes'][] = 'Homepage contact block moved to the footer text (homepage board).';
+  // Footer-no-contact (Michael, chat, 2026-11-02 evening; replaces
+  // footer-short-contact and the footer half of homepage-contact): the footer
+  // carries no contact text. A footer text holding an address, a phone or an
+  // email, and the homepage contact block (the converter set it aside), make
+  // one reusable "Contact information" block (placed below, once pages can
+  // be built). A footer text with no contact info stays, without the lines
+  // the YaleSites footer already shows. A roster of people's emails becomes
+  // a Contact page.
+  $contact_src = [];
+  $kept_texts = [];
+  foreach ($texts as $t) {
+    $c = HtmlToLayoutBuilder::contactBlock([$t]);
+    if ($c['found']) {
+      $contact_src[] = $t;
+    }
+    else {
+      if ($c['kept'] !== '') {
+        $kept_texts[] = $c['kept'];
+      }
+      $out['notes'] = array_merge($out['notes'], $c['notes']);
     }
   }
-  // Batch-3 calls board (Michael, 2026-11-02, footer-short-contact): the
-  // footer text is an address, a phone and one email. Replaces footer-split
-  // and eeb-footer-trim. A roster of people's emails becomes a Contact page
-  // (made below, once pages can be built).
-  $short = HtmlToLayoutBuilder::footerShortContact($texts);
-  $texts = $short['text'] !== '' ? [$short['text']] : [];
+  $src_plain = preg_replace('/\s+/', ' ', strip_tags(implode(' ', $contact_src)));
+  foreach (\Drupal::state()->get('ys_migrate_spike.footer_contact', []) as $contact) {
+    $plain = trim(preg_replace('/\s+/', ' ', strip_tags(preg_replace('#<h2>.*?</h2>#s', '', $contact))));
+    if ($plain !== '' && !str_contains($src_plain, $plain)) {
+      $contact_src[] = $contact;
+      $out['notes'][] = 'Homepage contact block left the homepage for the Contact information block (footer-no-contact).';
+    }
+  }
+  $short = HtmlToLayoutBuilder::contactBlock($contact_src);
+  $contact_html = $short['text'];
+  $texts = $kept_texts;
   $footer_roster = $short['roster'];
   $out['notes'] = array_merge($out['notes'], $short['notes']);
+  if ($contact_src && $contact_html === '') {
+    $out['notes'][] = 'Contact information block not made: the D7 contact text had no address, phone or shared email (only people\'s emails or other details). Left out: ' . mb_substr(trim(preg_replace('/\s+/', ' ', strip_tags(implode(' ', $contact_src)))), 0, 300);
+  }
   // Links the YaleSites footer already shows leave the link columns too
   // (EALL's Accessibility at Yale).
   foreach ($columns as $i => $col) {
@@ -1037,7 +1056,7 @@ if ($phase === 'post') {
   $d7_page_size = [];
   $page_display = \Drupal::entityTypeManager()->getStorage('entity_view_display')->load('node.page.default');
   $default_sections = $page_display ? (array) $page_display->getThirdPartySetting('layout_builder', 'sections', []) : [];
-  // footer-short-contact (above): a footer roster becomes a Contact page,
+  // footer-no-contact (above): a footer roster becomes a Contact page,
   // unless the site already has one at /contact.
   if ($footer_roster !== '') {
     if ($alias_manager->getPathByAlias('/contact') !== '/contact') {
@@ -1065,7 +1084,30 @@ if ($phase === 'post') {
       ]));
       $contact_page->set('path', ['alias' => '/contact', 'pathauto' => 0]);
       $contact_page->save();
-      $out['notes'][] = 'Footer roster moved to a new Contact page at /contact (footer-short-contact ruling). It is not in the menu: a site builder decides where it goes.';
+      $out['notes'][] = 'Footer roster moved to a new Contact page at /contact (footer-no-contact ruling). It is not in the menu: a site builder decides where it goes.';
+    }
+  }
+  // Footer-no-contact: the reusable Contact information block. Placement (our
+  // read, proposed): at the top of the Contact page when the site has one (a
+  // migrated D7 /contact or the roster page above); else it stays in the
+  // block library. Never on the homepage or in a sidebar.
+  if ($contact_html !== '') {
+    $contact_block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+      'type' => 'text', 'info' => 'Contact information', 'reusable' => TRUE,
+      'field_text' => ['value' => $contact_html, 'format' => 'basic_html'],
+    ]);
+    $contact_block->save();
+    $contact_path = $alias_manager->getPathByAlias('/contact');
+    $contact_node = preg_match('#^/node/(\d+)$#', $contact_path, $cm) ? $nodes->load($cm[1]) : NULL;
+    $front_path = (string) \Drupal::config('system.site')->get('page.front');
+    if ($contact_node && $contact_node->hasField('layout_builder__layout') && $front_path !== $contact_path) {
+      $sections = $contact_node->get('layout_builder__layout')->getSections() ?: $default_sections;
+      $contact_node->set('layout_builder__layout', HtmlToLayoutBuilder::placeContactBlock($sections, $contact_block->uuid(), \Drupal::service('uuid')->generate()));
+      $contact_node->save();
+      $out['notes'][] = HtmlToLayoutBuilder::contactBlockNote('/contact');
+    }
+    else {
+      $out['notes'][] = HtmlToLayoutBuilder::contactBlockNote(NULL);
     }
   }
   // Courses ruling (Michael, night-calls board 2026-10-25): the D7 courses

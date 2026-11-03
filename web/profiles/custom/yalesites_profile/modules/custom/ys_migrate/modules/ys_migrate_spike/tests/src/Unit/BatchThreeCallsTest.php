@@ -2,6 +2,7 @@
 
 namespace Drupal\Tests\ys_migrate_spike\Unit;
 
+use Drupal\layout_builder\Section;
 use Drupal\Tests\UnitTestCase;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
@@ -16,24 +17,44 @@ class BatchThreeCallsTest extends UnitTestCase {
   /**
    * Applied Math: a roster of four emails plus two addresses.
    *
-   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::footerShortContact
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::contactBlock
    */
-  public function testRosterFooterKeepsStreetAddressAndPhone(): void {
+  public function testRosterContactBlockKeepsStreetAddressAndPhone(): void {
     $html = "<h2>Contact Information</h2><h5>vladimir rokhlin<br />\n<em>PROGRAM CHAIR</em></h5>\n<p><em>Email: vladimir.rokhlin@yale.edu</em></p>\n<p>&nbsp;</p>\n"
       . "<h5>Ronald R. Coifman<br />\n<em>director of graduate studies</em></h5>\n<p><em>Email: coifman-ronald@yale.edu</em></p>\n"
       . "<h5>john wettlaufer<br />\n<em>director of undergraduate studies</em></h5>\n<p><em>Email: john.wettlaufer@yale.edu</em></p>\n"
       . "<h5>ian adelstein<br />\n<em>Associate Director of Undergraduate Studies</em></h5>\n<p><em>Email: ian.adelstein@yale.edu</em></p>\n<h5><br />\n&nbsp;</h5>\n"
       . "<h5>Applied Mathematics Program<br />\n<span>Yale</span><span> </span><span>University</span><br />\n<span>51</span><span> Prospect </span><span>Street</span><br />\n<span>New</span><span> Haven, CT 06511</span><br />\n<span>Tel:(203)-432-1278</span></h5>\n"
       . "<h5><strong>Mailing Address:</strong><br />\nPO Box 208283<br />\nNew Haven, CT 06520-8283 (mailcode: 362)</h5>\n<p>&nbsp;</p>";
-    $short = HtmlToLayoutBuilder::footerShortContact([$html]);
+    $short = HtmlToLayoutBuilder::contactBlock([$html]);
+    // Footer-no-contact: the Contact information block has the address and
+    // phone and no email (only people's emails); the footer keeps nothing.
     $this->assertSame("<p>51 Prospect Street<br />New Haven, CT 06511</p>\n<p>Phone: (203)-432-1278</p>", $short['text']);
+    $this->assertTrue($short['found']);
+    $this->assertSame('', $short['kept']);
+    $this->assertStringNotContainsString('mailto:', $short['text']);
     $this->assertStringContainsString('ian.adelstein@yale.edu', $short['roster']);
+    // The roster's /contact page (banner, title, roster) gets the block on
+    // top of its content.
+    $roster_page = [
+      new Section('ys_layout_banner', ['label' => 'Banner Section']),
+      new Section('ys_layout_page_meta', ['label' => 'Title and Metadata']),
+      new Section('layout_onecol', ['label' => 'Content Section']),
+    ];
+    $placed = HtmlToLayoutBuilder::placeContactBlock($roster_page, 'block-uuid', 'component-uuid');
+    $this->assertSame(['ys_layout_banner', 'ys_layout_page_meta', 'layout_onecol', 'layout_onecol'], array_map(static fn($s) => $s->getLayoutId(), $placed));
+    $component = $placed[2]->getComponent('component-uuid');
+    $this->assertSame('block_content:block-uuid', $component->getPluginId());
+    $this->assertSame('block_content', $component->get('configuration')['provider']);
+    $this->assertSame('Contact information', $component->get('configuration')['label']);
+    $this->assertSame('content', $component->getRegion());
+    $this->assertStringContainsString('top of the Contact page (/contact)', HtmlToLayoutBuilder::contactBlockNote('/contact'));
   }
 
   /**
    * WGSS: postal and building addresses, map link, fax, platform lines.
    *
-   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::footerShortContact
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::contactBlock
    */
   public function testTwoAddressFooterKeepsTheBuilding(): void {
     $html = "<h2>WGSS</h2><p><strong>Postal Address:</strong><br>\nWomen’s, Gender, &amp; Sexuality Studies<br>\nYale University<br>\nP.O. Box 208319<br>\nNew Haven, CT 06520-8319</p>\n"
@@ -42,30 +63,76 @@ class BatchThreeCallsTest extends UnitTestCase {
       . "<p><strong>WGSS Telephone:</strong><br>\n(203) 432-0845<br>\nFAX: (203) 432-8475</p>\n"
       . "<div class=\"footer-logo\"><a class=\"y-icons y-yale y-mark\" href=\"https://www.yale.edu\"><span class=\"element-invisible\">Yale</span></a></div>\n"
       . "<div><a href=\"https://usability.yale.edu/web-accessibility/accessibility-yale\">Accessibility at Yale</a> · <a href=\"https://www.yale.edu/privacy-policy\">Privacy policy</a></div>\n<div>Copyright © 2020 Yale University · All rights reserved</div>";
-    $short = HtmlToLayoutBuilder::footerShortContact([$html]);
+    $short = HtmlToLayoutBuilder::contactBlock([$html]);
     $this->assertSame("<p>Harkness Hall (WLH), Room 315<br />100 Wall Street<br />New Haven, CT 06511</p>\n<p>Phone: (203) 432-0845</p>", $short['text']);
     $this->assertSame('', $short['roster']);
   }
 
   /**
-   * Green Chemistry and Forscher: short already, platform lines go.
+   * Green Chemistry: shared email, no Contact page; Forscher, EALL: none.
    *
-   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::footerShortContact
+   * Footer-no-contact: the short footer no longer stays as footer text; its
+   * address, phone and shared email make the Contact information block, which
+   * stays in the block library (Green Chemistry has no Contact page).
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::contactBlock
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::contactBlockNote
    */
-  public function testShortFooterKeepsItsLines(): void {
+  public function testShortFooterBecomesTheContactBlock(): void {
     $green = "<p>370 Prospect Street | New Haven, CT 06511 | Phone: 203-436-4944<br>\n<a href=\"mailto:greenchemistry@yale.edu\">greenchemistry@yale.edu</a><br>\n </p>\n\n"
       . "<p>Copyright © 2017 Yale University · All rights reserved · <a href=\"http://www.yale.edu/privacy-policy\" title=\"Yale Privacy policy\">Privacy policy</a></p>";
-    $this->assertSame('<p>370 Prospect Street | New Haven, CT 06511 | Phone: 203-436-4944<br /><a href="mailto:greenchemistry@yale.edu">greenchemistry@yale.edu</a></p>', HtmlToLayoutBuilder::footerShortContact([$green])['text']);
+    $c = HtmlToLayoutBuilder::contactBlock([$green]);
+    $this->assertSame("<p>370 Prospect Street<br />New Haven, CT 06511</p>\n<p>Phone: 203-436-4944<br /><a href=\"mailto:greenchemistry@yale.edu\">greenchemistry@yale.edu</a></p>", $c['text']);
+    $this->assertTrue($c['found']);
+    $this->assertSame('', $c['kept']);
+    $this->assertSame('', $c['roster']);
+    $this->assertStringContainsString('in the block library, not placed', HtmlToLayoutBuilder::contactBlockNote(NULL));
+    // Forscher: one person's email is contact info, so it leaves the footer,
+    // but it is nobody's shared email: no block.
     $forscher = '<p>For comments and suggestions, please contact our <a href="mailto:denise.george@yale.edu?subject=Re%3A%20Forscher%20Lab%20Website">site editor</a></p>';
-    $this->assertSame($forscher, HtmlToLayoutBuilder::footerShortContact([$forscher])['text']);
+    $c = HtmlToLayoutBuilder::contactBlock([$forscher]);
+    $this->assertTrue($c['found']);
+    $this->assertSame('', $c['text']);
+    // EALL: only the line the template already shows.
     $eall = "<div>\n<div>\n<div><a href=\"https://usability.yale.edu/web-accessibility/accessibility-yale\" rel=\"nofollow\">Accessibility at Yale</a></div>\n</div>\n</div>";
-    $this->assertSame('', HtmlToLayoutBuilder::footerShortContact([$eall])['text']);
+    $c = HtmlToLayoutBuilder::contactBlock([$eall]);
+    $this->assertSame(['', FALSE, ''], [$c['text'], $c['found'], $c['kept']]);
+    // A footer text with no contact info stays as footer text.
+    $c = HtmlToLayoutBuilder::contactBlock(['<p>The Center is part of the Yale School of the Environment.</p>']);
+    $this->assertSame(['', FALSE, '<p>The Center is part of the Yale School of the Environment.</p>'], [$c['text'], $c['found'], $c['kept']]);
+  }
+
+  /**
+   * A site with a D7 /contact page: the block goes on top of it.
+   *
+   * The migrated /contact page has a banner, its title, then its own content;
+   * the Contact information block goes in a new section above that content,
+   * and never into the sidebar of a two-column section.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::placeContactBlock
+   */
+  public function testContactBlockGoesOnTopOfTheD7ContactPage(): void {
+    $d7_contact = [
+      new Section('ys_layout_banner', ['label' => 'Banner Section']),
+      new Section('ys_layout_page_meta', ['label' => 'Title and Metadata']),
+      new Section('ys_layout_two_column', ['label' => 'Content Section']),
+      new Section('layout_onecol', ['label' => 'Content Section 2']),
+    ];
+    $placed = HtmlToLayoutBuilder::placeContactBlock($d7_contact, 'abc', 'cmp');
+    $this->assertCount(5, $placed);
+    $this->assertSame('layout_onecol', $placed[2]->getLayoutId());
+    $this->assertSame('block_content:abc', $placed[2]->getComponent('cmp')->getPluginId());
+    $this->assertSame('ys_layout_two_column', $placed[3]->getLayoutId());
+    $this->assertSame([], $placed[3]->getComponents());
+    // A page with no banner or title sections: the block is first.
+    $plain = HtmlToLayoutBuilder::placeContactBlock([new Section('layout_onecol')], 'abc', 'cmp');
+    $this->assertSame('block_content:abc', $plain[0]->getComponent('cmp')->getPluginId());
   }
 
   /**
    * EEB: two addresses, two phones, a business and a registrar email.
    *
-   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::footerShortContact
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::contactBlock
    */
   public function testEebFooterKeepsLocationAndBusinessEmail(): void {
     $texts = [
@@ -74,7 +141,7 @@ class BatchThreeCallsTest extends UnitTestCase {
       . "<p><strong>Location:</strong><br />\r\nSterling Chemistry Lab (SCL)<br />\r\n225 Prospect Street</p>\r\n<p><strong>Phone:</strong> (203) 432-6138</p>\r\n<p><strong>Email:</strong> eebbusiness@yale.edu</p>\r\n"
       . '<p><span style="background-color:initial">For matters requiring DUS and DGS attention, please email&nbsp;</span><a href="mailto:kelly.pyers@yale.edu" style="background-color:initial">eeb.registrar@yale.edu</a></p>',
     ];
-    $short = HtmlToLayoutBuilder::footerShortContact($texts);
+    $short = HtmlToLayoutBuilder::contactBlock($texts);
     $this->assertSame("<p>Sterling Chemistry Lab (SCL)<br />225 Prospect Street</p>\n<p>Phone: (203) 432-3837<br /><a href=\"mailto:eebbusiness@yale.edu\">eebbusiness@yale.edu</a></p>", $short['text']);
   }
 
