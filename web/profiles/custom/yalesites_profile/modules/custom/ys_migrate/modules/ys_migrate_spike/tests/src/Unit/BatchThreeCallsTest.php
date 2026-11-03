@@ -3,6 +3,7 @@
 namespace Drupal\Tests\ys_migrate_spike\Unit;
 
 use Drupal\Tests\UnitTestCase;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 
 /**
@@ -75,6 +76,46 @@ class BatchThreeCallsTest extends UnitTestCase {
     ];
     $short = HtmlToLayoutBuilder::footerShortContact($texts);
     $this->assertSame("<p>Sterling Chemistry Lab (SCL)<br />225 Prospect Street</p>\n<p>Phone: (203) 432-3837<br /><a href=\"mailto:eebbusiness@yale.edu\">eebbusiness@yale.edu</a></p>", $short['text']);
+  }
+
+  /**
+   * Green Chemistry: the intro D7 showed above a menu-linked Views list.
+   *
+   * Card-landing-banner-intro: /education/high-school's header is a full
+   * HTML text area, /outreach-and-policy's plain text, and /education's
+   * default display an unfiltered text area. A result summary doesn't come.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::viewHeaderHtml
+   */
+  public function testViewHeaderBecomesTheListIntro(): void {
+    $high_school = "<p>We’ve developed curriculum for high school chemistry, biology, and environmental science classrooms (and beyond!).</p>\n<hr />\n<h2><a href=\"https://greenchemistry.yale.edu/education/high-school/teachers\">For Teachers</a></h2>";
+    $this->assertSame($high_school, HtmlToLayoutBuilder::viewHeaderHtml([
+      'area_1' => ['id' => 'area_1', 'table' => 'views', 'field' => 'area', 'empty' => 1, 'content' => "$high_school\n", 'format' => 'full_html', 'tokenize' => 0],
+      'result' => ['id' => 'result', 'table' => 'views', 'field' => 'result', 'content' => 'Displaying @start - @end of @total'],
+    ]));
+    $outreach = "The Center for Green Chemistry and Green Engineering engages in policy, communication, & outreach.\n\nIt engages with NGOs\nand governments.";
+    $this->assertSame("<p>The Center for Green Chemistry and Green Engineering engages in policy, communication, &amp; outreach.</p>\n<p>It engages with NGOs<br>\nand governments.</p>",
+      HtmlToLayoutBuilder::viewHeaderHtml(['area' => ['field' => 'area', 'content' => $outreach, 'format' => 'plain_text']]));
+    $this->assertSame('<p>A robust educational program is an essential element of the Center.</p>',
+      HtmlToLayoutBuilder::viewHeaderHtml(['area_text_custom' => ['field' => 'area_text_custom', 'content' => "A robust educational program is an essential element of the Center.\n"]]));
+    $this->assertSame('', HtmlToLayoutBuilder::viewHeaderHtml(['area' => ['field' => 'area', 'content' => '<p>&nbsp;</p>', 'format' => 'filtered_html']]));
+    $this->assertSame('', HtmlToLayoutBuilder::viewHeaderHtml([]));
+  }
+
+  /**
+   * Green Chemistry: the header image block's visibility on a Views path.
+   *
+   * Card-landing-banner-intro: D7 shows block 41 ("education | education/*")
+   * on /education/high-school and block 36 ("research/* | research") on
+   * /research/water, though neither is a node.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::matchPath
+   */
+  public function testHeaderBlockShowsOnTheViewsPath(): void {
+    $this->assertTrue(D7Context::matchPath(['education/high-school'], "education\r\neducation/*", FALSE));
+    $this->assertTrue(D7Context::matchPath(['research/water'], "research/*\nresearch", FALSE));
+    $this->assertTrue(D7Context::matchPath(['outreach-and-policy'], "outreach-and-policy\noutreach-and-policy/*", FALSE));
+    $this->assertFalse(D7Context::matchPath(['outreach-and-policy'], "research/*\nresearch", FALSE));
   }
 
 }

@@ -1305,19 +1305,46 @@ if ($phase === 'post') {
         continue;
       }
       $block->save();
-      $list_page = $nodes->create(['type' => 'page', 'title' => $page_title, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
-      $list_page->set('layout_builder__layout', array_merge($default_sections, [
-        new Section('layout_onecol', ['label' => 'Content Section'], [
-          new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
-            'id' => $plugin,
-            'label' => $page_title,
+      // Card-landing-banner-intro (2026-11-02, greenchemistry /education/
+      // high-school): what D7 showed above the list comes too. The header
+      // image block on that path is the page's Image Banner; the view's
+      // header text is a Text block above the list.
+      $list_components = [];
+      $intro = HtmlToLayoutBuilder::viewHeaderHtml((array) ($lopts['header'] ?? []));
+      if ($intro !== '') {
+        $intro_block = $etm->getStorage('block_content')->create(['type' => 'text', 'info' => 'Text', 'reusable' => FALSE, 'field_text' => ['value' => $intro, 'format' => 'basic_html']]);
+        $intro_block->save();
+        $list_components[] = ['inline_block:text', 'Text', $intro_block];
+      }
+      $list_components[] = [$plugin, $page_title, $block];
+      $banner = HtmlToLayoutBuilder::create(\Drupal::getContainer(), ['file_dest_dir' => 'd7'], 'spike_html_to_layout_builder', [])->pathBanner($path);
+      $list_sections = [];
+      foreach ($default_sections as $section) {
+        if ($banner && $section->getLayoutId() === 'ys_layout_banner') {
+          $section = clone $section;
+          $section->appendComponent(new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+            'id' => 'inline_block:' . $banner->bundle(),
+            'label' => $banner->label(),
             'provider' => 'layout_builder',
             'label_display' => FALSE,
             'view_mode' => 'full',
-            'block_revision_id' => $block->getRevisionId(),
+            'block_revision_id' => $banner->getRevisionId(),
             'context_mapping' => [],
-          ]),
-        ], ['layout_builder_lock' => ['lock' => []]]),
+          ]));
+        }
+        $list_sections[] = $section;
+      }
+      $list_page = $nodes->create(['type' => 'page', 'title' => $page_title, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
+      $list_page->set('layout_builder__layout', array_merge($list_sections, [
+        new Section('layout_onecol', ['label' => 'Content Section'], array_map(static fn($c) => new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+          'id' => $c[0],
+          'label' => $c[1],
+          'provider' => 'layout_builder',
+          'label_display' => FALSE,
+          'view_mode' => 'full',
+          'block_revision_id' => $c[2]->getRevisionId(),
+          'context_mapping' => [],
+        ]), $list_components), ['layout_builder_lock' => ['lock' => []]]),
       ]));
       if ($list_page->hasField('field_collection_nav_position')) {
         $list_page->set('field_collection_nav_position', 'in_content');
@@ -1342,6 +1369,9 @@ if ($phase === 'post') {
       $view_pages++;
       $out['notes'][] = sprintf('Menu link "%s" pointed at the D7 Views page /%s (%s): a YaleSites page there now holds %s (menu-linked-views-pages ruling).', $link->label(), $path, $row->name,
         ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => "a Post View of the \"$page_title\" category ($count post(s))", 'gallery' => "Custom Cards of $count gallery page(s)", 'page' => "Custom Cards of $count page(s)"][$mode]);
+      if ($banner || $intro !== '') {
+        $out['notes'][] = sprintf('/%s: what D7 showed above the list came too: %s (card-landing-banner-intro).', $path, implode(' and ', array_filter([$banner ? 'its header image as the Image Banner' : '', $intro !== '' ? 'the view\'s header text as a Text block above the list' : ''])));
+      }
       continue;
     }
     if (!$kind) {

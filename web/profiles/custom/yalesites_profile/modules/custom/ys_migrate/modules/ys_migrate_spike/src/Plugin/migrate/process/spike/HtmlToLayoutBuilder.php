@@ -3093,6 +3093,52 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * The page banner for a D7 page that isn't a node (a menu-linked Views page).
+   *
+   * Card-landing-banner-intro (2026-11-02, greenchemistry /education/high-
+   * school): the D7 header image block shown on that path becomes the same
+   * Image Banner a migrated page gets (headerHero).
+   */
+  public function pathBanner(string $path): ?BlockContentInterface {
+    foreach (D7Context::headerImageBlocks(0, '', FALSE, [trim($path, '/')]) as $hb) {
+      if (($hb['shape'] ?? 'banner') === 'banner' && ($banner = $this->headerHero($hb))) {
+        return $banner;
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * The intro D7 shows above a Views list: its header area text, as HTML.
+   *
+   * Card-landing-banner-intro (2026-11-02, greenchemistry): a "Global: Text
+   * area" (area, with its text format) or "Global: Unfiltered text"
+   * (area_text_custom) in the view's header. Plain text keeps its paragraphs;
+   * other header handlers (result summaries, attached views) don't come over.
+   *
+   * @param array $header
+   *   The display's (or default display's) header handlers, in order.
+   */
+  public static function viewHeaderHtml(array $header): string {
+    $out = [];
+    foreach ($header as $area) {
+      $field = (string) ($area['field'] ?? '');
+      $content = trim((string) ($area['content'] ?? ''));
+      if (!in_array($field, ['area', 'area_text_custom'], TRUE) || self::trimSpace(html_entity_decode(strip_tags($content), ENT_QUOTES | ENT_HTML5)) === '') {
+        continue;
+      }
+      if ($field === 'area' && ($area['format'] ?? '') === 'plain_text') {
+        $content = implode("\n", array_map(static fn($p) => '<p>' . nl2br(htmlspecialchars(trim($p), ENT_NOQUOTES), FALSE) . '</p>', preg_split('/\R\s*\R/', $content)));
+      }
+      elseif (!preg_match('/^<(p|h\d|div|ul|ol|table|blockquote)\b/i', $content)) {
+        $content = "<p>$content</p>";
+      }
+      $out[] = $content;
+    }
+    return implode("\n", $out);
+  }
+
+  /**
    * One reusable image block per D7 header block, shared by every page.
    */
   private function reusableImage(array $hb): ?BlockContentInterface {
