@@ -42,4 +42,47 @@ class ParityViewsTest extends UnitTestCase {
     $this->assertSame('all', json_decode(HtmlToLayoutBuilder::resourceViewParams('', 0, 'field_publish_date:DESC', TRUE), TRUE)['display']);
   }
 
+  /**
+   * Green Chemistry: Yale University Courses is a views accordion of pages.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::viewListMode
+   */
+  public function testViewsAccordionOfPagesIsAnAccordion(): void {
+    $courses = ['style_plugin' => 'views_accordion', 'row_plugin' => 'fields'];
+    $this->assertSame('accordion', HtmlToLayoutBuilder::viewListMode($courses, 'page'));
+    // The same type's other Views pages (/education/high-school) stay cards.
+    $this->assertSame('page', HtmlToLayoutBuilder::viewListMode(['style_plugin' => 'default'], 'page'));
+    $this->assertSame('page', HtmlToLayoutBuilder::viewListMode([], 'page'));
+    // Posts and galleries keep their own list.
+    $this->assertSame('post', HtmlToLayoutBuilder::viewListMode($courses, 'post'));
+    $this->assertSame('galleries', HtmlToLayoutBuilder::viewListMode($courses, 'galleries'));
+  }
+
+  /**
+   * Green Chemistry /partners/partners-at-yale: each professor's blurb.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::viewItemText
+   */
+  public function testViewsListBodyIsTheCardText(): void {
+    $partners = ['fields' => [
+      'title' => ['field' => 'title', 'exclude' => 0],
+      'body' => ['field' => 'body', 'type' => 'text_default', 'exclude' => 0],
+      'field_website' => ['field' => 'field_website', 'type' => 'link_url', 'exclude' => 0],
+    ]];
+    $body = "<p>is examining organic, medicinal, and computational chemistry to simulate reactions &amp; computer-aided drug discoveries.</p>\n";
+    $this->assertSame('<p>is examining organic, medicinal, and computational chemistry to simulate reactions &amp; computer-aided drug discoveries.</p>', HtmlToLayoutBuilder::viewItemText($partners, $body));
+    // A trimmed formatter shows the summary when there is one.
+    $trimmed = ['fields' => ['body' => ['field' => 'body', 'type' => 'text_summary_or_trimmed', 'exclude' => 0]]];
+    $this->assertSame('<p>Short summary.</p>', HtmlToLayoutBuilder::viewItemText($trimmed, $body, '<p>Short summary.</p>'));
+    $this->assertStringStartsWith('<p>is examining', HtmlToLayoutBuilder::viewItemText($trimmed, $body, ''));
+    // A long body is cut at a sentence end.
+    $long = '<p>' . str_repeat('This sentence is about green chemistry research. ', 20) . '</p>';
+    $text = HtmlToLayoutBuilder::viewItemText($partners, $long);
+    $this->assertLessThanOrEqual(607, mb_strlen($text));
+    $this->assertStringEndsWith('research.</p>', $text);
+    // No body field shown, or the body excluded: no text.
+    $this->assertSame('', HtmlToLayoutBuilder::viewItemText(['fields' => ['title' => ['field' => 'title']]], $body));
+    $this->assertSame('', HtmlToLayoutBuilder::viewItemText(['fields' => ['body' => ['field' => 'body', 'exclude' => 1]]], $body));
+  }
+
 }

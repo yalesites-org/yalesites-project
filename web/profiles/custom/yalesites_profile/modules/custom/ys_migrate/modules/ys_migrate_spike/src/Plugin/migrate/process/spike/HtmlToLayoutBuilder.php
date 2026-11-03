@@ -4724,6 +4724,39 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * How a menu-linked D7 Views page's list comes over, for this display.
+   *
+   * Parity scan (2026-11-03, Green Chemistry): the list kind is chosen per D7
+   * type (menu-linked-views-pages), but one type can be listed by several
+   * Views pages. A views accordion of page items (Yale University Courses,
+   * the "education" type that /education/high-school shows as cards) is an
+   * Accordion, as D7 showed it.
+   */
+  public static function viewListMode(array $view_options, string $type_mode): string {
+    return $type_mode === 'page' && ($view_options['style_plugin'] ?? '') === 'views_accordion' ? 'accordion' : $type_mode;
+  }
+
+  /**
+   * The text a D7 Views list showed under each item's title, as one <p>.
+   *
+   * Parity scan (2026-11-03, Green Chemistry /partners/partners-at-yale):
+   * a fields view that shows the body gives each card its text. A trimmed or
+   * summary formatter shows the summary when there is one; else the start of
+   * the body (TeaserText::fromBody()). No body field shown: ''.
+   */
+  public static function viewItemText(array $view_options, string $body, string $summary = '', int $max = 600): string {
+    $field = $view_options['fields']['body'] ?? NULL;
+    if (!is_array($field) || !empty($field['exclude'])) {
+      return '';
+    }
+    $plain = self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($summary), ENT_QUOTES | ENT_HTML5)));
+    if ($plain !== '' && in_array($field['type'] ?? '', ['text_summary_or_trimmed', 'text_trimmed'], TRUE)) {
+      return '<p>' . htmlspecialchars($plain, ENT_NOQUOTES) . '</p>';
+    }
+    return (string) TeaserText::fromBody($body, $max);
+  }
+
+  /**
    * A heading the theme prints as plain text, as that text.
    *
    * Parity scan (2026-11-03, Green Chemistry): custom card, card collection
