@@ -2729,6 +2729,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // Chat board ruling (round 4): a D7 list of a custom type that the live
       // page shows brings its items over as plain video and image blocks.
       if ($b->module === 'views' && $bundle === 'page' && $live !== NULL && in_array($css = D7Context::blockCssId('views', (string) $b->delta), $live, TRUE)) {
+        // Parity scan (2026-11-03, WGSS /academics): a views accordion of a
+        // custom type is an Accordion under the block's heading.
+        $acc = D7Context::liveBlockAccordion(D7Context::liveHtml($nid), $css);
+        if ($acc['items']) {
+          $title = trim((string) $b->title);
+          $title = $title === '<none>' ? '' : ($title !== '' ? $title : $acc['title']);
+          $chunk = ($title !== '' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . D7Context::faqHtml($acc['items']);
+          $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][] = [$b->pos ?? PHP_INT_MAX, $chunk];
+          $this->report(sprintf('D7 views accordion of a custom type came over as an Accordion (%d items): %s', count($acc['items']), $title ?: $b->delta));
+          continue;
+        }
         $items = D7Context::liveBlockMedia($nid, $css);
         if ($items['videos'] || $items['images']) {
           $title = trim((string) $b->title);

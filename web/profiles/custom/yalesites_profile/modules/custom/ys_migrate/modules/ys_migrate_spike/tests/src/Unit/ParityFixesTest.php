@@ -144,4 +144,41 @@ class ParityFixesTest extends UnitTestCase {
     $this->assertNull(HtmlToLayoutBuilder::videoUrl('https://www.youtube.com/user/yale'));
   }
 
+  /**
+   * A D7 views accordion block beside the body becomes an Accordion.
+   *
+   * WGSS (yalesite471) /academics: "Analytic Skills" and "Knowledge in the
+   * Field" are views of custom types, drawn as views accordions, and came
+   * over as nothing. Markup as the live page draws it (trimmed).
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::liveBlockAccordion
+   */
+  public function testViewsAccordionBlockItems(): void {
+    $row = static fn(string $href, string $title, string $body): string => '<div class="views-row views-row-1">'
+      . '<div class="views-field views-field-title views-accordion-header"><span class="field-content"><a href="' . $href . '">' . $title . '</a></span></div>'
+      . '<div class="views-field views-field-body"><div class="field-content">' . $body . "\n</div></div></div>";
+    $html = '<html><body><div class="block block-system-main" id="block-system-main"><p>Body</p></div>'
+      . '<div class="block block-views" id="block-views-knowledge-in-the-field-block"><div class="block-inner clearfix">'
+      . '<h2 class="block-title">Knowledge in the Field</h2><div class="content"><div class="view"><div class="view-content">'
+      . $row('/historical-and-contemporary-perspective', 'Historical and Contemporary Perspective ', '<p>The WGSS core and distribution requirements.</p><p>Students learn as well.</p>')
+      . $row('/interdisciplinarity', 'Interdisciplinarity', '<p>The study of women, gender, and sexuality is distinctly interdisciplinary.</p>')
+      . $row('/no-body', 'Title only', '')
+      . '</div></div></div></div></div>'
+      . '<div class="block" id="block-views-news-block"><div class="views-row"><div class="views-field-title">News</div></div></div></body></html>';
+
+    $acc = D7Context::liveBlockAccordion($html, 'block-views-knowledge-in-the-field-block');
+    $this->assertSame('Knowledge in the Field', $acc['title']);
+    $this->assertCount(3, $acc['items']);
+    $this->assertSame('Historical and Contemporary Perspective', $acc['items'][0]['q']);
+    $this->assertSame('<p>The WGSS core and distribution requirements.</p><p>Students learn as well.</p>', $acc['items'][0]['a']);
+    $this->assertSame('Interdisciplinarity', $acc['items'][1]['q']);
+    $this->assertSame('', $acc['items'][2]['a']);
+    // Not an accordion: a plain list keeps its own rules.
+    $this->assertSame([], D7Context::liveBlockAccordion($html, 'block-views-news-block')['items']);
+    $this->assertSame([], D7Context::liveBlockAccordion(str_replace('views-accordion-header', 'x', $html), 'block-views-knowledge-in-the-field-block')['items']);
+
+    $faq = D7Context::faqHtml($acc['items']);
+    $this->assertStringStartsWith('<p>[accordion]</p><h3>Historical and Contemporary Perspective</h3><p>The WGSS core', $faq);
+  }
+
 }

@@ -1571,6 +1571,74 @@ final class D7Context {
   }
 
   /**
+   * A D7 views accordion block on the live page, as its title and items.
+   *
+   * Parity scan (2026-11-03, WGSS /academics): D7 lists of a custom type
+   * drawn as a views accordion (each row's title field is the header, the
+   * other fields the panel) carried nothing over, as they have no images or
+   * videos. They become an Accordion (faq-content, menu-linked-views-pages).
+   *
+   * @return array
+   *   ['title' => the block's heading, 'items' => [['q', 'a']]]; no items
+   *   when the block isn't a views accordion.
+   */
+  public static function liveBlockAccordion(string $html, string $css_id): array {
+    $none = ['title' => '', 'items' => []];
+    if ($html === '' || !str_contains($html, 'views-accordion-header')) {
+      return $none;
+    }
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?>' . $html);
+    $el = $doc->getElementById($css_id);
+    if (!$el) {
+      return $none;
+    }
+    $clean = static fn(string $t): string => HtmlToLayoutBuilder::trimSpace(preg_replace('/\s+/u', ' ', $t));
+    $title = '';
+    $items = [];
+    foreach ($el->getElementsByTagName('*') as $node) {
+      $cls = ' ' . $node->getAttribute('class') . ' ';
+      if ($title === '' && preg_match('/^h[2-4]$/i', $node->tagName) && str_contains($cls, ' block-title ')) {
+        $title = $clean($node->textContent);
+      }
+      if (!str_contains($cls, ' views-row ')) {
+        continue;
+      }
+      $q = '';
+      $a = '';
+      foreach ($node->childNodes as $field) {
+        if (!$field instanceof \DOMElement) {
+          continue;
+        }
+        if (str_contains(' ' . $field->getAttribute('class') . ' ', ' views-accordion-header ')) {
+          $q = $clean($field->textContent);
+          continue;
+        }
+        // The panel: each field's content, without the views wrappers.
+        $content = $field;
+        foreach ($field->getElementsByTagName('*') as $inner) {
+          if (preg_match('/(^|\s)field-content(\s|$)/', (string) $inner->getAttribute('class'))) {
+            $content = $inner;
+            break;
+          }
+        }
+        $part = '';
+        foreach ($content->childNodes as $c) {
+          $part .= $doc->saveHTML($c);
+        }
+        $part = trim($part);
+        if ($clean(strip_tags($part)) !== '') {
+          $a .= preg_match('/^</', $part) ? $part : '<p>' . $part . '</p>';
+        }
+      }
+      if ($q !== '') {
+        $items[] = ['q' => $q, 'a' => $a];
+      }
+    }
+    return ['title' => $title, 'items' => $items];
+  }
+
+  /**
    * A D7 list row's title: its heading or title field, or short row text.
    */
   public static function rowTitle(\DOMElement $row): string {
