@@ -1015,14 +1015,68 @@ final class D7Context {
     [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
     $rows = self::db()->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
       [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
-    foreach ([$display, 'default'] as $id) {
-      $options = isset($rows[$id]) ? @unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) : NULL;
-      if (isset($options['pager']['options']['items_per_page'])) {
-        return (int) $options['pager']['options']['items_per_page'];
+    $options = static fn(string $id): array => isset($rows[$id]) ? (@unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) ?: []) : [];
+    return self::itemsPerPage($display === 'default' ? [] : $options($display), $options('default'));
+  }
+
+  /**
+   * How many items a D7 display shows, from its options and the default's.
+   *
+   * Parity scan (2026-11-03, WGSS /publications): a display with its own
+   * pager settings uses them, even when they don't say how many ("display
+   * all items" has only an offset). The default display's 10 a page cut
+   * D7's 39 books to 10.
+   */
+  public static function itemsPerPage(array $display, array $default): int {
+    foreach ([$display, $default] as $options) {
+      if (isset($options['pager'])) {
+        return in_array($options['pager']['type'] ?? '', ['none', ''], TRUE) && empty($options['pager']['options']['items_per_page'])
+          ? 0 : (int) ($options['pager']['options']['items_per_page'] ?? 0);
       }
     }
     return 0;
   }
+
+  /**
+   * The Resource View field options for what a D7 publications list showed.
+   *
+   * Parity scan (2026-11-03, WGSS /publications): D7 showed each book's
+   * cover, author and year; YaleSites' Resource View shows them in its
+   * Portrait Grid (cover, authors, publish date, journal). Only fields D7
+   * drew (not excluded) count.
+   *
+   * @return array
+   *   [view mode, field options]: Portrait Grid with the matching options
+   *   when D7 showed an image per item, else Condensed and [].
+   */
+  public static function resourceListShows(array $view_options): array {
+    $shown = [];
+    foreach ((array) ($view_options['fields'] ?? []) as $id => $f) {
+      if (!empty($f['exclude'])) {
+        continue;
+      }
+      $name = (string) ($f['field'] ?? $id);
+      $type = (string) ($f['type'] ?? '');
+      if ($type === 'image' || preg_match('/image|cover|thumbnail/', $name)) {
+        $shown['show_thumbnail'] = 'show_thumbnail';
+      }
+      elseif (preg_match('/author|professor|editor/', $name)) {
+        $shown['show_authors'] = 'show_authors';
+      }
+      elseif (preg_match('/year|publication_date/', $name)) {
+        $shown['show_publish_date'] = 'show_publish_date';
+      }
+      elseif (preg_match('/journal|publisher/', $name)) {
+        $shown['show_journal_name'] = 'show_journal_name';
+      }
+    }
+    return isset($shown['show_thumbnail']) ? ['portrait_grid', $shown] : ['condensed', []];
+  }
+
+  /**
+   * D7 publication fields that hold the year (spike_resources reads them).
+   */
+  public const PUBLICATION_YEAR_FIELDS = ['field_year_of_publication', 'field_year', 'field_publication_year', 'field_publication_date'];
 
   /**
    * The title a D7 views block display shows when its block title is blank.
