@@ -3139,6 +3139,61 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * The galleries a menu-linked Views list shows, newest first, with headings.
+   *
+   * Eall-galleries-one-page (Michael, Nov 2 evening calls board): a Views
+   * list of multi-image items becomes one page with a Gallery per item,
+   * newest first by the item's D7 date (its created date when it has none),
+   * each headed by its D7 title and that date.
+   *
+   * @param array $items
+   *   Each: 'nid', 'title', 'date' (a D7 date, datetime or datestamp value,
+   *   or '') and 'created' (a Unix time).
+   *
+   * @return array
+   *   The items, newest first, each with 'heading' (heading_html) added.
+   */
+  public static function galleryLandingOrder(array $items): array {
+    foreach ($items as &$it) {
+      $date = trim((string) ($it['date'] ?? ''));
+      $ts = NULL;
+      if (ctype_digit($date)) {
+        $ts = (int) $date;
+      }
+      elseif (preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $date, $dm) && checkdate((int) $dm[2], max(1, (int) $dm[3]), (int) $dm[1])) {
+        $ts = gmmktime(0, 0, 0, (int) $dm[2], max(1, (int) $dm[3]), (int) $dm[1]);
+      }
+      $it['sort'] = $ts ?? (int) ($it['created'] ?? 0);
+      $title = self::trimSpace(html_entity_decode(strip_tags((string) ($it['title'] ?? '')), ENT_QUOTES | ENT_HTML5));
+      $it['heading'] = htmlspecialchars($title, ENT_NOQUOTES) . ($it['sort'] ? ' (' . gmdate('F j, Y', $it['sort']) . ')' : '');
+    }
+    unset($it);
+    usort($items, static fn($a, $b) => [$b['sort'], (int) ($b['created'] ?? 0), (int) ($b['nid'] ?? 0)] <=> [$a['sort'], (int) ($a['created'] ?? 0), (int) ($a['nid'] ?? 0)]);
+    return array_map(static function ($it) {
+      unset($it['sort']);
+      return $it;
+    }, $items);
+  }
+
+  /**
+   * A Gallery block of D7 images under a heading (eall-galleries-one-page).
+   *
+   * @param string $heading
+   *   The Gallery's own heading (heading_html).
+   * @param array $images
+   *   Each: 'src' and 'alt', as ExtraFields::galleryImages().
+   */
+  public function galleryBlock(string $heading, array $images): ?BlockContentInterface {
+    $items = [];
+    foreach ($images as $img) {
+      if ($media = $this->mediaForSrc($img['src'], $img['alt'])) {
+        $items[] = $this->paragraph('gallery_item', ['field_media' => ['target_id' => $media->id()]]);
+      }
+    }
+    return $items ? $this->block('gallery', 'Gallery', ['field_heading' => ['value' => $heading, 'format' => 'heading_html'], 'field_gallery_items' => $items]) : NULL;
+  }
+
+  /**
    * One reusable image block per D7 header block, shared by every page.
    */
   private function reusableImage(array $hb): ?BlockContentInterface {
