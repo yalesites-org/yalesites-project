@@ -1,0 +1,242 @@
+<?php
+
+namespace Drupal\Tests\ys_migrate_spike\Unit;
+
+use Drupal\block_content\BlockContentInterface;
+use Drupal\Component\Uuid\UuidInterface;
+use Drupal\Core\Entity\EntityStorageInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Entity\Query\QueryInterface;
+use Drupal\node\NodeInterface;
+use Drupal\Tests\UnitTestCase;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
+
+/**
+ * Fixtures for built rulings that had none (drain list, 2026-11-03).
+ *
+ * See poc/day/untested-rulings-2026-11-03.md in the grading repo.
+ *
+ * @group ys_migrate_spike
+ * @coversDefaultClass \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder
+ */
+class UntestedRulingsTest extends UnitTestCase {
+
+  /**
+   * Block content the plugin created, as create() got it.
+   *
+   * @var array
+   */
+  private array $created = [];
+
+  /**
+   * The converter with a fake node storage holding these profiles.
+   *
+   * @param array $profiles
+   *   Profile nid => ['title' => ..., 'field_email' => ...].
+   */
+  private function plugin(array $profiles): HtmlToLayoutBuilder {
+    $nodes = $this->createMock(EntityStorageInterface::class);
+    $nodes->method('getQuery')->willReturnCallback(function () use ($profiles) {
+      $conditions = [];
+      $query = $this->createMock(QueryInterface::class);
+      $query->method('accessCheck')->willReturnSelf();
+      $query->method('range')->willReturnSelf();
+      $query->method('condition')->willReturnCallback(function ($field, $value) use (&$conditions, $query) {
+        $conditions[$field] = $value;
+        return $query;
+      });
+      $query->method('execute')->willReturnCallback(function () use (&$conditions, $profiles) {
+        $ids = [];
+        foreach ($profiles as $nid => $p) {
+          if ($conditions['type'] === 'profile' && array_diff_key($conditions, ['type' => 1]) == array_intersect_key($p, array_diff_key($conditions, ['type' => 1]))) {
+            $ids[$nid] = (string) $nid;
+          }
+        }
+        return array_slice($ids, 0, 1, TRUE);
+      });
+      return $query;
+    });
+    $nodes->method('load')->willReturnCallback(function ($nid) {
+      $node = $this->createMock(NodeInterface::class);
+      $node->method('id')->willReturn((int) $nid);
+      return $node;
+    });
+    $blocks = $this->createMock(EntityStorageInterface::class);
+    $blocks->method('create')->willReturnCallback(function (array $values) {
+      $this->created[] = $values;
+      return $this->createMock(BlockContentInterface::class);
+    });
+    $etm = $this->createMock(EntityTypeManagerInterface::class);
+    $etm->method('getStorage')->willReturnMap([['node', $nodes], ['block_content', $blocks]]);
+    return new HtmlToLayoutBuilder([], 'spike_html_to_layout_builder', [], $etm, $this->createMock(UuidInterface::class));
+  }
+
+  /**
+   * Calls a private method of the plugin.
+   */
+  private static function call(HtmlToLayoutBuilder $plugin, string $method, ...$args) {
+    return (new \ReflectionMethod(HtmlToLayoutBuilder::class, $method))->invoke($plugin, ...$args);
+  }
+
+  /**
+   * People-list-reuses-profiles (batch-2 calls board, 2026-10-29).
+   *
+   * History staff: a person on a people list page who already has a profile
+   * keeps it. Same email first, else same name.
+   *
+   * @covers ::existingProfile
+   */
+  public function testPeopleListReusesAProfileByEmailThenName(): void {
+    $plugin = $this->plugin([
+      7 => ['title' => 'Anne Eller', 'field_email' => 'anne.eller@yale.edu'],
+      9 => ['title' => 'Dana Lee', 'field_email' => 'dana.lee@yale.edu'],
+    ]);
+    // The email wins, even under another spelling of the name.
+    $this->assertSame(7, self::call($plugin, 'existingProfile', ['name' => 'Anne E. Eller', 'email' => 'anne.eller@yale.edu'])->id());
+    // No email on the list: the name finds it.
+    $this->assertSame(9, self::call($plugin, 'existingProfile', ['name' => 'Dana Lee', 'email' => NULL])->id());
+    // An email that matches nobody still falls back to the name.
+    $this->assertSame(9, self::call($plugin, 'existingProfile', ['name' => 'Dana Lee', 'email' => 'dlee@gmail.com'])->id());
+    // Someone new gets a new profile.
+    $this->assertNull(self::call($plugin, 'existingProfile', ['name' => 'Sam Park', 'email' => 'sam.park@yale.edu']));
+    // An entry with no name and no email never matches a profile.
+    $this->assertNull(self::call($plugin, 'existingProfile', ['name' => '', 'email' => '']));
+  }
+
+  /**
+   * Single-person-letter-reference-card (batch-2 calls board, 2026-10-29).
+   *
+   * History /welcome-dus: letterPerson() leaves a [[spike:reference:<nid>]]
+   * marker for a person with a profile; it becomes a Reference Card block
+   * pointing at that profile. (letterPerson() itself is in
+   * BatchTwoCallsTest.)
+   *
+   * @covers ::walk
+   * @covers ::blocksFor
+   */
+  public function testLetterPersonMarkerBecomesAReferenceCard(): void {
+    $doc = new \DOMDocument();
+    $doc->loadHTML('<?xml encoding="utf-8"?><div><p>[[spike:reference:42]]</p><p>Greetings History Majors,</p></div>');
+    $walk = new \ReflectionMethod(HtmlToLayoutBuilder::class, 'walk');
+    $parts = $walk->invoke(NULL, $doc->getElementsByTagName('p')->item(0), 'd7');
+    $this->assertSame([['type' => 'reference', 'nid' => 42]], $parts);
+    // Only a paragraph that is the marker alone.
+    $doc->loadHTML('<?xml encoding="utf-8"?><p>See [[spike:reference:42]] below</p>');
+    $this->assertNotSame('reference', $walk->invoke(NULL, $doc->getElementsByTagName('p')->item(0), 'd7')[0]['type'] ?? NULL);
+
+    $plugin = $this->plugin([]);
+    $blocks = self::call($plugin, 'blocksFor', $parts[0], FALSE);
+    $this->assertCount(1, $blocks);
+    $this->assertSame('reference_card', $this->created[0]['type']);
+    $this->assertSame('Reference Card', $this->created[0]['info']);
+    $this->assertSame(['target_id' => 42], $this->created[0]['field_content_ref']);
+    $this->assertFalse($this->created[0]['reusable']);
+  }
+
+  /**
+   * One assignment from site_settings.php, which runs as a drush script.
+   */
+  private static function scriptExpression(string $variable): string {
+    $src = file_get_contents(dirname(__DIR__, 3) . '/scripts/site_settings.php');
+    preg_match_all('/^\s*\$' . $variable . ' = (.+);$/m', $src, $m);
+    self::assertCount(1, $m[1], "One \$$variable assignment in site_settings.php");
+    return $m[1][0];
+  }
+
+  /**
+   * Menu-basic-unless-dropdowns (batch-3 calls board, 2026-11-02).
+   *
+   * A basic header unless the live D7 menu showed dropdowns, and a lone
+   * level-3 link never makes a mega menu (Post Lab).
+   */
+  public function testHeaderIsBasicUnlessD7ShowedDropdowns(): void {
+    $expression = self::scriptExpression('variation');
+    $header = static function (int $depth, int $level3, ?int $dropdowns) use ($expression): string {
+      return eval("return $expression;");
+    };
+    // Post Lab: one level-3 link, never mega, probed or not.
+    $this->assertSame('basic', $header(3, 1, NULL));
+    $this->assertSame('basic', $header(3, 1, 4));
+    // Three levels, but D7 showed no dropdowns (EALL): basic.
+    $this->assertSame('basic', $header(3, 6, 0));
+    // D7 showed dropdowns and the menu has a real third level: mega.
+    $this->assertSame('mega', $header(3, 6, 2));
+    // No probe: the menu depth decides.
+    $this->assertSame('mega', $header(4, 3, NULL));
+    // Two levels fit the basic header whatever D7 showed.
+    $this->assertSame('basic', $header(2, 0, 5));
+  }
+
+  /**
+   * Menu-basic-unless-dropdowns: labels over 30 characters are flagged.
+   *
+   * WGSS: the note's wording is what poc/handoff.py turns into a red flag.
+   */
+  public function testLongMenuLabelsAreNoted(): void {
+    $src = file_get_contents(dirname(__DIR__, 3) . '/scripts/site_settings.php');
+    $this->assertStringContainsString('if (mb_strlen(trim((string) $ml->label())) > 30) {', $src);
+    $this->assertStringContainsString("sprintf('Long menu labels (over 30 characters): %d label(s) to shorten: %s.', count(\$long), implode(', ', \$long))", $src);
+  }
+
+  /**
+   * D7-hotlinks-never-ship (batch-3 calls board, 2026-11-02).
+   *
+   * Which links count as the site's own D7 domain: with or without www, any
+   * path, query or fragment kept apart from the path. Other Yale hosts and
+   * subdomains of the D7 host are not the D7 site.
+   */
+  public function testOwnD7DomainLinksAreFound(): void {
+    $own = 'forscherlab.yale.edu';
+    $bare = eval('return ' . self::scriptExpression('bare') . ';');
+    $pattern = eval('return ' . self::scriptExpression('pattern') . ';');
+    $match = static function (string $url) use ($pattern): ?array {
+      return preg_match($pattern, $url, $m) && $m[0] === $url ? $m : NULL;
+    };
+    $this->assertSame('/publications', $match('https://forscherlab.yale.edu/publications')[1]);
+    $this->assertSame('/publications', $match('http://www.forscherlab.yale.edu/publications')[1]);
+    $this->assertSame('/publications', $match('HTTPS://ForscherLab.yale.edu/publications')[1]);
+    $this->assertNotNull($match('https://forscherlab.yale.edu'));
+    $people = $match('https://forscherlab.yale.edu/people?page=2#alumni');
+    $this->assertSame('/people', $people[1]);
+    $this->assertSame('?page=2#alumni', $people[2]);
+    $this->assertNull($match('https://medicine.yale.edu/forscherlab'));
+    $this->assertNull($match('https://news.forscherlab.yale.edu/x'));
+    $this->assertNull($match('mailto:info@forscherlab.yale.edu'));
+
+    // The unlink step: a link left pointing at the D7 domain keeps its words.
+    $unlink = static fn(string $html): string => preg_replace('#<a\b[^>]*\bhref=["\']https?://(?:www\.)?' . $bare . '(?:[/?\#][^"\']*)?["\'][^>]*>(.*?)</a>#is', '$1', $html);
+    $src = file_get_contents(dirname(__DIR__, 3) . '/scripts/site_settings.php');
+    $this->assertStringContainsString("preg_replace('#<a\\b[^>]*\\bhref=[\"\\']https?://(?:www\\.)?' . \$bare . '(?:[/?\\#][^\"\\']*)?[\"\\'][^>]*>(.*?)</a>#is', '\$1', \$new, -1, \$unlinked)", $src);
+    $this->assertSame('<p>See the <em>archive</em> for more.</p>', $unlink('<p>See the <a href="https://forscherlab.yale.edu/gallery/old" target="_blank"><em>archive</em></a> for more.</p>'));
+    $this->assertSame('<p>Old site</p>', $unlink("<p><a href='http://www.forscherlab.yale.edu'>Old site</a></p>"));
+    $kept = '<p><a href="https://medicine.yale.edu/forscherlab">Lab page</a></p>';
+    $this->assertSame($kept, $unlink($kept));
+  }
+
+  /**
+   * D7-hotlinks-never-ship: absolute own-domain main menu links.
+   *
+   * Forscher's menu link https://forscherlab.yale.edu/publications is read as
+   * the site path /publications, so the Views page step can build its list.
+   */
+  public function testOwnDomainMenuLinkIsASitePath(): void {
+    $src = file_get_contents(dirname(__DIR__, 3) . '/scripts/site_settings.php');
+    $find = <<<'RE'
+/preg_match\(('#\^https\?[^,]+? \. \$own_menu_host \. '[^']+'),/
+RE;
+    $this->assertSame(1, preg_match($find, $src, $m), 'The menu host pattern in site_settings.php');
+    $own_menu_host = preg_quote('forscherlab.yale.edu', '#');
+    $menu = eval('return ' . $m[1] . ';');
+    $this->assertSame(1, preg_match($menu, 'https://forscherlab.yale.edu/publications', $hm));
+    $this->assertSame('/publications', $hm[1]);
+    $this->assertSame(1, preg_match($menu, 'http://www.forscherlab.yale.edu/research/water', $hm));
+    $this->assertSame('/research/water', $hm[1]);
+    // Not asserted: with a trailing slash the path keeps it ('/research/
+    // water/'), so the alias and Views path lookups miss and the link is
+    // left to the D7 links step (reported on the drain list).
+    // A query or another host stays absolute for the D7 links step.
+    $this->assertSame(0, preg_match($menu, 'https://forscherlab.yale.edu/people?page=2'));
+    $this->assertSame(0, preg_match($menu, 'https://medicine.yale.edu/publications'));
+  }
+
+}
