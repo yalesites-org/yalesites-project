@@ -5,6 +5,7 @@ namespace Drupal\Tests\ys_migrate_spike\Unit;
 use Drupal\Tests\UnitTestCase;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExternalRedirect;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PersonPosition;
 
 /**
@@ -103,6 +104,44 @@ class ParityFixesTest extends UnitTestCase {
     $this->assertNull(D7Context::pathArgumentField($page_1, $default));
     $this->assertSame('field_topic', D7Context::pathArgumentField(['path' => 'news/%', 'arguments' => ['tid' => ['field' => 'field_topic_tid']]]));
     $this->assertNull(D7Context::pathArgumentField(['path' => 'news/%', 'arguments' => []], $default));
+  }
+
+  /**
+   * D7 video field URLs become the https watch URLs oEmbed accepts.
+   *
+   * The values as stored (yalesite268 field_video, video_embed_field): core's
+   * oEmbed providers only match https, so http://youtu.be/ID media rendered
+   * empty with "No matching provider found" on 18 EPE video pages.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::fieldVideoUrls
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::videoUrl
+   */
+  public function testFieldVideoUrlsAreCanonical(): void {
+    $this->assertSame(['https://www.youtube.com/watch?v=45hMNGTlaIs'], D7Context::fieldVideoUrls('http://youtu.be/45hMNGTlaIs'));
+    $this->assertSame(['https://www.youtube.com/watch?v=HNR4fQq5ECo'], D7Context::fieldVideoUrls('http://www.youtube.com/watch?v=HNR4fQq5ECo'));
+    $this->assertSame(['https://www.youtube.com/watch?v=JgXArBqDqFk'], D7Context::fieldVideoUrls('https://youtu.be/JgXArBqDqFk'));
+    // yalesite448 and yalesite695 stored http Vimeo URLs.
+    $this->assertSame(['https://vimeo.com/23609635'], D7Context::fieldVideoUrls('http://vimeo.com/23609635'));
+    $this->assertSame([], D7Context::fieldVideoUrls('public://video_embed_field_thumbnails/youtube/45hMNGTlaIs.jpg'));
+
+    $watch = 'https://www.youtube.com/watch?v=HNR4fQq5ECo';
+    foreach ([
+      'http://www.youtube.com/watch?v=HNR4fQq5ECo',
+      'https://youtube.com/watch?v=HNR4fQq5ECo',
+      '//www.youtube.com/embed/HNR4fQq5ECo',
+      'https://www.youtube.com/embed/HNR4fQq5ECo?si=jn227B3-dQNGXDLE',
+      'https://www.youtube-nocookie.com/embed/HNR4fQq5ECo?rel=0',
+      'http://youtu.be/HNR4fQq5ECo',
+      'https://www.youtube.com/watch?app=desktop&v=HNR4fQq5ECo',
+      'https://www.youtube.com/watch?time_continue=115&amp;v=HNR4fQq5ECo',
+      'https://www.youtube.com/v/HNR4fQq5ECo',
+    ] as $src) {
+      $this->assertSame($watch, HtmlToLayoutBuilder::videoUrl($src), $src);
+    }
+    foreach (['https://player.vimeo.com/video/26963825?title=0', '//player.vimeo.com/video/26963825', 'http://vimeo.com/26963825'] as $src) {
+      $this->assertSame('https://vimeo.com/26963825', HtmlToLayoutBuilder::videoUrl($src), $src);
+    }
+    $this->assertNull(HtmlToLayoutBuilder::videoUrl('https://www.youtube.com/user/yale'));
   }
 
 }

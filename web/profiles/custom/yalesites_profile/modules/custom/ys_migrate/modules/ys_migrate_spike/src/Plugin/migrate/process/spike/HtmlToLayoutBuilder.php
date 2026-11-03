@@ -5454,13 +5454,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
-   * Turns a YouTube or Vimeo embed URL into an oEmbed watch URL, or NULL.
+   * Turns a YouTube or Vimeo URL into the oEmbed watch URL, or NULL.
+   *
+   * Core's oEmbed providers only match https://*.youtube.com/watch,
+   * https://youtu.be/ and https://vimeo.com/, so http://, protocol-relative,
+   * bare youtube.com, /embed/, youtube-nocookie and player.vimeo.com URLs
+   * all become https://www.youtube.com/watch?v=ID or https://vimeo.com/ID.
    */
   public static function videoUrl(string $src): ?string {
+    $src = html_entity_decode($src, ENT_QUOTES | ENT_HTML5);
     if (str_starts_with($src, '//')) {
       $src = 'https:' . $src;
     }
-    if (preg_match('#(?:youtube(?:-nocookie)?\.com/(?:embed/|v/|watch\?v=)|youtu\.be/)([A-Za-z0-9_-]{11})#', $src, $m)) {
+    if (preg_match('#(?:youtube(?:-nocookie)?\.com/(?:embed/|v/|watch\?(?:[^\#\s"\']*?&)?v=)|youtu\.be/)([A-Za-z0-9_-]{11})#i', $src, $m)) {
       return 'https://www.youtube.com/watch?v=' . $m[1];
     }
     if (preg_match('#vimeo\.com/(?:video/)?(\d+)#', $src, $m)) {
@@ -5822,6 +5828,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * Creates a video block on a (reused) oEmbed video media item.
    */
   private function videoBlock(string $url): BlockContentInterface {
+    $url = self::videoUrl($url) ?? $url;
     $storage = $this->entityTypeManager->getStorage('media');
     $existing = $storage->loadByProperties(['bundle' => 'video', 'field_media_oembed_video' => $url]);
     $media = reset($existing) ?: $storage->create([
