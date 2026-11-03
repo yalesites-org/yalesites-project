@@ -960,7 +960,7 @@ if ($phase === 'post') {
         }
         $card = \Drupal::entityTypeManager()->getStorage('paragraph')->create([
           'type' => 'custom_card',
-          'field_heading' => ['value' => htmlspecialchars($res->label(), ENT_NOQUOTES), 'format' => 'heading_html'],
+          'field_heading' => ['value' => HtmlToLayoutBuilder::plainHeading($res->label()), 'format' => 'heading_html'],
           'field_link' => ['uri' => 'entity:node/' . $res->id(), 'title' => $res->label()],
         ] + ($res->hasField('field_teaser_media') && !$res->get('field_teaser_media')->isEmpty() ? ['field_image' => ['target_id' => $res->get('field_teaser_media')->target_id]] : []));
         $card->save();
@@ -974,7 +974,7 @@ if ($phase === 'post') {
         'info' => $heading ?: 'Publications',
         'reusable' => FALSE,
         'field_cards' => $cards,
-      ] + ($heading !== '' ? ['field_heading' => ['value' => htmlspecialchars($heading, ENT_NOQUOTES), 'format' => 'heading_html']] : []));
+      ] + ($heading !== '' ? ['field_heading' => ['value' => HtmlToLayoutBuilder::plainHeading($heading), 'format' => 'heading_html']] : []));
       $block->save();
       $layout = $profile->get('layout_builder__layout');
       $layout->appendSection(new Section('layout_onecol', ['label' => $heading ?: 'Publications'], [
@@ -1366,7 +1366,7 @@ if ($phase === 'post') {
           }
           $card = $etm->getStorage('paragraph')->create([
             'type' => 'custom_card',
-            'field_heading' => ['value' => htmlspecialchars($item_page->label(), ENT_NOQUOTES), 'format' => 'heading_html'],
+            'field_heading' => ['value' => HtmlToLayoutBuilder::plainHeading($item_page->label()), 'format' => 'heading_html'],
             'field_link' => ['uri' => 'entity:node/' . $item_page->id(), 'title' => $item_page->label()],
           ] + ($item_page->hasField('field_teaser_media') && !$item_page->get('field_teaser_media')->isEmpty() ? ['field_image' => ['target_id' => $item_page->get('field_teaser_media')->target_id]] : []));
           $card->save();

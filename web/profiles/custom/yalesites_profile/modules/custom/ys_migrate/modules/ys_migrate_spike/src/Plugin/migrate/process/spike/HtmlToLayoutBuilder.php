@@ -2600,7 +2600,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     foreach ($links as $l) {
       $items[] = ['uri' => self::linkUri($l['url']), 'title' => $l['title']];
     }
-    $this->bands[] = $this->block('quick_links', 'Quick Links', ['field_heading' => ['value' => htmlspecialchars($heading, ENT_NOQUOTES), 'format' => 'heading_html'], 'field_links' => $items]);
+    $this->bands[] = $this->block('quick_links', 'Quick Links', ['field_heading' => ['value' => self::plainHeading($heading), 'format' => 'heading_html'], 'field_links' => $items]);
     return TRUE;
   }
 
@@ -3609,7 +3609,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $items = [];
         foreach ($part['cards'] as $c) {
           $items[] = $this->paragraph('custom_card', [
-            'field_heading' => ['value' => htmlspecialchars($c['heading'], ENT_NOQUOTES), 'format' => 'heading_html'],
+            'field_heading' => ['value' => self::plainHeading($c['heading']), 'format' => 'heading_html'],
             'field_text' => ['value' => $c['text'] !== '' ? '<p>' . htmlspecialchars($c['text'], ENT_NOQUOTES) . '</p>' : '', 'format' => 'heading_html'],
             'field_link' => ['uri' => self::linkUri($c['href']), 'title' => $c['title']],
           ] + (!empty($c['img']) && ($media = $this->mediaForSrc($c['img']['src'], $c['img']['alt'])) ? ['field_image' => ['target_id' => $media->id()]] : []));
@@ -4718,6 +4718,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       'pinned_to_top' => 0,
       'pin_label' => NULL,
     ]);
+  }
+
+  /**
+   * A heading the theme prints as plain text, as that text.
+   *
+   * Parity scan (2026-11-03, Green Chemistry): custom card, card collection
+   * and quick links headings print the field's raw text, and Twig escapes
+   * it, so an escaped "F&amp;ES" showed as "F&amp;amp;ES". The value is the
+   * plain words: no tags, entities decoded.
+   */
+  public static function plainHeading(string $heading): string {
+    return self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($heading), ENT_QUOTES | ENT_HTML5)));
   }
 
   /**
