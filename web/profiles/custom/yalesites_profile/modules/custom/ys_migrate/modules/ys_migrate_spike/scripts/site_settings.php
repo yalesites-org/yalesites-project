@@ -516,7 +516,9 @@ if ($phase === 'post') {
   // migration. D7 showed no date; neither does YaleSites.
   if ($db->schema()->tableExists('migrate_map_spike_resources')) {
     $years = [];
-    foreach (['field_year_of_publication', 'field_year'] as $f) {
+    // Parity scan (2026-11-03, WGSS): every year field the migration reads;
+    // WGSS keeps its years in field_publication_year, so all were cleared.
+    foreach (D7Context::PUBLICATION_YEAR_FIELDS as $f) {
       if ($d7->schema()->tableExists("field_data_$f")) {
         $years += array_flip($d7->query("SELECT entity_id FROM {field_data_$f} WHERE entity_type = 'node' AND {$f}_value IS NOT NULL AND {$f}_value <> ''")->fetchCol());
       }
@@ -1617,7 +1619,10 @@ if ($phase === 'post') {
       }
       catch (\Exception) {
       }
-      $views = ['' => HtmlToLayoutBuilder::resourceViewParams('', $per_page, 'field_publish_date:DESC', in_array($lopts['pager']['type'] ?? '', ['full', 'mini'], TRUE))];
+      // Parity scan (2026-11-03, WGSS /publications): D7's 39 book covers
+      // with author and year are a Portrait Grid of the same (proposed).
+      [$res_mode, $res_fields] = D7Context::resourceListShows($lopts);
+      $views = ['' => HtmlToLayoutBuilder::resourceViewParams('', $per_page, 'field_publish_date:DESC', in_array($lopts['pager']['type'] ?? '', ['full', 'mini'], TRUE), $res_mode, $res_fields)];
     }
     $components = [];
     foreach ($views as $heading => $view_params) {

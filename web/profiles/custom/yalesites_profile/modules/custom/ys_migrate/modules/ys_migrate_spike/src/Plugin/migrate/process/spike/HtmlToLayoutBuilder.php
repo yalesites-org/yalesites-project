@@ -4711,13 +4711,14 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * Resource View block params: condensed, newest first, one category or all.
    *
    * With $pager, $limit items per page with a pager (a D7 Views page that
-   * paged its list, Green Chemistry's /publications at 25).
+   * paged its list, Green Chemistry's /publications at 25). $mode and
+   * $field_options carry what D7 showed per item (D7Context::resourceListShows()).
    */
-  public static function resourceViewParams(string $filter = '', int $limit = 0, string $sort = 'field_publish_date:DESC', bool $pager = FALSE): string {
+  public static function resourceViewParams(string $filter = '', int $limit = 0, string $sort = 'field_publish_date:DESC', bool $pager = FALSE, string $mode = 'condensed', array $field_options = []): string {
     return json_encode([
-      'view_mode' => 'condensed',
+      'view_mode' => $mode,
       'filters' => ['types' => ['resource'], 'terms_include' => $filter !== '' ? [(int) $filter] : NULL, 'terms_exclude' => NULL],
-      'field_options' => [],
+      'field_options' => $field_options,
       'exposed_filter_options' => [],
       'search_fields' => [],
       'category_filter_label' => NULL,

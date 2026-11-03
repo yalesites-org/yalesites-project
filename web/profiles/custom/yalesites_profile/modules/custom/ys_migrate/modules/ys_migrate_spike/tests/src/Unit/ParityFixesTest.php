@@ -181,4 +181,60 @@ class ParityFixesTest extends UnitTestCase {
     $this->assertStringStartsWith('<p>[accordion]</p><h3>Historical and Contemporary Perspective</h3><p>The WGSS core', $faq);
   }
 
+  /**
+   * WGSS /publications: all 39 books as D7 showed them (cover, author, year).
+   *
+   * The page display's own pager says "display all items" (only an offset);
+   * the default display's 10 a page cut the list to 10. Display options as
+   * stored (yalesite471 views_display, view publications), trimmed.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::itemsPerPage
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::resourceListShows
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::resourceViewParams
+   */
+  public function testPublicationsListShowsAllBooksAsD7Did(): void {
+    $default = ['pager' => ['type' => 'full', 'options' => ['items_per_page' => '10']]];
+    $page = ['pager' => ['type' => 'none', 'options' => ['offset' => '0']]];
+    $this->assertSame(0, D7Context::itemsPerPage($page, $default));
+    // A display without its own pager uses the default's.
+    $this->assertSame(10, D7Context::itemsPerPage([], $default));
+    $this->assertSame(25, D7Context::itemsPerPage(['pager' => ['type' => 'full', 'options' => ['items_per_page' => '25']]], $default));
+    $this->assertSame(3, D7Context::itemsPerPage(['pager' => ['type' => 'some', 'options' => ['items_per_page' => 3]]], $default));
+    $this->assertSame(0, D7Context::itemsPerPage([], []));
+
+    $fields = [
+      'field_publication_image' => ['field' => 'field_publication_image', 'exclude' => 0, 'type' => 'image'],
+      'title' => ['field' => 'title', 'exclude' => 0],
+      'field_professor' => ['field' => 'field_professor', 'exclude' => 0, 'type' => 'entityreference_label'],
+      'field_publication_year' => ['field' => 'field_publication_year', 'exclude' => 0, 'type' => 'date_default'],
+      'edit_node' => ['field' => 'edit_node', 'exclude' => 0],
+    ];
+    [$mode, $options] = D7Context::resourceListShows(['fields' => $fields]);
+    $this->assertSame('portrait_grid', $mode);
+    $this->assertSame(['show_thumbnail' => 'show_thumbnail', 'show_authors' => 'show_authors', 'show_publish_date' => 'show_publish_date'], $options);
+    // No image per item (or an excluded one): the condensed list as ruled.
+    $fields['field_publication_image']['exclude'] = 1;
+    $this->assertSame(['condensed', []], D7Context::resourceListShows(['fields' => $fields]));
+
+    $params = json_decode(HtmlToLayoutBuilder::resourceViewParams('', 0, 'field_publish_date:DESC', FALSE, $mode, $options), TRUE);
+    $this->assertSame('portrait_grid', $params['view_mode']);
+    $this->assertSame('all', $params['display']);
+    $this->assertSame($options, $params['field_options']);
+    $this->assertSame('condensed', json_decode(HtmlToLayoutBuilder::resourceViewParams(), TRUE)['view_mode']);
+  }
+
+  /**
+   * The publish-date cleanup knows every year field the migration reads.
+   *
+   * WGSS keeps its years in field_publication_year: the cleanup only knew
+   * two fields, so 39 of 40 resources lost their year (and the sort).
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::PUBLICATION_YEAR_FIELDS
+   */
+  public function testPublicationYearFieldsMatchTheMigration(): void {
+    $yml = \Symfony\Component\Yaml\Yaml::parseFile(dirname(__DIR__, 3) . '/config/optional/migrate_plus.migration.spike_resources.yml');
+    $sources = array_map(static fn($s) => explode('/', $s)[0], $yml['process']['_year'][0]['source']);
+    $this->assertSame($sources, D7Context::PUBLICATION_YEAR_FIELDS);
+  }
+
 }
