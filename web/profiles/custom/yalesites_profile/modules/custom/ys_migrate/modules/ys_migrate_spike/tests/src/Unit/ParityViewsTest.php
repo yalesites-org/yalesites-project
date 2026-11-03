@@ -26,4 +26,20 @@ class ParityViewsTest extends UnitTestCase {
     $this->assertSame('R&D <beta>', HtmlToLayoutBuilder::plainHeading('R&amp;D &lt;beta&gt;'));
   }
 
+  /**
+   * Green Chemistry /publications: D7 paged 457 publications 25 at a time.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::resourceViewParams
+   */
+  public function testPublicationsViewsPageIsAPagedResourceView(): void {
+    $params = json_decode(HtmlToLayoutBuilder::resourceViewParams('', 25, 'field_publish_date:DESC', TRUE), TRUE);
+    $this->assertSame(['resource'], $params['filters']['types']);
+    $this->assertSame('condensed', $params['view_mode']);
+    $this->assertSame('pager', $params['display']);
+    $this->assertSame(25, $params['limit']);
+    // Without a D7 pager: a limited list, or all of them.
+    $this->assertSame('limit', json_decode(HtmlToLayoutBuilder::resourceViewParams('', 10), TRUE)['display']);
+    $this->assertSame('all', json_decode(HtmlToLayoutBuilder::resourceViewParams('', 0, 'field_publish_date:DESC', TRUE), TRUE)['display']);
+  }
+
 }

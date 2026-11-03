@@ -4698,8 +4698,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
 
   /**
    * Resource View block params: condensed, newest first, one category or all.
+   *
+   * With $pager, $limit items per page with a pager (a D7 Views page that
+   * paged its list, Green Chemistry's /publications at 25).
    */
-  public static function resourceViewParams(string $filter = '', int $limit = 0, string $sort = 'field_publish_date:DESC'): string {
+  public static function resourceViewParams(string $filter = '', int $limit = 0, string $sort = 'field_publish_date:DESC', bool $pager = FALSE): string {
     return json_encode([
       'view_mode' => 'condensed',
       'filters' => ['types' => ['resource'], 'terms_include' => $filter !== '' ? [(int) $filter] : NULL, 'terms_exclude' => NULL],
@@ -4711,7 +4714,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       'custom_vocab_included_terms' => NULL,
       'operator' => '+',
       'sort_by' => $sort,
-      'display' => $limit ? 'limit' : 'all',
+      'display' => $limit ? ($pager ? 'pager' : 'limit') : 'all',
       'limit' => $limit,
       'offset' => 0,
       'show_current_entity' => 0,
