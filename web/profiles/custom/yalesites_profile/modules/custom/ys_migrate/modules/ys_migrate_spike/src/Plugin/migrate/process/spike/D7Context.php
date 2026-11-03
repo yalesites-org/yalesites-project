@@ -1155,6 +1155,33 @@ final class D7Context {
     return $out;
   }
 
+  /**
+   * The field a wildcard Views page takes from its path, or NULL.
+   *
+   * Parity scan (2026-11-03, greenchemistry): people-page_2 at people/%
+   * takes "field_people_type_value" from the path word (/people/students
+   * lists "Students"). Only a display whose path has a % counts; its own
+   * arguments replace the default display's.
+   *
+   * @param array $display
+   *   The page display's options.
+   * @param array $default
+   *   The default display's options.
+   *
+   * @return string|null
+   *   The argument's field without its _value or _tid column, e.g.
+   *   "field_people_type".
+   */
+  public static function pathArgumentField(array $display, array $default = []): ?string {
+    if (!str_contains((string) ($display['path'] ?? ''), '%')) {
+      return NULL;
+    }
+    $arguments = isset($display['arguments']) ? (array) $display['arguments'] : (array) ($default['arguments'] ?? []);
+    $first = array_values($arguments)[0] ?? NULL;
+    $field = is_array($first) ? (string) ($first['field'] ?? '') : '';
+    return $field !== '' ? preg_replace('/_(tid|value)$/', '', $field) : NULL;
+  }
+
   public static function viewDisplayTypes(string $view_delta): array {
     $view_delta = self::viewDelta($view_delta);
     [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];

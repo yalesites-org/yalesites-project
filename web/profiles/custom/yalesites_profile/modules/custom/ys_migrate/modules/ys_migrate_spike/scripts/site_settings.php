@@ -29,6 +29,7 @@ use Drupal\Core\Database\Database;
 use Drupal\Core\Serialization\Yaml;
 use Drupal\layout_builder\SectionComponent;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExternalRedirect;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 
 $phase = $extra[0] ?? 'pre';
@@ -1147,6 +1148,20 @@ if ($phase === 'post') {
     if ($path === '' || $alias_manager->getPathByAlias("/$path") !== "/$path" || \Drupal::service('path.validator')->isValid($path)) {
       continue;
     }
+    // Parity scan (2026-11-03, greenchemistry): D7 redirected the path to a
+    // page or a person (/people/julie-zimmerman to user/41). The link goes
+    // where D7 sent visitors; it is never read as a wildcard Views page.
+    $redirected = ExternalRedirect::internalTargetFor($path);
+    if ($redirected !== NULL) {
+      [$rkind, $rid] = explode('/', $redirected);
+      $rnid = $rkind === 'user' ? $lookup('migrate_map_spike_profiles', $rid) : $node_for($rid);
+      if ($rnid) {
+        $link->set('link', ['uri' => 'entity:node/' . $rnid] + ($link->get('link')->first()?->getValue() ?? []));
+        $link->save();
+        $out['notes'][] = "Menu link \"{$link->label()}\" points at /$path, which D7 redirected to $redirected: it links to that page's YaleSites node/$rnid.";
+        continue;
+      }
+    }
     $row = $d7->query("SELECT v.name, v.base_table, d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid
       WHERE d.display_plugin = 'page' AND d.display_options LIKE :p", [':p' => '%s:4:"path";s:' . strlen($path) . ':"' . $path . '"%'])->fetchObject();
     if (!$row) {
@@ -1162,8 +1177,8 @@ if ($phase === 'post') {
       }
     }
     // A wildcard display (music's people/% with a people-type argument)
-    // answers any one-word child path.
-    if (!$row && str_contains($path, '/')) {
+    // answers any one-word child path, unless D7 redirected that path.
+    if (!$row && str_contains($path, '/') && $redirected === NULL) {
       $row = $d7->query("SELECT v.name, v.base_table, d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid
         WHERE d.display_plugin = 'page' AND d.display_options LIKE :p", [':p' => '%s:' . (strlen(dirname($path)) + 2) . ':"' . dirname($path) . '/%"%'])->fetchObject() ?: NULL;
     }
@@ -1476,11 +1491,29 @@ if ($phase === 'post') {
     // A people page filtered by its last path word ("faculty") uses the
     // affiliation term of that name, when there is one.
     $filter = '';
+    $word_filter = static function (string $word): string {
+      $slug = static fn(string $x): string => rtrim(trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($x)), '-'), 's');
+      $match = '';
+      foreach (\Drupal::entityTypeManager()->getStorage('taxonomy_term')->loadByProperties(['vid' => 'affiliation']) as $t) {
+        if ($slug($t->label()) === $slug($word)) {
+          $match = (string) $t->id();
+        }
+      }
+      return $match;
+    };
+    $opts = @unserialize((string) $row->display_options, ['allowed_classes' => FALSE]) ?: [];
+    // Parity scan (2026-11-03, greenchemistry): a wildcard display
+    // (people/% with a people-type argument) lists the type its path word
+    // names (/people/senior-staff is "Senior Staff"); its filter only says
+    // which types it can list. The path word comes first.
+    if ($kind === 'profiles' && str_contains($path, '/')
+      && preg_match('/people_type|affiliation|position|role/', (string) D7Context::pathArgumentField($opts, $lopts ?? []))) {
+      $filter = $word_filter(basename($path));
+    }
     // English: the D7 view filters by people types ("Adjunct Professors and
     // Senior Lecturers", "Full & Part time Lecturers"); the affiliation terms
     // with those names are the filter.
-    if ($kind === 'profiles') {
-      $opts = @unserialize((string) $row->display_options, ['allowed_classes' => FALSE]) ?: [];
+    if ($filter === '' && $kind === 'profiles') {
       $wanted = [];
       foreach ((array) ($opts['filters'] ?? []) as $f) {
         if (preg_match('/people_type|affiliation|position|role/', (string) ($f['field'] ?? '')) && is_array($f['value'] ?? NULL)) {
@@ -1493,14 +1526,7 @@ if ($phase === 'post') {
       }
     }
     if ($filter === '' && $kind === 'profiles' && str_contains($path, '/')) {
-      $word = basename($path);
-      $terms = \Drupal::entityTypeManager()->getStorage('taxonomy_term')->loadByProperties(['vid' => 'affiliation']);
-      $slug = static fn(string $x): string => rtrim(trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($x)), '-'), 's');
-      foreach ($terms as $t) {
-        if ($slug($t->label()) === $slug($word)) {
-          $filter = (string) $t->id();
-        }
-      }
+      $filter = $word_filter(basename($path));
     }
     // Batch-3 hub feedback (2026-11-01, Environmental Humanities): a D7 news
     // page filtered on a field ("Type" is "Public Humanities Grant") listed
