@@ -30,7 +30,9 @@ process:
   'path/pathauto': constants/zero
   field_first_name: { plugin: spike_person_name, source: '@_names', part: first }
   field_last_name: { plugin: spike_person_name, source: '@_names', part: last }
-  field_position: 'field_title/0/value'
+  # Parity scan (2026-11-03, greenchemistry): D7 titles are formatted text;
+  # the tags showed as text, and HTML over 255 characters failed the save.
+  field_position: { plugin: spike_position, source: 'field_title/0/value' }
   # Round 6: only when D7's people pages show it (four sites hid department
   # codes like "MEDNEU Neurology" that then showed in the profile banner).
   field_department:
