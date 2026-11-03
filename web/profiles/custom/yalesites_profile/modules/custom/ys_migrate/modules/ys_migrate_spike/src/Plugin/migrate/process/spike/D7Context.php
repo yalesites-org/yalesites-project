@@ -1382,8 +1382,8 @@ final class D7Context {
           if (!is_string($v)) {
             continue;
           }
-          if (preg_match_all('#https?://(?:www\.)?(?:youtube\.com/watch\?v=[\w-]+|youtu\.be/[\w-]+|vimeo\.com/\d+)#i', $v, $m)) {
-            array_push($urls, ...$m[0]);
+          if ($found = self::fieldVideoUrls($v)) {
+            array_push($urls, ...$found);
           }
           elseif (preg_match('/_(target_id|nid)$/', $col) && ctype_digit($v)) {
             $refs[] = (int) $v;
@@ -1399,6 +1399,29 @@ final class D7Context {
       }
     }
     return array_values(array_unique($urls));
+  }
+
+  /**
+   * The YouTube and Vimeo URLs in one D7 field value, as oEmbed watch URLs.
+   *
+   * Parity scan (2026-11-03, epe yalesite268): video_embed_field stored
+   * http://youtu.be/ID and http://www.youtube.com/watch?v=ID, and core's
+   * oEmbed providers only match https, so the video media said "No matching
+   * provider found" and rendered empty.
+   *
+   * @return string[]
+   *   Canonical https watch URLs, in the order found.
+   */
+  public static function fieldVideoUrls(string $value): array {
+    $urls = [];
+    if (preg_match_all('#https?://(?:www\.)?(?:youtube\.com/watch\?v=[\w-]+|youtu\.be/[\w-]+|vimeo\.com/\d+)#i', $value, $m)) {
+      foreach ($m[0] as $raw) {
+        if ($url = HtmlToLayoutBuilder::videoUrl($raw)) {
+          $urls[] = $url;
+        }
+      }
+    }
+    return $urls;
   }
 
   /**
