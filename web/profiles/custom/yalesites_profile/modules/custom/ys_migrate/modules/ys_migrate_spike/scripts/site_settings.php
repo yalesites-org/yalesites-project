@@ -1567,9 +1567,29 @@ if ($phase === 'post') {
     // "Past events" View under it, whatever period D7's own list showed.
     $calendar = $kind === 'event_list';
     $views = $calendar ? array_combine(['', 'Past events'], HtmlToLayoutBuilder::calendarViewParams(5)) : ['' => $params];
+    // Parity scan (2026-11-03, Green Chemistry /publications): a D7
+    // publications list is a Resource View of the migrated resources
+    // (citation-list-pages, publications-biblio), condensed, newest first,
+    // paged like D7. The View block's params are for posts, events and
+    // profiles only: a resources list showed the site's news.
+    $resources = $kind === 'resources';
+    if ($resources) {
+      $per_page = 0;
+      try {
+        $per_page = D7Context::viewItemsPerPage("{$row->name}-{$row->id}");
+      }
+      catch (\Exception) {
+      }
+      $views = ['' => HtmlToLayoutBuilder::resourceViewParams('', $per_page, 'field_publish_date:DESC', in_array($lopts['pager']['type'] ?? '', ['full', 'mini'], TRUE))];
+    }
     $components = [];
     foreach ($views as $heading => $view_params) {
-      $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+      $block = \Drupal::entityTypeManager()->getStorage('block_content')->create($resources ? [
+        'type' => 'resource_view',
+        'info' => $page_title,
+        'reusable' => FALSE,
+        'field_view_resource_params' => ['params' => $view_params],
+      ] : [
         'type' => 'view',
         'info' => $heading !== '' ? $heading : $page_title,
         'reusable' => FALSE,
@@ -1587,7 +1607,7 @@ if ($phase === 'post') {
         }
       }
       $components[] = new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
-        'id' => 'inline_block:view',
+        'id' => $resources ? 'inline_block:resource_view' : 'inline_block:view',
         'label' => $heading !== '' ? $heading : $page_title,
         'provider' => 'layout_builder',
         'label_display' => FALSE,
