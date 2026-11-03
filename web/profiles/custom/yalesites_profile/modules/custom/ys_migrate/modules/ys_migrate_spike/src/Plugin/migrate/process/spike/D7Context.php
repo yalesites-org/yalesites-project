@@ -53,15 +53,19 @@ final class D7Context {
    * Follows D7 block visibility: listed pages (0 = all except, 1 = only),
    * content types, and roles (blocks limited to logged-in roles are skipped).
    * PHP visibility (2) can't be evaluated and is returned with php = TRUE.
+   * $paths, when given, are the D7 paths of a page that isn't a node (a Views
+   * page): $nid is 0 and $type '', so blocks limited to content types skip.
    *
    * @return object[]
    *   Rows with module, delta, title, region, php.
    */
-  public static function blocksOn(int $nid, string $type, array $regions, bool $is_front): array {
+  public static function blocksOn(int $nid, string $type, array $regions, bool $is_front, ?array $paths = NULL): array {
     $db = self::db();
     $theme = (string) self::variable('theme_default');
-    $alias = (string) $db->query("SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC", [':s' => "node/$nid"])->fetchField();
-    $paths = array_filter(["node/$nid", $alias]);
+    if ($paths === NULL) {
+      $alias = (string) $db->query("SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC", [':s' => "node/$nid"])->fetchField();
+      $paths = array_filter(["node/$nid", $alias]);
+    }
     $out = [];
     $rows = $db->query('SELECT module, delta, title, region, weight, visibility, pages FROM {block} WHERE theme = :t AND status = 1 AND region IN (:r[]) ORDER BY region, weight',
       [':t' => $theme, ':r[]' => $regions])->fetchAll();
@@ -1564,9 +1568,9 @@ final class D7Context {
   /**
    *
    */
-  public static function headerImageBlocks(int $nid, string $type, bool $is_front): array {
+  public static function headerImageBlocks(int $nid, string $type, bool $is_front, ?array $paths = NULL): array {
     $out = [];
-    foreach (self::blocksOn($nid, $type, self::HEADER_REGIONS, $is_front) as $b) {
+    foreach (self::blocksOn($nid, $type, self::HEADER_REGIONS, $is_front, $paths) as $b) {
       if ($b->module !== 'block' || !($custom = self::customBlock((string) $b->delta))) {
         continue;
       }
