@@ -211,6 +211,18 @@ final class D7Context {
   }
 
   /**
+   * Whether a fieldblock's field (fieldblockField()) is the node's own body.
+   *
+   * Parity scan (2026-11-03, Film Studies): some D7 sites hide the body in
+   * the node display and show it as a fieldblock block instead
+   * (block-fieldblock-node-page-full-body). The body already comes over as
+   * the page text, so the block is not placed again.
+   */
+  public static function fieldblockIsBody(?array $field): bool {
+    return $field !== NULL && ($field[0] ?? '') === 'node' && ($field[3] ?? '') === 'body';
+  }
+
+  /**
    * A fieldblock's field on node $nid as HTML, the way D7 showed it.
    *
    * Referenced nodes become cards (teaser image, title, teaser text, link);

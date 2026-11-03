@@ -280,4 +280,39 @@ class ParityFixesTest extends UnitTestCase {
     $this->assertCount(4, HtmlToLayoutBuilder::documentListPlan($docs)['entries']);
   }
 
+  /**
+   * A D7 body shown by a fieldblock comes over once (Film Studies).
+   *
+   * Film Studies (yalesite486) hides the body in the node display and shows
+   * it as block-fieldblock-node-page-full-body, so / and /undergraduate got
+   * the body twice: as the page text and again as the fieldblock.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::fieldblockIsBody
+   */
+  public function testBodyFieldblockIsTheBody(): void {
+    // fieldblockField() for md5('fieldblock-node-page-full-body').
+    $this->assertTrue(D7Context::fieldblockIsBody(['node', 'page', 'full', 'body']));
+    $this->assertFalse(D7Context::fieldblockIsBody(['node', 'page', 'full', 'field_news']));
+    $this->assertFalse(D7Context::fieldblockIsBody(['taxonomy_term', 'tags', 'full', 'body']));
+    $this->assertFalse(D7Context::fieldblockIsBody([]));
+    $this->assertFalse(D7Context::fieldblockIsBody(NULL));
+  }
+
+  /**
+   * Two text nodes side by side each keep only their own text.
+   *
+   * DOMText::wholeText is the text of every adjacent text node, so a DOM
+   * edit that left "a" next to "b" printed "abab".
+   */
+  public function testAdjacentTextNodesNotRepeated(): void {
+    $doc = new \DOMDocument();
+    $doc->loadHTML('<?xml encoding="utf-8"?><p><span>The world is awash in moving images.</span></p>');
+    $span = $doc->getElementsByTagName('span')->item(0);
+    $span->appendChild($doc->createTextNode(' Film and Media Studies.'));
+    $this->assertSame(2, $span->childNodes->length);
+    $walk = new \ReflectionMethod(HtmlToLayoutBuilder::class, 'walk');
+    $html = implode('', array_column($walk->invoke(NULL, $doc->getElementsByTagName('p')->item(0), 'd7'), 'html'));
+    $this->assertSame('<p><span>The world is awash in moving images. Film and Media Studies.</span></p>', $html);
+  }
+
 }

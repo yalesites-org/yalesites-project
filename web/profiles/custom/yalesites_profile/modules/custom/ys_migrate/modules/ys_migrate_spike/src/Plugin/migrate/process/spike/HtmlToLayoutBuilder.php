@@ -1501,7 +1501,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
   private static function blockText(\DOMNode $node): string {
     if ($node instanceof \DOMText) {
-      return $node->wholeText;
+      return $node->data;
     }
     $text = '';
     foreach ($node->childNodes as $c) {
@@ -2794,6 +2794,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $this->report("Homepage news D7 hand-picked ({$field[3]}) became a news list of the latest posts; the hand-picked teaser text is not shown.");
         continue;
       }
+      // Parity scan (2026-11-03, Film Studies / and /undergraduate): a
+      // fieldblock of the node's own body is the body itself, which already
+      // came over as the page text. Placing it too showed the text twice.
+      if ($b->module === 'fieldblock' && D7Context::fieldblockIsBody($field)) {
+        continue;
+      }
       // Day round 16 (andovernewton): a fieldblock shows a field of this node.
       if ($b->module === 'fieldblock' && $bundle === 'page' && ($chunk = D7Context::fieldblockHtml($nid, (string) $b->delta, trim((string) $b->title))) !== '') {
         $more = D7Context::moreLink($nid, D7Context::blockCssId('fieldblock', (string) $b->delta));
@@ -3988,7 +3994,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       for ($up = $node->parentNode, $in_pre = FALSE; $up && !$in_pre; $up = $up->parentNode) {
         $in_pre = $up instanceof \DOMElement && strtolower($up->tagName) === 'pre';
       }
-      $text = $in_pre ? $node->wholeText : preg_replace('/\s+/u', ' ', $node->wholeText);
+      // ->data, not ->wholeText: wholeText is the text of every adjacent text
+      // node, so two side by side (left by a DOM edit) each printed both.
+      $text = $in_pre ? $node->data : preg_replace('/\s+/u', ' ', $node->data);
       return [['type' => 'text', 'html' => htmlspecialchars($text, ENT_NOQUOTES)]];
     }
     if (!$node instanceof \DOMElement) {
