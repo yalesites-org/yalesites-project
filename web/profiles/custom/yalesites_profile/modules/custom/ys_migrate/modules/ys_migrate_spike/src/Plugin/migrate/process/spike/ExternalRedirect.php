@@ -61,6 +61,76 @@ class ExternalRedirect extends ProcessPluginBase {
   }
 
   /**
+   * The D7 system path (node/N, user/N) a redirected path ends at, if any.
+   *
+   * Parity scan (2026-11-03, greenchemistry): the main menu linked
+   * /people/julie-zimmerman, a D7 redirect to user/41 (her account, aliased
+   * people/julie-b-zimmerman). Not seen as a redirect, the path was read as
+   * the people/% Views page and got a people grid under her name.
+   */
+  public static function internalTargetFor(string $path): ?string {
+    $path = trim($path, '/');
+    if ($path === '') {
+      return NULL;
+    }
+    try {
+      $db = D7Context::db();
+      if (!$db->schema()->tableExists('redirect')) {
+        return NULL;
+      }
+      $redirects = [];
+      $aliases = [];
+      for ($hop = 0, $at = $path; $hop < 5 && !static::isExternal($at); $hop++) {
+        $next = (string) $db->query('SELECT redirect FROM {redirect} WHERE status = 1 AND source = :s ORDER BY rid DESC', [':s' => $at])->fetchField();
+        if ($next === '' || isset($redirects[$at])) {
+          $source = (string) $db->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $at])->fetchField();
+          if ($source !== '') {
+            $aliases[$at] = $source;
+          }
+          break;
+        }
+        $redirects[$at] = $next;
+        $at = trim(preg_replace('/[?#].*$/', '', $next), '/');
+      }
+    }
+    catch (\Exception) {
+      return NULL;
+    }
+    return static::follow($path, $redirects, $aliases);
+  }
+
+  /**
+   * Follows D7 internal redirects (and a final alias) to a system path.
+   *
+   * @param string $path
+   *   The path asked for.
+   * @param array<string, string> $redirects
+   *   D7 redirect source => redirect.
+   * @param array<string, string> $aliases
+   *   D7 alias => system path.
+   *
+   * @return string|null
+   *   node/N or user/N when $path redirected (directly or in a chain) to
+   *   one, else NULL (no redirect, an external one, or a loop).
+   */
+  public static function follow(string $path, array $redirects, array $aliases): ?string {
+    $at = trim($path, '/');
+    $seen = [];
+    while (isset($redirects[$at])) {
+      if (isset($seen[$at]) || static::isExternal($redirects[$at])) {
+        return NULL;
+      }
+      $seen[$at] = TRUE;
+      $at = trim(preg_replace('/[?#].*$/', '', $redirects[$at]), '/');
+    }
+    if (!$seen) {
+      return NULL;
+    }
+    $at = $aliases[$at] ?? $at;
+    return preg_match('#^(node|user)/\d+$#', $at) ? $at : NULL;
+  }
+
+  /**
    * An absolute http(s) URL (D7 redirects to its own paths stay internal).
    */
   public static function isExternal(string $url): bool {
