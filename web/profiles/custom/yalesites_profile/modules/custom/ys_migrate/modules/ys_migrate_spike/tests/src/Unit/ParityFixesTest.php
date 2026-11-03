@@ -237,4 +237,47 @@ class ParityFixesTest extends UnitTestCase {
     $this->assertSame($sources, D7Context::PUBLICATION_YEAR_FIELDS);
   }
 
+  /**
+   * A list of talks with poster links stays a list, not document Resources.
+   *
+   * EPE (yalesite268) /lectures: each line links a poster on the speaker's
+   * name and quotes the talk title outside the link. As document groups,
+   * 40 Resources were named for the speakers (talk titles hidden) and lines
+   * with a second link were split off below. Lines as stored (node 13).
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::titledOutsideLink
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::documentGroupsPlan
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::documentListPlan
+   */
+  public function testTalksWithPostersStayAList(): void {
+    $castle = '<p><strong>The Castle Lecture Series</strong></p><p>Past Castle Lecturers include</p><ul>'
+      . '<li><a href="/sites/default/files/files/Wizner%20poster.pdf">Ben Wizner</a> - “Above the Law, or Beneath It”</li>'
+      . '<li><a href="/sites/default/files/files/laitin%20poster.pdf">David Laitin</a> - “Africa: The Last Frontier for Development”</li>'
+      . '<li><a href="/sites/default/files/files/singer%20poster.pdf">Peter Singer</a> - “Effective Altruism”</li>'
+      . '<li><a href="/sites/default/files/files/doyle.pdf">Michael Doyle</a> - “Non Intervention and Intervention”</li>'
+      . '<li><a href="/sites/default/files/files/pippin.pdf">Robert Pippin</a> - <a href="http://yalepress.yale.edu/yupbooks/book.asp?isbn=9780300172065">“Political Psychology and American Myth”</a></li>'
+      . '</ul>';
+    $litowitz = '<p><strong>The Robert H. Litowitz Lectures</strong></p><ul>'
+      . '<li><a href="/sites/default/files/files/announcement.doc">Anne Phillips</a> -&nbsp;&quot;Worrying about Inequality When There is so Much Poverty in the World&quot;</li>'
+      . '<li><a href="/sites/default/files/files/poster.pdf">Mariko Hirose</a> - &quot;Our Moral and Legal Obligations to Displaced People&quot;</li>'
+      . '<li><a href="/sites/default/files/files/brown%20poster.pdf">Nathan Brown</a> - &quot;Popular Sovereignty and Religious Peoples in the Arab World&quot;</li>'
+      . '<li><a href="/sites/default/files/files/tracy.pdf">David Tracy</a> - &quot;God, The Open and the Void&quot;</li>'
+      . '</ul>';
+    $this->assertNull(HtmlToLayoutBuilder::documentGroupsPlan($castle . $litowitz));
+    $this->assertNull(HtmlToLayoutBuilder::documentListPlan($litowitz));
+
+    $this->assertTrue(HtmlToLayoutBuilder::titledOutsideLink('Ben Wizner - “Above the Law, or Beneath It”', 'Ben Wizner'));
+    $this->assertTrue(HtmlToLayoutBuilder::titledOutsideLink('Mariko Hirose - "Our Moral and Legal Obligations"', 'Mariko Hirose'));
+    // A titled document, with or without a quoted title or a short note.
+    $this->assertFalse(HtmlToLayoutBuilder::titledOutsideLink('“Diplomacy for the Next Century”', '“Diplomacy for the Next Century”'));
+    $this->assertFalse(HtmlToLayoutBuilder::titledOutsideLink('Annual Report 2019 (PDF, 2 MB)', 'Annual Report 2019'));
+    $this->assertFalse(HtmlToLayoutBuilder::titledOutsideLink('Issue 4 "Spring"', 'Issue 4'));
+    // Hebrew: the quote before the link names a story, not the document.
+    $this->assertFalse(HtmlToLayoutBuilder::titledOutsideLink('Shira Winter, The story "Pocket knife" by Shalom Aleichem Haolar Report', 'Haolar Report'));
+
+    // Titled documents still become Resources.
+    $docs = '<ul>' . implode('', array_map(static fn($n) => "<li><a href=\"/sites/default/files/files/report-$n.pdf\">Annual Report 20$n</a> (PDF)</li>", [15, 16, 17, 18])) . '</ul>';
+    $this->assertCount(4, HtmlToLayoutBuilder::documentListPlan($docs)['entries']);
+  }
+
 }

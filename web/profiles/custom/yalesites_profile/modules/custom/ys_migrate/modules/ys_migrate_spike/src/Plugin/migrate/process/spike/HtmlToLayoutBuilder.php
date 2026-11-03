@@ -719,6 +719,27 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Whether a list line's title is quoted outside its link.
+   *
+   * Parity scan (2026-11-03, EPE /lectures): "<a>Ben Wizner</a> - “Above
+   * the Law, or Beneath It”" links a lecture poster on the speaker's name;
+   * the line is a talk, titled by the quoted words outside the link. As a
+   * document list, each Resource was named for the speaker, the talk title
+   * was hidden and lines with a second link were split off below. Such a
+   * line isn't a titled document, so the list stays as D7 showed it. Only
+   * a line that starts with its link counts: Hebrew's 'Shira Winter, The
+   * story "Pocket knife" ... <a>Haolar Report</a>' is a titled document.
+   */
+  public static function titledOutsideLink(string $text, string $link_text): bool {
+    $at = $link_text !== '' ? mb_strpos($text, $link_text) : FALSE;
+    if ($at === FALSE || self::trimSpace(mb_substr($text, 0, $at)) !== '') {
+      return FALSE;
+    }
+    $outside = mb_substr($text, $at + mb_strlen($link_text));
+    return (bool) preg_match('/["\x{201C}\x{201D}][^"\x{201C}\x{201D}]*\p{L}\s+\p{L}[^"\x{201C}\x{201D}]*["\x{201C}\x{201D}]/u', $outside);
+  }
+
+  /**
    * The list plan of a page that is mainly a list of titled documents, or NULL.
    *
    * Batch-2 calls board (Michael, 2026-10-29, confirmed medium): a page that
@@ -759,7 +780,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $href = trim((string) $a->item(0)->getAttribute('href'));
       $title = $clean($a->item(0)->textContent);
-      if ($title === '' || !($is_doc($href) || preg_match('#^https?://#i', $href)) || mb_strlen($clean($el->textContent)) - mb_strlen($title) > 120) {
+      if ($title === '' || !($is_doc($href) || preg_match('#^https?://#i', $href)) || mb_strlen($clean($el->textContent)) - mb_strlen($title) > 120
+        || self::titledOutsideLink($clean($el->textContent), $title)) {
         return NULL;
       }
       return ['title' => $title, 'href' => html_entity_decode($href), 'doc' => $is_doc($href)];
@@ -909,7 +931,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $link_words += mb_strlen($title);
       }
       $text = $el->textContent;
-      if (mb_strlen($clean($text)) - $link_words > 120) {
+      if (mb_strlen($clean($text)) - $link_words > 120 || self::titledOutsideLink($clean($text), $files[0]['title'])) {
         return NULL;
       }
       // Regrade (2026-10-30, yalesite39 Scholars' Day): two links with words
