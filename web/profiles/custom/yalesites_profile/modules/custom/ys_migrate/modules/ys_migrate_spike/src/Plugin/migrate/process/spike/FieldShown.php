@@ -47,9 +47,12 @@ class FieldShown extends ProcessPluginBase {
 
   /**
    * FALSE when the instance's default display hides the field.
+   *
+   * A CSS class formatter shows no text: the value only styles the item
+   * (Green Chemistry's homepage tile icons, "Icon" in a field collection).
    */
   public static function shown(array $instance): bool {
-    return ($instance['display']['default']['type'] ?? '') !== 'hidden';
+    return !in_array($instance['display']['default']['type'] ?? '', ['hidden', 'cssclass_formatter'], TRUE);
   }
 
 }

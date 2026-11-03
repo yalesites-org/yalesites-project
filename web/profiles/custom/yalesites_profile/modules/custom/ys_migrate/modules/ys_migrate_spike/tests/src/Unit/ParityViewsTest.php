@@ -3,6 +3,8 @@
 namespace Drupal\Tests\ys_migrate_spike\Unit;
 
 use Drupal\Tests\UnitTestCase;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\FieldShown;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 
 /**
@@ -83,6 +85,34 @@ class ParityViewsTest extends UnitTestCase {
     // No body field shown, or the body excluded: no text.
     $this->assertSame('', HtmlToLayoutBuilder::viewItemText(['fields' => ['title' => ['field' => 'title']]], $body));
     $this->assertSame('', HtmlToLayoutBuilder::viewItemText(['fields' => ['body' => ['field' => 'body', 'exclude' => 1]]], $body));
+  }
+
+  /**
+   * Green Chemistry /about's boxed lists and the homepage's icon tiles.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::collectionTextHtml
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::collectionLinkHref
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\FieldShown::shown
+   */
+  public function testFieldCollectionItemsReadAsText(): void {
+    // "Our Objectives": a header, then the box's lines.
+    $this->assertSame('<h3>Prepare a diverse next generation</h3>', D7Context::collectionTextHtml(['Prepare a diverse next generation'], TRUE));
+    $this->assertSame('<ul><li>Education Materials</li><li>Courses</li><li>Training Trainers</li><li>Graduate Workshops</li><li>Faculty Training</li></ul>',
+      D7Context::collectionTextHtml(['Education Materials', 'Courses', 'Training Trainers', 'Graduate Workshops', 'Faculty Training'], FALSE));
+    // One plain value that isn't a heading is a paragraph; HTML stays.
+    $this->assertSame('<p>Basic Research</p>', D7Context::collectionTextHtml(['Basic Research'], FALSE));
+    $this->assertSame('<p>A <em>short</em> description.</p>', D7Context::collectionTextHtml(['<p>A <em>short</em> description.</p>', ' '], FALSE));
+    $this->assertSame('', D7Context::collectionTextHtml(['', ' '], TRUE));
+    // The tiles' links: bare site paths get a slash.
+    $this->assertSame('/node/336', D7Context::collectionLinkHref('node/336'));
+    $this->assertSame('/outreach-and-policy', D7Context::collectionLinkHref('outreach-and-policy'));
+    $this->assertSame('https://www.yale.edu', D7Context::collectionLinkHref('https://www.yale.edu'));
+    $this->assertSame('mailto:a@yale.edu', D7Context::collectionLinkHref('mailto:a@yale.edu'));
+    $this->assertSame('/about', D7Context::collectionLinkHref('/about'));
+    // The tile's icon is a CSS class, not text.
+    $this->assertFalse(FieldShown::shown(['display' => ['default' => ['type' => 'cssclass_formatter']]]));
+    $this->assertFalse(FieldShown::shown(['display' => ['default' => ['type' => 'hidden']]]));
+    $this->assertTrue(FieldShown::shown(['display' => ['default' => ['type' => 'field_collection_fields']]]));
   }
 
 }

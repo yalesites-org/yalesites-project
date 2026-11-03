@@ -321,7 +321,7 @@ final class D7Context {
       $where = "WHERE entity_type = 'field_collection_item' AND entity_id = :i AND deleted = 0 ORDER BY delta";
       if ($type === 'link_field') {
         foreach ($db->query("SELECT {$f}_url url, {$f}_title title FROM {{$t}} $where", [':i' => $item])->fetchAll() as $l) {
-          $a = '<a href="' . htmlspecialchars((string) $l->url, ENT_QUOTES) . '">' . htmlspecialchars((string) ($l->title ?: $l->url), ENT_NOQUOTES) . '</a>';
+          $a = '<a href="' . htmlspecialchars(self::collectionLinkHref((string) $l->url), ENT_QUOTES) . '">' . htmlspecialchars((string) ($l->title ?: $l->url), ENT_NOQUOTES) . '</a>';
           // The first shown subfield, when short, is the item's heading.
           $out .= $n === 0 && mb_strlen((string) $l->title) <= 60 ? "<h3>$a</h3>" : "<p>$a</p>";
         }
@@ -333,13 +333,38 @@ final class D7Context {
         }
       }
       elseif (in_array($type, ['text', 'text_long', 'text_with_summary'], TRUE)) {
-        foreach ($db->query("SELECT {$f}_value FROM {{$t}} $where", [':i' => $item])->fetchCol() as $v) {
-          $v = trim((string) $v);
-          $out .= $n === 0 && $type === 'text' && mb_strlen($v) <= 60 ? '<h3>' . htmlspecialchars($v, ENT_NOQUOTES) . '</h3>' : ($v === strip_tags($v) ? '<p>' . nl2br(htmlspecialchars($v, ENT_NOQUOTES)) . '</p>' : $v);
-        }
+        $out .= self::collectionTextHtml(array_map('strval', $db->query("SELECT {$f}_value FROM {{$t}} $where", [':i' => $item])->fetchCol()), $n === 0 && $type === 'text');
       }
     }
     return $out;
+  }
+
+  /**
+   * A field collection text subfield's values as HTML.
+   *
+   * The item's first subfield, short and alone, is its heading. Parity scan
+   * (2026-11-03, Green Chemistry /about): several plain values (a boxed
+   * list's "Education Materials", "Courses", ...) are a bulleted list.
+   */
+  public static function collectionTextHtml(array $values, bool $heading_first): string {
+    $values = array_values(array_filter(array_map('trim', $values), static fn($v) => $v !== ''));
+    if (count($values) === 1 && $heading_first && mb_strlen($values[0]) <= 60) {
+      return '<h3>' . htmlspecialchars($values[0], ENT_NOQUOTES) . '</h3>';
+    }
+    if (count($values) > 1 && !array_filter($values, static fn($v) => $v !== strip_tags($v))) {
+      return '<ul>' . implode('', array_map(static fn($v) => '<li>' . htmlspecialchars($v, ENT_NOQUOTES) . '</li>', $values)) . '</ul>';
+    }
+    return implode('', array_map(static fn($v) => $v === strip_tags($v) ? '<p>' . nl2br(htmlspecialchars($v, ENT_NOQUOTES)) . '</p>' : $v, $values));
+  }
+
+  /**
+   * A D7 link field URL as an href: a bare site path gets its leading slash.
+   *
+   * Green Chemistry's homepage tiles link to "node/336" and "education".
+   */
+  public static function collectionLinkHref(string $url): string {
+    $url = trim($url);
+    return $url === '' || preg_match('#^([a-z][a-z0-9+.\-]*:|/|\#)#i', $url) ? $url : '/' . $url;
   }
 
   /**
