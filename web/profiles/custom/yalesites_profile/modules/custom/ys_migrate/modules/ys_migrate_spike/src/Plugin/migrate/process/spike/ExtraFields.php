@@ -141,8 +141,22 @@ class ExtraFields extends ProcessPluginBase {
    * The file URLs use /sites/default/files/, as D7Context::attachmentsHtml().
    */
   public static function galleryHtml(array $fields, int $nid): string {
-    $db = D7Context::db();
     $imgs = '';
+    foreach (self::galleryImages($fields, $nid) as $img) {
+      $imgs .= '<img src="' . htmlspecialchars($img['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($img['alt'], ENT_QUOTES) . '">';
+    }
+    return $imgs !== '' ? "<div>$imgs</div>" : '';
+  }
+
+  /**
+   * A node's images in the given image fields, in field and delta order.
+   *
+   * @return array
+   *   Each: 'src' (a /sites/default/files/ URL) and 'alt'.
+   */
+  public static function galleryImages(array $fields, int $nid): array {
+    $db = D7Context::db();
+    $imgs = [];
     foreach ($fields as $field) {
       if (!preg_match('/^field_[a-z0-9_]+$/', $field) || !$db->schema()->tableExists("field_data_$field")) {
         continue;
@@ -150,10 +164,10 @@ class ExtraFields extends ProcessPluginBase {
       foreach ($db->query("SELECT fm.uri, a.{$field}_alt AS alt FROM {field_data_$field} a JOIN {file_managed} fm ON fm.fid = a.{$field}_fid
         WHERE a.entity_type = 'node' AND a.entity_id = :n AND a.deleted = 0 AND fm.uri LIKE 'public://%' ORDER BY a.delta", [':n' => $nid])->fetchAll() as $img) {
         $rel = substr((string) $img->uri, strlen('public://'));
-        $imgs .= '<img src="/sites/default/files/' . htmlspecialchars(implode('/', array_map('rawurlencode', explode('/', $rel))), ENT_QUOTES) . '" alt="' . htmlspecialchars(trim((string) $img->alt), ENT_QUOTES) . '">';
+        $imgs[] = ['src' => '/sites/default/files/' . implode('/', array_map('rawurlencode', explode('/', $rel))), 'alt' => trim((string) $img->alt)];
       }
     }
-    return $imgs !== '' ? "<div>$imgs</div>" : '';
+    return $imgs;
   }
 
   private static function values(array $f, int $nid): array {

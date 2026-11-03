@@ -157,8 +157,10 @@ if ($phase === 'pre') {
   // (greenchemistry's research, education and outreach; eall's galleries),
   // comes over to match what D7 showed. An accordion list: no nodes, the
   // list page becomes an Accordion (post phase). Items with a multi-image
-  // field: pages, the images as a Gallery. Items with an image and a date:
-  // posts. Anything else: pages. The list page is built in post.
+  // field: no nodes either, the list page holds a Gallery per item
+  // (eall-galleries-one-page, Michael, Nov 2 evening board). Items with an
+  // image and a date: posts. Anything else: pages. The list page is built in
+  // post.
   $listed = [];
   $menu_paths = array_flip($d7->query("SELECT link_path FROM {menu_links} WHERE menu_name = 'main-menu' AND hidden = 0")->fetchCol());
   $cardinality = $d7->query("SELECT field_name, cardinality FROM {field_config} WHERE deleted = 0")->fetchAllKeyed();
@@ -178,12 +180,12 @@ if ($phase === 'pre') {
       $images = array_keys(array_filter($tf, static fn($t) => $t === 'image'));
       $multi = array_filter($images, static fn($f) => (int) ($cardinality[$f] ?? 1) !== 1);
       $dated = array_filter($tf, static fn($t) => in_array($t, ['datetime', 'date', 'datestamp'], TRUE));
-      $listed[$vtype] = ($vopts['style_plugin'] ?? '') === 'views_accordion' ? 'accordion' : ($multi ? 'gallery' : ($images && $dated ? 'post' : 'page'));
-      if ($listed[$vtype] !== 'accordion') {
+      $listed[$vtype] = ($vopts['style_plugin'] ?? '') === 'views_accordion' ? 'accordion' : ($multi ? 'galleries' : ($images && $dated ? 'post' : 'page'));
+      if (!in_array($listed[$vtype], ['accordion', 'galleries'], TRUE)) {
         $map[$vtype] = $listed[$vtype] === 'post' ? 'post' : 'page';
       }
       $out['notes'][] = sprintf('D7 type "%s" (%d published) is listed by the menu-linked Views page /%s: %s (menu-linked-views-pages ruling).', $vtype, $types[$vtype], $vopts['path'],
-        ['accordion' => 'D7 showed it as an accordion, so the list page becomes an Accordion and each item\'s URL redirects there', 'gallery' => 'each item came over as a page with its images as a Gallery, and the list page shows them as cards', 'post' => 'items came over as posts, and the list page is a Post View of their category', 'page' => 'each item came over as a page, and the list page shows them as cards'][$listed[$vtype]]);
+        ['accordion' => 'D7 showed it as an accordion, so the list page becomes an Accordion and each item\'s URL redirects there', 'galleries' => 'no item pages; the list page holds a Gallery per item, newest first under its title and date, and each item\'s URL redirects there (eall-galleries-one-page)', 'post' => 'items came over as posts, and the list page is a Post View of their category', 'page' => 'each item came over as a page, and the list page shows them as cards'][$listed[$vtype]]);
     }
   }
   // The same for a main menu link straight to one node of such a type
@@ -1238,6 +1240,7 @@ if ($phase === 'post') {
       $block = NULL;
       $plugin = '';
       $count = 0;
+      $galleries = [];
       if ($mode === 'accordion') {
         $acc = [];
         foreach ($items as $it) {
@@ -1279,6 +1282,39 @@ if ($phase === 'post') {
           $plugin = 'inline_block:view';
         }
       }
+      elseif ($mode === 'galleries') {
+        // Eall-galleries-one-page (Michael, Nov 2 evening board): a Gallery
+        // per item, newest first by its D7 date, under its title and date.
+        $field_types = $d7->query("SELECT i.field_name, c.type, c.cardinality FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+          WHERE i.entity_type = 'node' AND i.bundle IN (:ty[]) AND i.deleted = 0 AND c.deleted = 0", [':ty[]' => $ltypes])->fetchAll();
+        $image_fields = array_values(array_unique(array_map(static fn($f) => (string) $f->field_name, array_filter($field_types, static fn($f) => $f->type === 'image' && (int) $f->cardinality !== 1))));
+        $date_field = '';
+        foreach ($field_types as $f) {
+          if (in_array($f->type, ['datetime', 'date', 'datestamp'], TRUE) && preg_match('/^field_[a-z0-9_]+$/', (string) $f->field_name) && $d7->schema()->tableExists("field_data_{$f->field_name}")) {
+            $date_field = (string) $f->field_name;
+            break;
+          }
+        }
+        $dated_items = [];
+        foreach ($items as $it) {
+          $dated_items[] = ['nid' => (int) $it->nid, 'title' => (string) $it->title, 'created' => (int) $it->created,
+            'date' => $date_field !== '' ? (string) $d7->query("SELECT {$date_field}_value FROM {field_data_{$date_field}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $it->nid])->fetchField() : ''];
+        }
+        $builder = HtmlToLayoutBuilder::create(\Drupal::getContainer(), ['file_dest_dir' => 'd7'], 'spike_html_to_layout_builder', []);
+        foreach (HtmlToLayoutBuilder::galleryLandingOrder($dated_items) as $it) {
+          $images = \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExtraFields::galleryImages($image_fields, $it['nid']);
+          if ($images && ($gallery = $builder->galleryBlock($it['heading'], $images))) {
+            $galleries[] = ['inline_block:gallery', 'Gallery', $gallery];
+          }
+          else {
+            $out['notes'][] = sprintf('/%s: "%s" had no images that came over, so it has no Gallery there (eall-galleries-one-page).', $path, trim((string) $it['title']));
+          }
+        }
+        if ($galleries) {
+          [$plugin, , $block] = $galleries[0];
+          $count = count($galleries);
+        }
+      }
       else {
         $cards = [];
         foreach ($items as $it) {
@@ -1316,7 +1352,12 @@ if ($phase === 'post') {
         $intro_block->save();
         $list_components[] = ['inline_block:text', 'Text', $intro_block];
       }
-      $list_components[] = [$plugin, $page_title, $block];
+      if ($galleries) {
+        array_push($list_components, ...$galleries);
+      }
+      else {
+        $list_components[] = [$plugin, $page_title, $block];
+      }
       $banner = HtmlToLayoutBuilder::create(\Drupal::getContainer(), ['file_dest_dir' => 'd7'], 'spike_html_to_layout_builder', [])->pathBanner($path);
       $list_sections = [];
       foreach ($default_sections as $section) {
@@ -1353,9 +1394,10 @@ if ($phase === 'post') {
       $list_page->save();
       $link->set('link', ['uri' => 'entity:node/' . $list_page->id()] + ($link->get('link')->first()?->getValue() ?? []));
       $link->save();
-      // An accordion item's own D7 URL goes to the page that holds it.
+      // An accordion or gallery item's own D7 URL goes to the page that
+      // holds it.
       $moved = 0;
-      if ($mode === 'accordion') {
+      if (in_array($mode, ['accordion', 'galleries'], TRUE)) {
         $redirects = $etm->getStorage('redirect');
         foreach ($items as $it) {
           foreach ($d7->query('SELECT alias FROM {url_alias} WHERE source = :s', [':s' => "node/{$it->nid}"])->fetchCol() as $alias) {
@@ -1368,7 +1410,7 @@ if ($phase === 'post') {
       }
       $view_pages++;
       $out['notes'][] = sprintf('Menu link "%s" pointed at the D7 Views page /%s (%s): a YaleSites page there now holds %s (menu-linked-views-pages ruling).', $link->label(), $path, $row->name,
-        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => "a Post View of the \"$page_title\" category ($count post(s))", 'gallery' => "Custom Cards of $count gallery page(s)", 'page' => "Custom Cards of $count page(s)"][$mode]);
+        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'page' => "Custom Cards of $count page(s)"][$mode]);
       if ($banner || $intro !== '') {
         $out['notes'][] = sprintf('/%s: what D7 showed above the list came too: %s (card-landing-banner-intro).', $path, implode(' and ', array_filter([$banner ? 'its header image as the Image Banner' : '', $intro !== '' ? 'the view\'s header text as a Text block above the list' : ''])));
       }

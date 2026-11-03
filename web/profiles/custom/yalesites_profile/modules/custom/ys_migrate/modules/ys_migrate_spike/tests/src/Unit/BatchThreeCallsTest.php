@@ -118,4 +118,33 @@ class BatchThreeCallsTest extends UnitTestCase {
     $this->assertFalse(D7Context::matchPath(['outreach-and-policy'], "research/*\nresearch", FALSE));
   }
 
+  /**
+   * EALL /galleries: one page, a Gallery per event, newest first.
+   *
+   * Eall-galleries-one-page (Michael, Nov 2 evening board). D7 dates sort
+   * (ties by created, newest first); an item with no date uses its created
+   * date; titles are trimmed and escaped for heading_html.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::galleryLandingOrder
+   */
+  public function testGalleriesNewestFirstUnderTitleAndDate(): void {
+    $items = HtmlToLayoutBuilder::galleryLandingOrder([
+      ['nid' => 90, 'title' => 'Reform, Revolution and Chinese Modernity Panel', 'date' => '2013-02-26 00:00:00', 'created' => 1361991701],
+      ['nid' => 91, 'title' => 'EALL in Action - Language Courses', 'date' => '2013-02-27 00:00:00', 'created' => 1362000426],
+      ['nid' => 94, 'title' => 'Waka Workshop Reception', 'date' => '2013-03-04 00:00:00', 'created' => 1362435769],
+      ['nid' => 95, 'title' => 'Waka Workshop - Day Two ', 'date' => '2013-03-04 00:00:00', 'created' => 1362437221],
+      ['nid' => 96, 'title' => 'EALL in Action - Literature Courses', 'date' => '2013-02-27T00:00:00', 'created' => 1362518554],
+      ['nid' => 97, 'title' => 'Q&A night', 'date' => '', 'created' => 1356998400],
+    ]);
+    $this->assertSame([95, 94, 96, 91, 90, 97], array_column($items, 'nid'));
+    $this->assertSame([
+      'Waka Workshop - Day Two (March 4, 2013)',
+      'Waka Workshop Reception (March 4, 2013)',
+      'EALL in Action - Literature Courses (February 27, 2013)',
+      'EALL in Action - Language Courses (February 27, 2013)',
+      'Reform, Revolution and Chinese Modernity Panel (February 26, 2013)',
+      'Q&amp;A night (January 1, 2013)',
+    ], array_column($items, 'heading'));
+  }
+
 }
