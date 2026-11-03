@@ -52,10 +52,11 @@ class ExtraFields extends ProcessPluginBase {
     // Courses ruling (2026-10-25): on pages, only the D7 types mapped to
     // pages get their extra fields (a course's term, instructor, times);
     // D7 basic pages and homepage nodes keep their own handling.
-    if (!empty($this->configuration['page_types_only'])
-      && !in_array((string) $type, TypeMap::pageTypes((array) \Drupal::state()->get('ys_migrate_spike.type_map', [])), TRUE)) {
-      return $out;
-    }
+    // Parity scan (2026-11-03, Green Chemistry): their field collections
+    // still come, as text under the body (the homepage's four tiles, the
+    // About page's boxed lists), since nothing else carries them.
+    $collections_only = !empty($this->configuration['page_types_only'])
+      && !in_array((string) $type, TypeMap::pageTypes((array) \Drupal::state()->get('ys_migrate_spike.type_map', [])), TRUE);
     try {
       $db = D7Context::db();
       $instances = $db->query("SELECT i.field_name, i.data, c.type, c.data cdata FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
@@ -79,7 +80,7 @@ class ExtraFields extends ProcessPluginBase {
       if (in_array($i->field_name, $skip, TRUE) || !FieldShown::shown($data)) {
         continue;
       }
-      if (!in_array($i->type, ['taxonomy_term_reference', 'entityreference'], TRUE) && !in_array($i->type, self::TEXT_TYPES, TRUE)) {
+      if ($i->type === 'field_collection' ? !$page_mode : ($collections_only || (!in_array($i->type, ['taxonomy_term_reference', 'entityreference'], TRUE) && !in_array($i->type, self::TEXT_TYPES, TRUE)))) {
         continue;
       }
       $fields[] = [
@@ -94,6 +95,14 @@ class ExtraFields extends ProcessPluginBase {
     }
     usort($fields, static fn($a, $b) => $a['weight'] <=> $b['weight']);
     foreach ($fields as $f) {
+      if ($f['type'] === 'field_collection') {
+        try {
+          $out['bottom'] .= self::collectionHtml($f['name'], (int) $nid);
+        }
+        catch (\Exception) {
+        }
+        continue;
+      }
       try {
         $values = self::values($f, (int) $nid);
       }
@@ -135,6 +144,20 @@ class ExtraFields extends ProcessPluginBase {
   /**
    * The field's shown values on the node: plain text, a link, or term names.
    */
+  /**
+   * A node's items of a D7 field collection, in order, as HTML.
+   *
+   * Each item's shown subfields (D7Context::collectionItemHtml()): the first
+   * short one is its heading, a multi-value text subfield is a list.
+   */
+  public static function collectionHtml(string $field, int $nid): string {
+    $html = '';
+    foreach (D7Context::db()->query("SELECT {$field}_value FROM {field_data_{$field}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol() as $item) {
+      $html .= D7Context::collectionItemHtml($field, (int) $item);
+    }
+    return $html;
+  }
+
   /**
    * A node's images in the given image fields, as <img> tags in a paragraph.
    *
