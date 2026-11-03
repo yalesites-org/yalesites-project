@@ -1769,14 +1769,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
-   * Sends a homepage contact block to the site footer.
+   * Sets a homepage contact block aside for the Contact information block.
    *
-   * Homepage board ruling 6 (Michael): contact, address and hours move from
-   * the homepage to the footer, as people did by hand (ipch, ehs, marsh). The
-   * site settings step adds them to the footer text.
+   * Homepage board ruling 6 (Michael): contact, address and hours leave the
+   * homepage, as people did by hand (ipch, ehs, marsh). Footer-no-contact
+   * (2026-11-02 evening): the site settings step makes them part of the
+   * reusable Contact information block, not the footer.
    *
    * @return bool
-   *   TRUE when the block went to the footer.
+   *   TRUE when the block was set aside.
    */
   private function toFooter(string $title, string $body): bool {
     if (!self::isContactBlock($title, $body)) {
@@ -1785,7 +1786,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $stash = \Drupal::state()->get('ys_migrate_spike.footer_contact', []);
     $stash[] = ($title !== '' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . trim($body);
     \Drupal::state()->set('ys_migrate_spike.footer_contact', $stash);
-    $this->report('Homepage contact block moved to the site footer: ' . ($title ?: 'untitled'));
+    $this->report('Homepage contact block moved to the reusable Contact information block: ' . ($title ?: 'untitled'));
     return TRUE;
   }
 
@@ -2222,27 +2223,30 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
-   * A footer's contact, short: one address, one phone, one email.
+   * The site's contact info, short: one address, one phone, one email.
    *
-   * Batch-3 calls board (Michael, 2026-11-02, footer-short-contact): the
-   * footer carries an address, a phone and one email, nothing else. Lines the
-   * YaleSites footer already shows (Accessibility at Yale, privacy policy,
-   * copyright) go. Text that is already short (200 characters or fewer, one
-   * email at most, one address at most) keeps its lines. Longer text is cut
-   * to its street address (else its postal one), its first phone that isn't
-   * a fax, and one email: the first that isn't a person's (no dot, dash or
-   * underscore before the @), else the only one. Replaces footerSplit() and
-   * footerTrim().
+   * Footer-no-contact (Michael, chat, 2026-11-02 evening) replaces
+   * footer-short-contact: the migrated footer carries no contact text. The
+   * contact details D7 showed in its footer (or in a homepage contact block)
+   * become one reusable Text block, "Contact information": its street
+   * address (else its postal one), its first phone that isn't a fax, and one
+   * email, the first that isn't a person's (no dot, dash or underscore before
+   * the @). With only people's emails, none is listed (a roster of them goes
+   * to the Contact page). Lines the YaleSites footer already shows
+   * (Accessibility at Yale, privacy policy, copyright) never count.
    *
    * @param string[] $texts
-   *   The footer texts, in order.
+   *   The footer texts (and homepage contact blocks), in order.
    *
    * @return array
-   *   'text': the short contact HTML ('' for none). 'roster': the footer text
+   *   'text': the Contact information block's HTML ('' for none). 'found':
+   *   TRUE when the texts hold an address, a phone or any email. 'kept': the
+   *   texts' lines without the platform lines, as one paragraph ('' for
+   *   none), for a footer text that holds no contact info. 'roster': the text
    *   without the platform lines when it named two or more people's emails
    *   (for a Contact page), else ''. 'notes': what was left out.
    */
-  public static function footerShortContact(array $texts): array {
+  public static function contactBlock(array $texts): array {
     $clean = static fn(string $h): string => self::trimSpace(preg_replace('/[\s\x{00a0}]+/u', ' ', html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5)));
     $dupe = '/accessibility at yale|privacy policy|copyright|\x{00a9}|all rights reserved/iu';
     $sep = '/\s*(?:\||&middot;|&bull;|\x{00b7}|\x{2022})\s*/u';
@@ -2313,12 +2317,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     $addresses = array_values(array_filter($addresses, static fn($a) => $a['parts'] !== []));
 
-    $plain_all = implode(' ', array_column($lines, 'plain'));
-    if ($lines && mb_strlen($plain_all) <= 200 && count($emails) <= 1 && count($addresses) <= 1) {
-      return ['text' => '<p>' . implode('<br />', array_column($lines, 'raw')) . '</p>', 'roster' => '', 'notes' => $notes];
-    }
+    $kept = $lines ? '<p>' . implode('<br />', array_column($lines, 'raw')) . '</p>' : '';
     if (!$lines) {
-      return ['text' => '', 'roster' => '', 'notes' => $notes];
+      return ['text' => '', 'found' => FALSE, 'kept' => '', 'roster' => '', 'notes' => $notes];
     }
 
     $street_first = array_values(array_filter($addresses, static fn($a) => !preg_match('/\bp\.?\s*o\.?\s*box\b|mail ?code/i', implode(' ', $a['parts']))));
@@ -2331,7 +2332,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     $generic = array_values(array_diff($emails, $person));
-    $mail = $generic[0] ?? (count($emails) === 1 ? $emails[0] : '');
+    $mail = $generic[0] ?? '';
 
     $out = [];
     if ($address) {
@@ -2341,15 +2342,71 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($contact) {
       $out[] = '<p>' . implode('<br />', $contact) . '</p>';
     }
-    $notes[] = sprintf('Footer cut to short contact (footer-short-contact ruling): kept %s; left out %d other line(s).',
-      implode(', ', array_filter([$address ? 'the address' : '', $tel !== '' ? 'the phone' : '', $mail !== '' ? $mail : ''])) ?: 'nothing',
-      max(0, count($lines) - count($address) - ($tel !== '' ? 1 : 0) - ($mail !== '' ? 1 : 0)));
+    $found = $address || $tel !== '' || $emails;
+    if ($found) {
+      $notes[] = sprintf('Contact information block (footer-no-contact ruling) holds %s; left out %d other line(s).',
+        implode(', ', array_filter([$address ? 'the address' : '', $tel !== '' ? 'the phone' : '', $mail !== '' ? $mail : ''])) ?: 'nothing',
+        max(0, count($lines) - count($address) - ($tel !== '' ? 1 : 0) - ($mail !== '' ? 1 : 0)));
+    }
     $roster = '';
     if (count($person) >= 2) {
       $roster = implode("\n", array_map(static fn($l) => '<p>' . $l['raw'] . '</p>', $lines));
       $notes[] = sprintf('Footer named %d people\'s emails: the full list moved to a Contact page.', count($person));
     }
-    return ['text' => implode("\n", $out), 'roster' => $roster, 'notes' => $notes];
+    return ['text' => implode("\n", $out), 'found' => (bool) $found, 'kept' => $found ? '' : $kept, 'roster' => $roster, 'notes' => $notes];
+  }
+
+  /**
+   * A Contact page's sections with the Contact information block on top.
+   *
+   * Footer-no-contact (placement, our read, proposed): the reusable block
+   * goes in its own section right under the banner and title sections.
+   *
+   * @param \Drupal\layout_builder\Section[] $sections
+   *   The Contact page's sections.
+   * @param string $block_uuid
+   *   The reusable block_content's UUID.
+   * @param string $component_uuid
+   *   A new UUID for the section component.
+   *
+   * @return \Drupal\layout_builder\Section[]
+   *   The sections, the block's section inserted.
+   */
+  public static function placeContactBlock(array $sections, string $block_uuid, string $component_uuid): array {
+    $at = 0;
+    foreach (array_values($sections) as $i => $section) {
+      if (!in_array($section->getLayoutId(), ['ys_layout_banner', 'ys_layout_page_meta'], TRUE)) {
+        break;
+      }
+      $at = $i + 1;
+    }
+    $new = new Section('layout_onecol', ['label' => 'Content Section'], [
+      new SectionComponent($component_uuid, 'content', [
+        'id' => 'block_content:' . $block_uuid,
+        'label' => 'Contact information',
+        'provider' => 'block_content',
+        'label_display' => FALSE,
+        'status' => TRUE,
+        'info' => '',
+        'view_mode' => 'full',
+        'context_mapping' => [],
+      ]),
+    ], ['layout_builder_lock' => ['lock' => []]]);
+    $sections = array_values($sections);
+    array_splice($sections, $at, 0, [$new]);
+    return $sections;
+  }
+
+  /**
+   * The run note saying where the Contact information block is.
+   *
+   * @param string|null $page
+   *   The Contact page's path when the block was placed on it, else NULL.
+   */
+  public static function contactBlockNote(?string $page): string {
+    return $page !== NULL
+      ? "Contact information block (footer-no-contact): the footer has no contact info; the reusable block is at the top of the Contact page ($page)."
+      : 'Contact information block (footer-no-contact): the footer has no contact info; the reusable block is in the block library, not placed (no Contact page).';
   }
 
   /**
