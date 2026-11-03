@@ -1268,7 +1268,7 @@ if ($phase === 'post') {
       [':v' => $row->name])->fetchField(), ['allowed_classes' => FALSE]) ?: []);
     $ltypes = array_values(array_intersect(array_keys((array) ($lopts['filters']['type']['value'] ?? [])), array_keys($listed)));
     if (!$kind && $ltypes) {
-      $mode = $listed[$ltypes[0]];
+      $mode = HtmlToLayoutBuilder::viewListMode($lopts, $listed[$ltypes[0]]);
       $tids = array_map('intval', array_values((array) ($lopts['filters']['term_node_tid_depth']['value'] ?? $lopts['filters']['tid']['value'] ?? [])));
       for ($more = $tids; $more;) {
         $more = array_diff(array_map('intval', $d7->query('SELECT tid FROM {taxonomy_term_hierarchy} WHERE parent IN (:p[])', [':p[]' => $more])->fetchCol()), $tids);
@@ -1359,16 +1359,22 @@ if ($phase === 'post') {
       }
       else {
         $cards = [];
+        $with_text = 0;
         foreach ($items as $it) {
           $item_page = ($pid = $lookup('migrate_map_spike_pages', $it->nid)) ? $nodes->load($pid) : NULL;
           if (!$item_page) {
             continue;
           }
+          // Parity scan (2026-11-03): the text D7's list showed under each
+          // title (the body field) is the card's text.
+          $d7_body = $d7->query("SELECT body_value, body_summary FROM {field_data_body} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => $it->nid])->fetchObject();
+          $card_text = $d7_body ? HtmlToLayoutBuilder::viewItemText($lopts, (string) $d7_body->body_value, (string) $d7_body->body_summary) : '';
+          $with_text += $card_text !== '' ? 1 : 0;
           $card = $etm->getStorage('paragraph')->create([
             'type' => 'custom_card',
             'field_heading' => ['value' => HtmlToLayoutBuilder::plainHeading($item_page->label()), 'format' => 'heading_html'],
             'field_link' => ['uri' => 'entity:node/' . $item_page->id(), 'title' => $item_page->label()],
-          ] + ($item_page->hasField('field_teaser_media') && !$item_page->get('field_teaser_media')->isEmpty() ? ['field_image' => ['target_id' => $item_page->get('field_teaser_media')->target_id]] : []));
+          ] + ($card_text !== '' ? ['field_text' => ['value' => $card_text, 'format' => 'heading_html']] : []) + ($item_page->hasField('field_teaser_media') && !$item_page->get('field_teaser_media')->isEmpty() ? ['field_image' => ['target_id' => $item_page->get('field_teaser_media')->target_id]] : []));
           $card->save();
           $cards[] = ['target_id' => $card->id(), 'target_revision_id' => $card->getRevisionId()];
         }
@@ -1442,6 +1448,11 @@ if ($phase === 'post') {
       if (in_array($mode, ['accordion', 'galleries'], TRUE)) {
         $redirects = $etm->getStorage('redirect');
         foreach ($items as $it) {
+          // An accordion of items that also came over as pages (a views
+          // accordion of a page type, viewListMode()) leaves their URLs.
+          if ($mode === 'accordion' && $lookup('migrate_map_spike_pages', $it->nid)) {
+            continue;
+          }
           foreach ($d7->query('SELECT alias FROM {url_alias} WHERE source = :s', [':s' => "node/{$it->nid}"])->fetchCol() as $alias) {
             if (!$redirects->loadByProperties(['redirect_source__path' => $alias])) {
               $redirects->create(['redirect_source' => ['path' => $alias], 'redirect_redirect' => ['uri' => 'entity:node/' . $list_page->id()], 'status_code' => 301])->save();
@@ -1452,7 +1463,7 @@ if ($phase === 'post') {
       }
       $view_pages++;
       $out['notes'][] = sprintf('Menu link "%s" pointed at the D7 Views page /%s (%s): a YaleSites page there now holds %s (menu-linked-views-pages ruling).', $link->label(), $path, $row->name,
-        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'page' => "Custom Cards of $count page(s)"][$mode]);
+        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'page' => "Custom Cards of $count page(s)" . (!empty($with_text) ? ", $with_text with the text D7 showed under the title (a long text is trimmed to its first paragraph; the full text is on each page)" : '')][$mode]);
       if ($banner || $intro !== '') {
         $out['notes'][] = sprintf('/%s: what D7 showed above the list came too: %s (card-landing-banner-intro).', $path, implode(' and ', array_filter([$banner ? 'its header image as the Image Banner' : '', $intro !== '' ? 'the view\'s header text as a Text block above the list' : ''])));
       }
