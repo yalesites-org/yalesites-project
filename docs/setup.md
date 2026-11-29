@@ -100,6 +100,8 @@ This project supports development with **DDEV** as well as Lando. The committed 
 3. Increase Docker resources the same way as for [Lando](#lando): at least **3GB memory** and **3 CPUs** where possible.
 4. Add your Terminus machine token to the global DDEV config (see [Pantheon pulls under DDEV](#pantheon-pulls-under-ddev)). Without it, `npm run db:get` and `npm run files:get` fail.
 
+On the Drupal 11 branch the committed `.ddev/config.yaml` sets PHP 8.5 and project type `drupal11`; run `ddev restart` after switching to it. If your `web/sites/default/settings.local.php` is an older copy that calls `\Drupal\Component\Assertion\Handle::register();`, remove that line, because Drupal 11 no longer has that class (`web/sites/ys.settings.local.php` has the current version). `scripts/local/setup.sh` warns when it finds it.
+
 The local scripts **default to Lando**. To use DDEV for a shell session when running setup or other `npm run` local scripts:
 
 ```bash
