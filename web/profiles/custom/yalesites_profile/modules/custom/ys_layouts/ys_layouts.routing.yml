@@ -16,7 +16,10 @@ ys_layouts.resource_download:
 block_content.add_page:
   path: '/block/add'
   defaults:
-    _controller: '\Drupal\block_content\Controller\BlockContentController::addForm'
+    # Core's own target. The old addForm needs a block type in the URL, which
+    # /block/add does not have; EntityController::addPage also fails because
+    # block types have no add-form route.
+    _controller: '\Drupal\block_content\Controller\BlockContentController::add'
     _title: 'Add reusable block'
   options:
     _admin_route: TRUE
