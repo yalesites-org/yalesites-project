@@ -26,14 +26,7 @@
  */
 
 /* Paragraphs rows only (Paragraphs classes them by type), so other multi-value
- * tables are left alone. The cell after the drag handle holds the item. Core's
- * off-canvas tabledrag.css makes the drag cell display: flex, so the table
- * wraps it in an anonymous cell that would otherwise take the spare width once
- * the item stops claiming it. */
-.ys-block-dialog tr[class*='paragraph-type--'] > td.field-multiple-drag + td {
-  width: 100%;
-}
-
+ * tables are left alone. The cell after the drag handle holds the item. */
 .ys-block-dialog
   tr[class*='paragraph-type--']
   > td.field-multiple-drag
@@ -42,18 +35,17 @@
   container: ys-paragraph-row / inline-size;
 }
 
-/* Atomic's layout-builder.css gives every div in the sidebar
- * `width: inherit !important`. That would pass the cell's 100% down to every
- * div in the item and stretch fit-content widgets, such as the Facts icon
- * preview, past the panel. Resetting the row wrapper lets its descendants
- * inherit auto, as they did before. The ID matches Atomic's specificity. */
+/* Core's off-canvas tabledrag.css makes the first cell of every row
+ * display: flex. The drag cell then stops being a table cell, so it keeps its
+ * own height instead of the row's, and stops short of the row once the summary
+ * wraps to a second line. Making it a table cell again lets it fill the row,
+ * and Paragraphs' vertical-align: middle centres the handle. The ID matches
+ * core's specificity. */
 #drupal-off-canvas-wrapper
   .ys-block-dialog
   tr[class*='paragraph-type--']
-  > td.field-multiple-drag
-  + td
-  > div {
-  width: auto !important;
+  > td.field-multiple-drag {
+  display: table-cell;
 }
 
 /* Narrow rows: Paragraphs' own small-screen layout. */
