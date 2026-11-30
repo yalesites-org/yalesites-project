@@ -2,7 +2,7 @@
 
 namespace Drupal\Tests\ys_views_basic\Kernel;
 
-use Drupal\KernelTests\KernelTestBase;
+use Drupal\Tests\ys_core\Kernel\YsKernelTestBase;
 use Drupal\ys_views_basic\Service\ExposedTaxonomyFilterOptions;
 
 /**
@@ -13,7 +13,7 @@ use Drupal\ys_views_basic\Service\ExposedTaxonomyFilterOptions;
  *
  * @group yalesites
  */
-class ExposedTaxonomyFilterOptionsTimePeriodTest extends KernelTestBase {
+class ExposedTaxonomyFilterOptionsTimePeriodTest extends YsKernelTestBase {
 
   /**
    * {@inheritdoc}
