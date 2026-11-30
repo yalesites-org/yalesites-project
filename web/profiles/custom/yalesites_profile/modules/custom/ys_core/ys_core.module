@@ -14,6 +14,7 @@ use Drupal\Core\Routing\RouteMatchInterface;
 use Drupal\Core\Routing\RouteObjectInterface;
 use Drupal\Core\Url;
 use Drupal\link\Plugin\Field\FieldWidget\LinkWidget;
+use Drupal\smart_date\Plugin\Field\FieldWidget\SmartDateWidgetBase;
 use Drupal\menu_link_content\Entity\MenuLinkContent;
 use Drupal\node\Entity\Node;
 use Drupal\node\NodeInterface;
@@ -478,6 +479,20 @@ function ys_core_field_widget_single_element_form_alter(array &$element, FormSta
     is_array($element['uri']['#element_validate'])
   ) {
     array_unshift($element['uri']['#element_validate'], '_ys_core_normalize_link_uri');
+  }
+
+  // Drupal 11 enforces the datetime element's default year range (1902:2037)
+  // on Smart Date inputs, rejecting Events dated after 2037. Widen it so far
+  // future dates save as they do on Drupal 10.
+  if (
+    $widget instanceof SmartDateWidgetBase &&
+    ($context['items']->getFieldDefinition()->getName() ?? '') === 'field_event_date'
+  ) {
+    foreach (['value', 'end_value'] as $key) {
+      if (isset($element[$key])) {
+        $element[$key]['#date_year_range'] = '1902:2100';
+      }
+    }
   }
 }
 
