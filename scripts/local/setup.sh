@@ -22,6 +22,12 @@ if [[ ! -f "web/sites/default/settings.local.php" ]]; then
   echo "Creating a local Drupal settings file"
   cp web/sites/ys.settings.local.php web/sites/default/settings.local.php
 fi
+# Drupal 11 removed \Drupal\Component\Assertion\Handle, so an older copy of
+# settings.local.php that still registers it breaks boot.
+if grep -q "Handle::register" web/sites/default/settings.local.php 2>/dev/null; then
+  echo "WARNING: web/sites/default/settings.local.php calls Handle::register(), which Drupal 11 removed."
+  echo "Remove that line (see web/sites/ys.settings.local.php for the current version)."
+fi
 
 # YALESITES_BUILD_TOKEN is needed for authentication to Github.
 if [[ -z "$YALESITES_BUILD_TOKEN" ]]; then
