@@ -42,4 +42,13 @@ class BlockAddRouteTest extends YsKernelTestBase {
     }
   }
 
+  /**
+   * The page keeps the "Add reusable block" title editors know.
+   */
+  public function testBlockAddRouteTitleIsReusableBlock(): void {
+    $route = $this->container->get('router.route_provider')->getRouteByName('block_content.add_page');
+
+    $this->assertSame('Add reusable block', $route->getDefault('_title'));
+  }
+
 }
