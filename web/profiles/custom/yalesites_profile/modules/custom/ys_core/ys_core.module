@@ -22,6 +22,7 @@ use Drupal\node\NodeInterface;
 use Drupal\Component\Utility\NestedArray;
 use Drupal\ys_core\Editoria11yRouteSuppressor;
 use Drupal\ys_core\FormErrorDescription;
+use Drupal\ys_core\ItemCountErrorPlacement;
 use Drupal\ys_core\Plugin\PlatformAdminSetting\EnvironmentIndicatorPlatformAdminSetting;
 use Drupal\ys_core\SiteMail;
 use Drupal\ys_core\SiteimproveRouteChecker;
@@ -150,6 +151,7 @@ function ys_core_linkit_uri_selector(array $element) {
  */
 function ys_core_form_alter(&$form, FormStateInterface $form_state, $form_id) {
   FormErrorDescription::alterForm($form);
+  ItemCountErrorPlacement::addValidateHandler($form);
 
   // Strip the Webform module's contextual "edit" links (Test, Results, Build,
   // Settings) from every Pre-Built Form submission form. Left in place, users
@@ -1952,8 +1954,13 @@ function ys_core_form_menu_edit_form_alter(array &$form, FormStateInterface $for
  * declare a dependency on a theme, and core drops an undefined library without
  * an error or a log entry, so a rename on the far side would silently remove
  * the affordance.
+ *
+ * Also adds the marker the item count error is shown on for Tabs, Quick Links,
+ * Link Grid, Gallery and Media Grid (see ItemCountErrorPlacement).
  */
 function ys_core_field_widget_complete_form_alter(array &$field_widget_complete_form, FormStateInterface $form_state, array $context) {
+  ItemCountErrorPlacement::addMarker($field_widget_complete_form, $context);
+
   if ($context['items']->getFieldDefinition()->getType() !== 'office_hours') {
     return;
   }
