@@ -150,10 +150,13 @@ class Embed extends MediaSourceBase implements MediaSourceFieldConstraintsInterf
    *   A media entity created with this media source.
    *
    * @return string
-   *   The title property from the media's 'embed' field, or a generic name
+   *   The title property from the media's 'embed' field, or an empty string
    *   when no title exists yet. Never NULL: on Drupal 11 and PHP 8.5 a NULL
    *   media name breaks Html::escape() when the Media Library add form builds
-   *   its item list.
+   *   its item list. Not a generic name either: the add form copies this value
+   *   into the media name before the editor fills in Title, so a fallback like
+   *   "Embed" would stick. An empty name lets Media::getName() ask this method
+   *   again at save, when the title exists.
    */
   protected function getDefaultName(MediaInterface $media) {
     $source_field = $this->configuration['source_field'];
@@ -163,13 +166,13 @@ class Embed extends MediaSourceBase implements MediaSourceFieldConstraintsInterf
 
     $items = $media->get($source_field);
     if ($items->isEmpty()) {
-      return (string) $this->t('Embed');
+      return '';
     }
 
     /** @var \Drupal\ys_embed\Plugin\Field\FieldType\Embed $field_item */
     $field_item = $items->first();
     $title = $field_item->get('title')->getValue();
-    return is_string($title) && $title !== '' ? $title : (string) $this->t('Embed');
+    return is_string($title) ? $title : '';
   }
 
   /**

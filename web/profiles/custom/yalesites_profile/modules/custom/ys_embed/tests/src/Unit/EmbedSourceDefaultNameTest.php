@@ -18,6 +18,9 @@ use Drupal\ys_embed\Plugin\media\Source\Embed;
 /**
  * Tests that the Embed media source always returns a string default name.
  *
+ * The name is the title, or an empty string so the name is filled from the
+ * title at save instead of sticking as a fallback.
+ *
  * A NULL name breaks Html::escape() on Drupal 11 and PHP 8.5, which made
  * adding a new embed from the Media Library dialog fail.
  *
@@ -71,18 +74,18 @@ class EmbedSourceDefaultNameTest extends UnitTestCase {
   }
 
   /**
-   * An empty source field yields a string, not NULL.
+   * An empty source field yields an empty string, not NULL.
    *
    * @covers ::getMetadata
    * @covers ::getDefaultName
    */
   public function testEmptyFieldReturnsString(): void {
     $name = $this->source()->getMetadata($this->media(TRUE), 'default_name');
-    $this->assertSame('Embed', $name);
+    $this->assertSame('', $name);
   }
 
   /**
-   * A blank or NULL title yields a string, not NULL or an empty string.
+   * A blank or NULL title yields an empty string, not NULL or a fallback name.
    *
    * @covers ::getDefaultName
    *
@@ -90,7 +93,7 @@ class EmbedSourceDefaultNameTest extends UnitTestCase {
    */
   public function testBlankTitleReturnsFallback(mixed $title): void {
     $name = $this->source()->getMetadata($this->media(FALSE, $title), 'default_name');
-    $this->assertSame('Embed', $name);
+    $this->assertSame('', $name);
   }
 
   /**
