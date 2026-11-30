@@ -392,10 +392,10 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
 }
 
 .palette-dropdown-text {
-  display: flex;
+  /* One line, "Name - #hex". Inline children wrap at the spaces, so a narrow
+     panel breaks between name and hex rather than inside them. */
+  display: block;
   flex: 1 1 auto;
-  flex-direction: column;
-  gap: 0;
   /* No floor: a fixed minimum overflowed a 150px panel and pushed the chevron
      and check mark out of view. The text wraps by character instead
      (overflow-wrap: anywhere on name and hex), so it always fits. */

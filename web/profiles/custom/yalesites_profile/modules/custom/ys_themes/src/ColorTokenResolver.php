@@ -666,7 +666,7 @@ class ColorTokenResolver {
    *   The background color CSS variable.
    * @param string|\Stringable|null $option_label
    *   The option's label. The 'default' option has no palette color to name,
-   *   so its swatch shows this label instead -- e.g. "Default - No Color" --
+   *   so its swatch shows this label instead -- e.g. "Default - White" --
    *   because editors read the swatch, not the hidden select behind it.
    *
    * @return array

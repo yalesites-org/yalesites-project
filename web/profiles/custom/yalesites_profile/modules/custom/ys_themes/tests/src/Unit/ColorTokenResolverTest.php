@@ -333,15 +333,15 @@ class ColorTokenResolverTest extends UnitTestCase {
    * The 'default' swatch is labelled with the option's own label when given.
    *
    * Editors read the swatch label, not the hidden select, so the agreed
-   * "Default - No Color" wording has to reach the swatch (YaleSites-Internal
+   * "Default - White" wording has to reach the swatch (YaleSites-Internal
    * #1777).
    *
    * @covers ::buildColorInfo
    */
   public function testBuildColorInfoForDefaultOptionUsesOptionLabel(): void {
     $resolver = $this->createResolver($this->fixturePath);
-    $info = $resolver->buildColorInfo('default', 'some-var', 'Default - No Color');
-    $this->assertSame('Default - No Color', $info['token_name']);
+    $info = $resolver->buildColorInfo('default', 'some-var', 'Default - White');
+    $this->assertSame('Default - White', $info['token_name']);
     $this->assertSame('#ffffff', $info['hex']);
   }
 
@@ -760,7 +760,7 @@ class ColorTokenResolverTest extends UnitTestCase {
     $element = [
       '#title' => 'Section Theme',
       '#default_value' => 'one',
-      '#options' => ['default' => 'Default - No Color', 'one' => 'One'],
+      '#options' => ['default' => 'Default - White', 'one' => 'One'],
     ];
     $form_state = $this->createMock(FormStateInterface::class);
     $complete_form = [];
@@ -793,7 +793,7 @@ class ColorTokenResolverTest extends UnitTestCase {
 
     $element = [
       '#default_value' => 'one',
-      '#options' => ['default' => 'Default - No Color', 'one' => 'One'],
+      '#options' => ['default' => 'Default - White', 'one' => 'One'],
     ];
     $form_state = $this->createMock(FormStateInterface::class);
     $complete_form = [];
@@ -868,14 +868,14 @@ class ColorTokenResolverTest extends UnitTestCase {
 
     $element = [
       '#default_value' => 'one',
-      '#options' => ['default' => 'Default - No Color', 'one' => 'One'],
+      '#options' => ['default' => 'Default - White', 'one' => 'One'],
     ];
     $form_state = $this->createMock(FormStateInterface::class);
     $complete_form = [];
 
     $resolver->processColorPicker($element, $form_state, $complete_form, 'layout_section', 'ys_layout_options');
 
-    $this->assertSame('Default - No Color', $rendered_argument['#color_info']['default']['token_name']);
+    $this->assertSame('Default - White', $rendered_argument['#color_info']['default']['token_name']);
     // The stored option key is unchanged.
     $this->assertSame(['default', 'one'], array_keys($rendered_argument['#palette_options']));
   }

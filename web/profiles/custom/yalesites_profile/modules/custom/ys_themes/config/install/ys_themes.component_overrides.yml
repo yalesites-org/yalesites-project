@@ -90,7 +90,7 @@ content_spotlight:
     default: equal
   field_style_color:
     values:
-      default: 'Default - No Color'
+      default: 'Default - White'
       one: One
       two: Two
       three: Three
@@ -200,7 +200,7 @@ content_spotlight_portrait:
     default: inline
   field_style_color:
     values:
-      default: 'Default - No Color'
+      default: 'Default - White'
       one: One
       two: Two
       three: Three
@@ -318,7 +318,7 @@ inline_message:
 accordion:
   field_style_color:
     values:
-      default: 'Default - No Color'
+      default: 'Default - White'
       one: One
       two: Two
       three: Three
@@ -358,7 +358,7 @@ video_banner:
 office_hours:
   field_style_color:
     values:
-      default: 'Default - No Color'
+      default: 'Default - White'
       one: One
       two: Two
       three: Three
