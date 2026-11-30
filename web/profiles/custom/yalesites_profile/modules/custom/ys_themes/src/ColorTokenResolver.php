@@ -205,12 +205,14 @@ class ColorTokenResolver {
 
       if (isset($theme_data['colors'])) {
         foreach ($theme_data['colors'] as $slot => $color_value) {
-          // Color value is in HSL format, convert to hex.
-          $hex_value = $this->hslToHex($color_value);
-          // Look up the color name from the HSL value.
-          $token_name = $color_lookup[$color_value] ?? $this->getSlotName($slot);
-          // Store both the original HSL value and converted hex,
-          // matching Twig structure.
+          // The token value is hex (as authored) or HSL (older builds).
+          // Resolve it to hex either way.
+          $hex_value = $this->colorToHex($color_value);
+          // Look up the color name from the token value.
+          $token_name = $color_lookup[$this->normalizeColorKey($color_value)] ?? $this->getSlotName($slot);
+          // Store both the original token value and the resolved hex,
+          // matching Twig structure. The 'hsl' key keeps its name for
+          // compatibility but holds the raw token value, hex or HSL.
           $theme_info['colors'][$slot] = [
             'hsl' => $color_value,
             'hex' => $hex_value,
@@ -228,13 +230,13 @@ class ColorTokenResolver {
   }
 
   /**
-   * Builds a lookup map of HSL values to color token names.
+   * Builds a lookup map of color values to color token names.
    *
    * @param array $json
    *   The parsed JSON data.
    *
    * @return array
-   *   Array mapping HSL strings to human-readable color names.
+   *   Array mapping color strings to human-readable color names.
    */
   protected function buildColorLookup(array $json) {
     $lookup = [];
@@ -260,12 +262,12 @@ class ColorTokenResolver {
    */
   protected function traverseColorObject(array $color_obj, array &$lookup, array $path) {
     foreach ($color_obj as $key => $value) {
-      if (is_string($value) && preg_match('/^hsl\(/', $value)) {
-        // This is an HSL color value.
+      if (is_string($value) && (preg_match('/^hsl\(/', $value) || $this->isHex($value))) {
+        // This is an HSL or hex color value.
         $name_parts = array_merge($path, [$key]);
         // Capitalize each part and join with space.
         $name = implode(' ', array_map('ucfirst', $name_parts));
-        $lookup[$value] = $name;
+        $lookup[$this->normalizeColorKey($value)] = $name;
       }
       elseif (is_array($value)) {
         // Recurse into nested objects.
@@ -363,6 +365,58 @@ class ColorTokenResolver {
     }
 
     return $map;
+  }
+
+  /**
+   * Tells whether a token value is a 3 or 6 digit hex color.
+   *
+   * @param mixed $value
+   *   The token value.
+   *
+   * @return bool
+   *   TRUE for values like "#00356b" or "#fff".
+   */
+  protected function isHex($value): bool {
+    return is_string($value) && (bool) preg_match('/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i', trim($value));
+  }
+
+  /**
+   * Normalizes a token value for use as a lookup key.
+   *
+   * Hex values become lowercase six digit hex so "#5C546C" and "#5c546c"
+   * match. HSL strings and anything else pass through unchanged.
+   *
+   * @param string $value
+   *   The token value.
+   *
+   * @return string
+   *   The normalized key.
+   */
+  protected function normalizeColorKey($value) {
+    if (!$this->isHex($value)) {
+      return $value;
+    }
+    $hex = strtolower(ltrim(trim($value), '#'));
+    if (strlen($hex) === 3) {
+      $hex = $hex[0] . $hex[0] . $hex[1] . $hex[1] . $hex[2] . $hex[2];
+    }
+    return '#' . $hex;
+  }
+
+  /**
+   * Resolves a token color value to six digit lowercase hex.
+   *
+   * @param string $value
+   *   A hex or HSL color string.
+   *
+   * @return string
+   *   Hex like "#00356b", or an empty string when the value is not a color.
+   */
+  protected function colorToHex($value) {
+    if ($this->isHex($value)) {
+      return $this->normalizeColorKey($value);
+    }
+    return $this->hslToHex($value);
   }
 
   /**
