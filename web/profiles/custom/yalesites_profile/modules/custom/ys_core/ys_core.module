@@ -1458,6 +1458,13 @@ function ys_core_entity_type_alter(array &$entity_types) {
     // @see /admin/structure/taxonomy
     $entity_types['taxonomy_vocabulary']->setHandlerClass('list_builder', 'Drupal\ys_core\YaleSitesVocabularyListBuilder');
   }
+
+  // Enforce the item limits on Tabs, Quick Links, Link Grid, Gallery and Media
+  // Grid on the server, so they hold when the browser check is skipped.
+  // @see \Drupal\ys_core\Plugin\Validation\Constraint\BlockItemCountConstraintValidator
+  if (isset($entity_types['block_content'])) {
+    $entity_types['block_content']->addConstraint('YsBlockItemCount');
+  }
 }
 
 /**
