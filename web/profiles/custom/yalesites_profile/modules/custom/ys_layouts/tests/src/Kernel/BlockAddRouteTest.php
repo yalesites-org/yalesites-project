@@ -2,7 +2,9 @@
 
 namespace Drupal\Tests\ys_layouts\Kernel;
 
+use Drupal\Core\Routing\RouteObjectInterface;
 use Drupal\Tests\ys_core\Kernel\YsKernelTestBase;
+use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Guards the /block/add route against a custom override that breaks routing.
@@ -43,12 +45,20 @@ class BlockAddRouteTest extends YsKernelTestBase {
   }
 
   /**
-   * The page keeps the "Add reusable block" title editors know.
+   * The page renders the "Add reusable block" title editors know.
+   *
+   * Core sets a _title_callback, which wins over _title, so resolve the title
+   * the way a request does instead of reading the route default.
    */
   public function testBlockAddRouteTitleIsReusableBlock(): void {
     $route = $this->container->get('router.route_provider')->getRouteByName('block_content.add_page');
+    $request = Request::create('/block/add');
+    $request->attributes->add($route->getDefaults());
+    $request->attributes->set(RouteObjectInterface::ROUTE_OBJECT, $route);
 
-    $this->assertSame('Add reusable block', $route->getDefault('_title'));
+    $title = $this->container->get('title_resolver')->getTitle($request, $route);
+
+    $this->assertSame('Add reusable block', (string) $title);
   }
 
 }
