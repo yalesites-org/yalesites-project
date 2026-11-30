@@ -488,9 +488,13 @@ function ys_core_field_widget_single_element_form_alter(array &$element, FormSta
     $widget instanceof SmartDateWidgetBase &&
     ($context['items']->getFieldDefinition()->getName() ?? '') === 'field_event_date'
   ) {
+    // The inline widget nests the inputs under 'time_wrapper'; others do not.
     foreach (['value', 'end_value'] as $key) {
       if (isset($element[$key])) {
         $element[$key]['#date_year_range'] = '1902:2100';
+      }
+      if (isset($element['time_wrapper'][$key])) {
+        $element['time_wrapper'][$key]['#date_year_range'] = '1902:2100';
       }
     }
   }
