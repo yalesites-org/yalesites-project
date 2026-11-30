@@ -10,6 +10,7 @@ use Drupal\Tests\UnitTestCase;
 use Drupal\ys_core\Plugin\Validation\Constraint\BlockItemCountConstraint;
 use Drupal\ys_core\Plugin\Validation\Constraint\BlockItemCountConstraintValidator;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
+use Symfony\Component\Validator\Violation\ConstraintViolationBuilderInterface;
 
 /**
  * Tests the server-side item limits on Tabs, Quick Links and friends.
@@ -43,13 +44,27 @@ class BlockItemCountConstraintValidatorTest extends UnitTestCase {
   }
 
   /**
+   * Paths the last violations() run attached its messages to.
+   *
+   * @var string[]
+   */
+  protected array $paths = [];
+
+  /**
    * Runs the validator and returns the violation messages.
    */
   protected function violations(BlockContentInterface $block): array {
     $messages = [];
+    $this->paths = [];
     $context = $this->createMock(ExecutionContextInterface::class);
-    $context->method('addViolation')->willReturnCallback(function ($message) use (&$messages) {
+    $context->method('buildViolation')->willReturnCallback(function ($message) use (&$messages) {
       $messages[] = $message;
+      $builder = $this->createMock(ConstraintViolationBuilderInterface::class);
+      $builder->method('atPath')->willReturnCallback(function ($path) use ($builder) {
+        $this->paths[] = $path;
+        return $builder;
+      });
+      return $builder;
     });
     $validator = new BlockItemCountConstraintValidator();
     $validator->initialize($context);
@@ -70,6 +85,8 @@ class BlockItemCountConstraintValidatorTest extends UnitTestCase {
   public function testTabs(): void {
     $one = $this->block('tabs', 'field_tabs', $this->list([1]));
     $this->assertSame(['Number of tabs must be between 2 and 5. Number of tabs added: 1.'], $this->violations($one));
+    // The error sits on the items field, not on the whole block.
+    $this->assertSame(['field_tabs'], $this->paths);
     $this->assertSame([], $this->violations($this->block('tabs', 'field_tabs', $this->list([1, 2]))));
     $this->assertSame([], $this->violations($this->block('tabs', 'field_tabs', $this->list([1, 2, 3, 4, 5]))));
     $this->assertCount(1, $this->violations($this->block('tabs', 'field_tabs', $this->list([1, 2, 3, 4, 5, 6]))));

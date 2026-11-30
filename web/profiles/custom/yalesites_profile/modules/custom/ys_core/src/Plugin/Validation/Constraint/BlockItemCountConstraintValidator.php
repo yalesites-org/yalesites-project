@@ -82,7 +82,11 @@ class BlockItemCountConstraintValidator extends ConstraintValidator {
       return;
     }
 
-    $this->context->addViolation(self::message($limit, $count));
+    // Attach to the items field so the form shows the message once, beside
+    // that field, instead of flagging every field on the block.
+    $this->context->buildViolation(self::message($limit, $count))
+      ->atPath($limit['field'])
+      ->addViolation();
   }
 
   /**
