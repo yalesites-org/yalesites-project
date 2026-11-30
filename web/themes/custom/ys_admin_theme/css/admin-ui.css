@@ -39,3 +39,7 @@
   border-color: var(--gin-color-info);
   color: white;
 }
+
+.gin--dark-mode .claro-details__description {
+  color: var(--gin-color-text, #fff);
+}
