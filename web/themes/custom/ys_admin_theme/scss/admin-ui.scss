@@ -61,3 +61,11 @@
     }
   }
 }
+
+// Claro colours details descriptions from --input-fg-color--description
+// (#55565b), which Gin dark mode does not remap (about 2.5:1 on the details
+// box). Loaded on every admin page so forms without an Office Hours field are
+// covered; ys_core's office-hours-widget.css repeats it for Layout Builder.
+.gin--dark-mode .claro-details__description {
+  color: var(--gin-color-text, #fff);
+}
