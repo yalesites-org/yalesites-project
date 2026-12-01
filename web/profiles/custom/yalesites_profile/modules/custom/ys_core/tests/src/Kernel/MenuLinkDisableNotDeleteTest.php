@@ -180,6 +180,20 @@ class MenuLinkDisableNotDeleteTest extends YsKernelTestBase {
     ys_core_form_node_form_alter($form, new FormState());
     $this->assertSame(0, $form['menu']['link']['hidden']['#default_value']);
 
+    // Drupal 11.4+ registers core's submit handler as a hook class method
+    // string; it is swapped too.
+    $form = $build($link->id());
+    $form['actions']['submit']['#submit'] = [
+      '::submitForm',
+      '::save',
+      'Drupal\\menu_ui\\Hook\\MenuUiHooks:formNodeFormSubmit',
+    ];
+    ys_core_form_node_form_alter($form, new FormState());
+    $this->assertSame(
+      ['::submitForm', '::save', 'ys_core_menu_ui_node_form_submit'],
+      $form['actions']['submit']['#submit'],
+    );
+
     // No link yet: no hide box.
     $form = $build(0);
     ys_core_form_node_form_alter($form, new FormState());

@@ -1799,9 +1799,18 @@ function ys_core_form_node_form_alter(array &$form, FormStateInterface $form_sta
   }
 
   foreach ($form['actions'] ?? [] as $action => $element) {
-    $key = is_array($element) ? array_search('menu_ui_form_node_form_submit', $element['#submit'] ?? [], TRUE) : FALSE;
-    if ($key !== FALSE) {
-      $form['actions'][$action]['#submit'][$key] = 'ys_core_menu_ui_node_form_submit';
+    if (!is_array($element)) {
+      continue;
+    }
+    // Core before 11.4 registers a procedural function, 11.4+ a hook class
+    // method string.
+    foreach ($element['#submit'] ?? [] as $key => $callback) {
+      if (in_array($callback, [
+        'menu_ui_form_node_form_submit',
+        'Drupal\\menu_ui\\Hook\\MenuUiHooks:formNodeFormSubmit',
+      ], TRUE)) {
+        $form['actions'][$action]['#submit'][$key] = 'ys_core_menu_ui_node_form_submit';
+      }
     }
   }
 }
@@ -1836,7 +1845,13 @@ function ys_core_menu_ui_node_form_submit(array $form, FormStateInterface $form_
     _ys_core_menu_link_pending_enabled($id, empty($values['hidden']));
   }
   try {
-    menu_ui_form_node_form_submit($form, $form_state);
+    // The procedural function is deprecated in 11.4 and removed in 12.
+    if (class_exists('Drupal\\menu_ui\\Hook\\MenuUiHooks')) {
+      \Drupal::service('Drupal\\menu_ui\\Hook\\MenuUiHooks')->formNodeFormSubmit($form, $form_state);
+    }
+    else {
+      menu_ui_form_node_form_submit($form, $form_state);
+    }
   }
   finally {
     if ($id) {
