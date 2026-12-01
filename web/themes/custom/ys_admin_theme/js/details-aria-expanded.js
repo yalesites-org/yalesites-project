@@ -20,6 +20,8 @@
   Drupal.behaviors.ysDetailsAriaExpanded = {
     attach(context) {
       // The toggle event does not bubble, so listen in the capture phase.
+      // The capture-phase body listener runs before core's details-aria.js
+      // handler, and the final value was verified correct on a D11 multidev.
       once('ysDetailsAriaExpanded', 'body').forEach((body) => {
         body.addEventListener(
           'toggle',
