@@ -10,6 +10,7 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Routing\RouteMatchInterface;
 use Drupal\node\NodeInterface;
 use Drupal\views\Views;
+use Drupal\ys_views_basic\ViewArgumentJson;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
@@ -437,6 +438,9 @@ class ViewsContentResourcesManager extends ControllerBase implements ContainerIn
      * End include current node.
      */
 
+    // The JSON arguments go through ViewArgumentJson so a slash in a label
+    // does not split them on the search and pager requests, which rebuild
+    // the listing from original_settings.
     $view_args = [
       'type' => 'resource',
       'terms_include' => $termsInclude,
@@ -445,9 +449,9 @@ class ViewsContentResourcesManager extends ControllerBase implements ContainerIn
       'view' => self::getValidatedViewMode($paramsDecoded['view_mode'] ?? NULL),
       'items' => $itemsLimit,
       'offset' => max(0, (int) ($paramsDecoded['offset'] ?? 0)),
-      'field_display_options' => json_encode($field_display_options),
-      'pin_settings' => json_encode($pin_options),
-      'original_settings' => $params,
+      'field_display_options' => ViewArgumentJson::encode($field_display_options),
+      'pin_settings' => ViewArgumentJson::encode($pin_options),
+      'original_settings' => is_string($params) ? ViewArgumentJson::escapeSlashes($params) : $params,
     ];
 
     $view->setArguments($view_args);
