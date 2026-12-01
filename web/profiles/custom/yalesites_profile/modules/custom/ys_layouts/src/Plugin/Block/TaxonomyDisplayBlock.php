@@ -169,7 +169,7 @@ class TaxonomyDisplayBlock extends BlockBase implements ContainerFactoryPluginIn
           '#type' => 'select',
           '#title' => $this->t('Theme'),
           '#options' => [
-            'default' => $this->t('Default - No Color'),
+            'default' => $this->t('Default - White'),
             'one' => $this->t('One'),
             'two' => $this->t('Two'),
             'three' => $this->t('Three'),
