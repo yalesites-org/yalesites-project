@@ -67,6 +67,12 @@ class LinkUriNormalizationTest extends UnitTestCase {
       // the corrected value is still rejected as an invalid path.
       'mixed case scheme is lowered' => ['HTTPS:/example.com', 'https://example.com'],
 
+      // Stray spaces are trimmed so core does not refuse the link.
+      'spaces around https url' => [' https://example.com ', 'https://example.com'],
+      'spaces around tel' => [' tel:+12035551212 ', 'tel:+12035551212'],
+      'spaces around internal path' => ['  /about ', '/about'],
+      'spaces only' => ['   ', ''],
+
       // The bare-domain behaviour this extends must keep working.
       'bare domain' => ['google.com', 'https://google.com'],
       'bare domain with path' => ['www.example.org/path?x=1', 'https://www.example.org/path?x=1'],

@@ -535,7 +535,11 @@ function _ys_core_normalize_link_uri(array &$element, FormStateInterface $form_s
  * "internal:", "entity:", …) are returned unchanged.
  */
 function _ys_core_normalize_bare_domain_uri(string $uri): string {
+  // Stray spaces around a link are never part of it. Core's link validator
+  // refuses a spaced "https://…" with a generic message, and the Linkit
+  // trim only runs after validation, so every return below is trimmed.
   $trimmed = trim($uri);
+  $uri = $trimmed;
   if ($trimmed === '') {
     return $uri;
   }
