@@ -1,0 +1,21 @@
+--- a/src/Utility/LinkitHelper.php
++++ b/src/Utility/LinkitHelper.php
+@@ -114,15 +114,15 @@
+       ->getDirectoryPath();
+ 
+     if (!empty($public_files_dir) && strpos($input, "/$public_files_dir") === 0) {
+-      return "base:" . urldecode($input);
++      return "base:" . rawurldecode($input);
+     }
+     $scheme = parse_url($input, PHP_URL_SCHEME);
+     // Check if the input already contains a scheme.
+     if (!empty($scheme)) {
+-      return urldecode($input);
++      return rawurldecode($input);
+     }
+ 
+-    return "internal:" . urldecode($input);
++    return "internal:" . rawurldecode($input);
+   }
+ 
+   /**
