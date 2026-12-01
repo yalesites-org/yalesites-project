@@ -1,0 +1,11 @@
+--- a/src/Utility/LinkitHelper.php
++++ b/src/Utility/LinkitHelper.php
+@@ -63,6 +63,8 @@
+    *   The uri string or null if the input is empty.
+    */
+   public static function uriFromUserInput($input) {
++    // Stray leading or trailing spaces are never part of a link.
++    $input = trim((string) $input);
+     if (empty($input)) {
+       return NULL;
+     }
