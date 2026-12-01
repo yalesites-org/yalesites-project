@@ -19,6 +19,16 @@
 }
 
 /*
+ * Claro colours the description from --input-fg-color--description (#55565b),
+ * which Gin dark mode does not remap, so it measured about 2.5:1 on the dark
+ * details box. Use Gin's own text colour there. Scoped to dark mode but not to
+ * this field, so every form that shares the Claro class is covered.
+ */
+.gin--dark-mode .claro-details__description {
+  color: var(--gin-color-text, #fff);
+}
+
+/*
  * A comment holding the Closed control's marker is never shown. The value
  * attribute rule covers first paint, before the script runs; the script sets
  * `hidden` from then on, which Gin's input display rules would otherwise

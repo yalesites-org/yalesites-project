@@ -1,0 +1,24 @@
+{
+  "global-themes": {
+    "one": {
+      "label": "Old Blues",
+      "colors": {
+        "slot-one": "#00356b",
+        "slot-two": "#5C546C",
+        "slot-three": "#ABC",
+        "slot-four": "#808080"
+      }
+    }
+  },
+  "color": {
+    "blue": {
+      "yale": "#00356b"
+    },
+    "purple": {
+      "plum": "#5c546c"
+    },
+    "gray": {
+      "short": "#abc"
+    }
+  }
+}
