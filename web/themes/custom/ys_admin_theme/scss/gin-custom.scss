@@ -184,6 +184,16 @@ input.form-element:not([type="checkbox"]):not([type="radio"]):not([type="file"])
   min-width: min(20em, 100%);
 }
 
+// Visually hidden text (the Linkit help text, the horizontal tab list) is
+// clipped and absolutely positioned but keeps a full-width box, which still
+// counts toward the page's scroll width. Shrink the box; screen readers still
+// read it.
+form.node-form .visually-hidden:not(.skip-link),
+.horizontal-tabs-list.visually-hidden {
+  width: 1px;
+  max-width: 100%;
+}
+
 // Event date rows (Smart Date). The multi-value table sizes itself to the
 // widest unbreakable content in its row, and a native date input will not
 // shrink, so below a phone's width the table ran past the form card and the
