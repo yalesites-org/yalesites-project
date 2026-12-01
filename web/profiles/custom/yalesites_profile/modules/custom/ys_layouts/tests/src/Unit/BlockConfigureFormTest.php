@@ -4,6 +4,7 @@ namespace Drupal\Tests\ys_layouts\Unit;
 
 use Drupal\Component\Render\FormattableMarkup;
 use Drupal\Core\Ajax\AjaxResponse;
+use Drupal\Core\Block\BlockManagerInterface;
 use Drupal\Core\DependencyInjection\ClassResolverInterface;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\Core\Extension\ModuleHandlerInterface;
@@ -24,6 +25,7 @@ use Drupal\layout_builder\Form\AddBlockForm;
 use Drupal\layout_builder\SectionComponent;
 use Drupal\layout_builder\SectionStorageInterface;
 use Drupal\Tests\UnitTestCase;
+use Drupal\ys_layouts\BlockRegionRestriction;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
@@ -80,6 +82,13 @@ class BlockConfigureFormTest extends UnitTestCase {
 
     $container = new ContainerBuilder();
     $container->set('string_translation', $this->getStringTranslationStub());
+    // ys_layouts_form_alter() first asks whether the add form's block is
+    // refused in its region. Without a restriction manager there are no rules,
+    // so every form here goes on to the alterations under test; the refusal
+    // itself is covered by the BlockRegionRestrictionTest kernel test.
+    $container->set('ys_layouts.block_region_restriction', new BlockRegionRestriction(
+      $this->createMock(BlockManagerInterface::class),
+    ));
     \Drupal::setContainer($container);
   }
 
