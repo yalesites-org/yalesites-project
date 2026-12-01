@@ -184,11 +184,12 @@ input.form-element:not([type="checkbox"]):not([type="radio"]):not([type="file"])
   min-width: min(20em, 100%);
 }
 
-// Visually hidden text (the Linkit help text, the horizontal tab list) is
+// Visually hidden text (in the Event date row, the Linkit widget and the tab list) is
 // clipped and absolutely positioned but keeps a full-width box, which still
 // counts toward the page's scroll width. Shrink the box; screen readers still
 // read it.
-form.node-form .visually-hidden:not(.skip-link),
+.field--name-field-event-date .visually-hidden:not(.skip-link),
+.linkit-widget-container .visually-hidden:not(.skip-link),
 .horizontal-tabs-list.visually-hidden {
   width: 1px;
   max-width: 100%;
