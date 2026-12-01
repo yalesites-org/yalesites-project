@@ -1846,7 +1846,9 @@ function ys_core_menu_ui_node_form_submit(array $form, FormStateInterface $form_
   }
   try {
     // The procedural function is deprecated in 11.4 and removed in 12.
-    if (class_exists('Drupal\\menu_ui\\Hook\\MenuUiHooks')) {
+    // formNodeFormSubmit() exists only from 11.4; earlier 11.x has the class
+    // without the method, so check the method, not just the class.
+    if (method_exists('Drupal\\menu_ui\\Hook\\MenuUiHooks', 'formNodeFormSubmit')) {
       \Drupal::service('Drupal\\menu_ui\\Hook\\MenuUiHooks')->formNodeFormSubmit($form, $form_state);
     }
     else {
