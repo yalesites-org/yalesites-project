@@ -2,6 +2,11 @@ global:
   css:
     theme:
       css/admin-ui.css: {}
+  js:
+    js/details-aria-expanded.js: {}
+  dependencies:
+    - core/drupal
+    - core/once
 
 tokens:
   css:
