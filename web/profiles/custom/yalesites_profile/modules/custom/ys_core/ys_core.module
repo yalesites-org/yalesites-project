@@ -1947,7 +1947,23 @@ function ys_core_form_menu_edit_form_alter(array &$form, FormStateInterface $for
  * the affordance.
  */
 function ys_core_field_widget_complete_form_alter(array &$field_widget_complete_form, FormStateInterface $form_state, array $context) {
-  if ($context['items']->getFieldDefinition()->getType() !== 'office_hours') {
+  $field_type = $context['items']->getFieldDefinition()->getType();
+
+  // Drupal 11.4 core adds a text "Remove" button to every row of an
+  // unlimited-value widget, in a column of its own. Smart Date rows already
+  // carry the multiple_fields_remove_button "X", so each Event date row showed
+  // two remove controls and the extra column pushed the form past 320px. Drop
+  // core's button and keep the "X", as on Drupal 10.
+  if ($field_type === 'smartdate' && isset($field_widget_complete_form['widget'])) {
+    foreach (Element::children($field_widget_complete_form['widget']) as $delta) {
+      if (isset($field_widget_complete_form['widget'][$delta]['remove_button'])) {
+        unset($field_widget_complete_form['widget'][$delta]['_actions']);
+      }
+    }
+    return;
+  }
+
+  if ($field_type !== 'office_hours') {
     return;
   }
 
