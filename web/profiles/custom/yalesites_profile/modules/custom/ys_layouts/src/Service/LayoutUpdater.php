@@ -442,6 +442,8 @@ class LayoutUpdater {
    *
    * @param array $owners
    *   The result of getCachedLayoutOwners(), taken before the nodes were saved.
+   *   A layout an editor opened after that is not in the list, so it keeps
+   *   its current owner.
    */
   protected function restoreCachedLayoutOwners(array $owners): void {
     $collection = 'layout_builder.section_storage.overrides';
