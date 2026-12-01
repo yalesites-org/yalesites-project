@@ -13,15 +13,6 @@ ys_layouts.resource_download:
   requirements:
     _custom_access: '\Drupal\ys_layouts\Controller\ResourceDownloadController::access'
     file_id: '\d+'
-block_content.add_page:
-  path: '/block/add'
-  defaults:
-    _controller: '\Drupal\block_content\Controller\BlockContentController::addForm'
-    _title: 'Add reusable block'
-  options:
-    _admin_route: TRUE
-  requirements:
-    _entity_create_any_access: 'block_content'
 ys_layouts.detach_reusable_block:
   path: '/layout_builder/detach/block/{section_storage_type}/{section_storage}/{delta}/{region}/{uuid}'
   defaults:
