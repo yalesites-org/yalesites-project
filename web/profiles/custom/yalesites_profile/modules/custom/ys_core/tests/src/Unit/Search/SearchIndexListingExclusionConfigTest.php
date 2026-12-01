@@ -10,8 +10,10 @@ use Symfony\Component\Yaml\Yaml;
  *
  * A Views listing embedded on a page renders its items into rendered_item, so
  * without a selector for the listing wrapper a page matches on words that only
- * appear in the items it lists. The wrapper class comes from the atomic theme's
- * inline view block templates.
+ * appear in the items it lists. The wrapper classes come from the atomic theme:
+ * .ys-view and .ys-resource-view from the inline view block templates, and
+ * .card-collection from the card collection component that the Directory, Post
+ * List and Event List views render through.
  *
  * @group ys_core
  * @group yalesites
@@ -33,6 +35,8 @@ class SearchIndexListingExclusionConfigTest extends UnitTestCase {
     $selectors = array_map('trim', explode(',', $filter['css_selectors']));
 
     $this->assertContains('.ys-view', $selectors);
+    $this->assertContains('.ys-resource-view', $selectors);
+    $this->assertContains('.card-collection', $selectors);
     $this->assertContains('.visually-hidden', $selectors);
     $this->assertContains('rendered_item', $filter['fields']);
   }
