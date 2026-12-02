@@ -395,16 +395,11 @@ class MenuLinkDisableNotDeleteTest extends YsKernelTestBase {
     $draft->save();
     $this->submitMenu($draft, ['enabled' => 1, 'hidden' => 1, 'entity_id' => $id]);
 
-    $hidden_default = function (NodeInterface $entity) use ($id) {
+    $hidden_default = function (NodeInterface $entity) {
       $form_object = $this->container->get('entity_type.manager')->getFormObject('node', 'default');
       $form_object->setEntity($entity);
-      $form = [
-        'menu' => [
-          'enabled' => ['#type' => 'checkbox'],
-          'link' => ['entity_id' => ['#type' => 'value', '#value' => $id]],
-        ],
-      ];
-      ys_core_form_node_form_alter($form, (new FormState())->setFormObject($form_object));
+      // Build the real form: core changes the entity's flags while it does.
+      $form = $this->container->get('form_builder')->getForm($form_object);
       return $form['menu']['link']['hidden']['#default_value'];
     };
 

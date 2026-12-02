@@ -1800,8 +1800,7 @@ function ys_core_form_node_form_alter(array &$form, FormStateInterface $form_sta
   $link = _ys_core_node_menu_link_active($form['menu']['link']['entity_id']['#value'] ?? 0);
   $form_object = $form_state->getFormObject();
   $node = $form_object instanceof EntityFormInterface ? $form_object->getEntity() : NULL;
-  if ($link && $node instanceof NodeInterface && !$node->isNew()
-    && $node->isLatestRevision() && $node->isDefaultRevision()) {
+  if ($link && $node instanceof NodeInterface && !$node->isNew() && _ys_core_node_has_no_pending_draft($node)) {
     // No node draft is pending, so a pending link revision is left over from a
     // draft that was dropped (reverted or bulk published). Show the live link,
     // and saving the form replaces the leftover.
@@ -1836,6 +1835,18 @@ function ys_core_form_node_form_alter(array &$form, FormStateInterface $form_sta
       }
     }
   }
+}
+
+/**
+ * Tells whether a node's newest revision is its live one (no draft pending).
+ *
+ * Compares revision ids in storage, not the form entity's flags, which core
+ * changes while it builds the edit form.
+ */
+function _ys_core_node_has_no_pending_draft(NodeInterface $node): bool {
+  $storage = \Drupal::entityTypeManager()->getStorage('node');
+  $live = $storage->load($node->id());
+  return $live && $storage->getLatestRevisionId($node->id()) == $live->getRevisionId();
 }
 
 /**
