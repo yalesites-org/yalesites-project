@@ -22,6 +22,7 @@ use Drupal\node\NodeInterface;
 use Drupal\Component\Utility\NestedArray;
 use Drupal\ys_core\Editoria11yRouteSuppressor;
 use Drupal\ys_core\FormErrorDescription;
+use Drupal\ys_core\ItemCountErrorPlacement;
 use Drupal\ys_core\Plugin\PlatformAdminSetting\EnvironmentIndicatorPlatformAdminSetting;
 use Drupal\ys_core\SiteMail;
 use Drupal\ys_core\SiteimproveRouteChecker;
@@ -150,6 +151,7 @@ function ys_core_linkit_uri_selector(array $element) {
  */
 function ys_core_form_alter(&$form, FormStateInterface $form_state, $form_id) {
   FormErrorDescription::alterForm($form);
+  ItemCountErrorPlacement::addValidateHandler($form);
 
   // Strip the Webform module's contextual "edit" links (Test, Results, Build,
   // Settings) from every Pre-Built Form submission form. Left in place, users
@@ -211,6 +213,13 @@ function ys_core_form_alter(&$form, FormStateInterface $form_state, $form_id) {
 
   if (in_array($form_id, $block_content_forms)) {
     $form['#attached']['library'][] = 'ys_core/block_form';
+  }
+
+  // Layout Builder block dialogs render in the front-end theme, so the admin
+  // theme's global library never loads there. Keep aria-expanded on collapsible
+  // panels (for example Header links) in step with their open state.
+  if (in_array($form_id, ['layout_builder_add_block', 'layout_builder_update_block'], TRUE)) {
+    $form['#attached']['library'][] = 'ys_admin_theme/details_aria_expanded';
   }
 
   _ys_core_disable_event_fields($form, $form_state, $form_id);
@@ -535,7 +544,11 @@ function _ys_core_normalize_link_uri(array &$element, FormStateInterface $form_s
  * "internal:", "entity:", …) are returned unchanged.
  */
 function _ys_core_normalize_bare_domain_uri(string $uri): string {
+  // Stray spaces around a link are never part of it. Core's link validator
+  // refuses a spaced "https://…" with a generic message, and the Linkit
+  // trim only runs after validation, so every return below is trimmed.
   $trimmed = trim($uri);
+  $uri = $trimmed;
   if ($trimmed === '') {
     return $uri;
   }
@@ -1478,6 +1491,13 @@ function ys_core_entity_type_alter(array &$entity_types) {
     // @see /admin/structure/taxonomy
     $entity_types['taxonomy_vocabulary']->setHandlerClass('list_builder', 'Drupal\ys_core\YaleSitesVocabularyListBuilder');
   }
+
+  // Enforce the item limits on Tabs, Quick Links, Link Grid, Gallery and Media
+  // Grid on the server, so they hold when the browser check is skipped.
+  // @see \Drupal\ys_core\Plugin\Validation\Constraint\BlockItemCountConstraintValidator
+  if (isset($entity_types['block_content'])) {
+    $entity_types['block_content']->addConstraint('YsBlockItemCount');
+  }
 }
 
 /**
@@ -1945,8 +1965,13 @@ function ys_core_form_menu_edit_form_alter(array &$form, FormStateInterface $for
  * declare a dependency on a theme, and core drops an undefined library without
  * an error or a log entry, so a rename on the far side would silently remove
  * the affordance.
+ *
+ * Also adds the marker the item count error is shown on for Tabs, Quick Links,
+ * Link Grid, Gallery and Media Grid (see ItemCountErrorPlacement).
  */
 function ys_core_field_widget_complete_form_alter(array &$field_widget_complete_form, FormStateInterface $form_state, array $context) {
+  ItemCountErrorPlacement::addMarker($field_widget_complete_form, $context);
+
   if ($context['items']->getFieldDefinition()->getType() !== 'office_hours') {
     return;
   }
