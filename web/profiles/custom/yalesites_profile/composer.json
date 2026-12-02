@@ -176,6 +176,9 @@
         "Keep a literal plus sign in file URLs (Linkit 7.0.19 urldecode) https://www.drupal.org/project/linkit/issues/3436733": "patches/contrib/linkit/3436733-linkit-7.0.19-plus.patch",
         "Trim stray spaces around a link before Linkit parses it, so a leading space is not refused with a generic error https://www.drupal.org/project/linkit/issues/3436733": "patches/contrib/linkit/3436733-linkit-7.0.19-trim.patch"
       },
+      "drupal/maxlength": {
+        "Trim the whole pasted HTML at the limit instead of deleting characters before the cursor, which misses multi-paragraph and list pastes on Drupal 11 (YaleSites-Internal#2412)": "patches/contrib/maxlength/yalesites-2412-trim-pasted-html.patch"
+      },
       "drupal/media_library_form_element": {
         "Order Media items https://www.drupal.org/project/media_library_form_element/issues/3168027": "patches/contrib/media_library_form_element/3168027-8.patch",
         "Only shift focus to the open button on a selection change, so a page with a full media_library element does not load scrolled to it - ports the core fix from https://www.drupal.org/project/drupal/issues/3091297": "patches/contrib/media_library_form_element/core-3091297-port-focus-guard.patch"
