@@ -9,6 +9,7 @@ use Drupal\Core\Entity\EntityDisplayRepository;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Routing\RouteMatchInterface;
 use Drupal\Tests\UnitTestCase;
+use Drupal\Tests\ys_views_basic\Traits\ViewsAjaxArgumentsTrait;
 use Drupal\taxonomy\TermStorageInterface;
 use Drupal\views\Plugin\views\display\DisplayPluginBase;
 use Drupal\views\ViewExecutable;
@@ -30,6 +31,8 @@ use Drupal\ys_views_content_resources\ViewsContentResourcesManager;
  * @group yalesites
  */
 class ViewsContentResourcesManagerSetupViewTest extends UnitTestCase {
+
+  use ViewsAjaxArgumentsTrait;
 
   /**
    * The manager under test.
@@ -475,6 +478,58 @@ class ViewsContentResourcesManagerSetupViewTest extends UnitTestCase {
       $pin = json_decode($this->viewArgs['pin_settings'], TRUE);
       $this->assertSame($expected, $pin['pin_label']);
     }
+  }
+
+  /**
+   * A slash in a label survives a visitor's search or page change.
+   *
+   * Core joins the view arguments with "/" for the browser and splits them
+   * on "/" again on the views/ajax request, where
+   * ys_views_content_resources_views_pre_view() rebuilds the listing from the
+   * last argument. A slash in the stored JSON used to split it, so the search
+   * request lost every block setting (YaleSites-Internal#2086).
+   *
+   * @covers ::setupView
+   */
+  public function testSlashInLabelSurvivesAjaxRequest() {
+    $stored = json_encode([
+      'filters' => ['types' => ['resource']],
+      'exposed_filter_options' => [
+        'show_search_filter' => 'show_search_filter',
+        'show_category_filter' => 'show_category_filter',
+      ],
+      'search_fields' => ['title' => 'title'],
+      'category_filter_label' => 'K-12/Higher Ed',
+      'pinned_to_top' => 1,
+      'pin_label' => 'News/Events',
+      'field_options' => ['show_teaser_text' => 1],
+      'display' => 'pager',
+      'limit' => 2,
+    ]);
+    // What the block form has always saved.
+    $this->assertStringContainsString('News\/Events', $stored);
+
+    // The page load.
+    $this->runSetupView($stored);
+    $received = self::sendThroughViewsAjax($this->viewArgs);
+    $this->assertCount(count($this->viewArgs), $received, 'No argument was split on its way through views/ajax.');
+
+    // The search or pager request, rebuilt from the last argument as
+    // ys_views_content_resources_views_pre_view() does.
+    $this->runSetupView(end($received));
+    $filters = $this->displayOptions['filters'];
+
+    $this->assertSame(['title' => 'title'], $filters['combine']['fields'] ?? NULL, 'Search is still applied.');
+    $this->assertSame('K-12/Higher Ed', $filters['field_category_target_id']['expose']['label'] ?? NULL);
+    $this->assertSame(
+      ['pinned_to_top' => TRUE, 'pin_label' => 'News/Events'],
+      json_decode($this->viewArgs['pin_settings'], TRUE)
+    );
+    $this->assertSame(1, json_decode($this->viewArgs['field_display_options'], TRUE)['show_teaser_text']);
+    $this->assertSame(2, $this->viewArgs['items']);
+
+    // The next page or search after that.
+    $this->assertSame($received, self::sendThroughViewsAjax($this->viewArgs));
   }
 
   /**

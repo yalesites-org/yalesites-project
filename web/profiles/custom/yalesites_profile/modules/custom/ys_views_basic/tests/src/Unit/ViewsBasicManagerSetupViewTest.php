@@ -7,6 +7,7 @@ use Drupal\Core\Entity\EntityDisplayRepository;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Routing\RouteMatchInterface;
 use Drupal\Tests\UnitTestCase;
+use Drupal\Tests\ys_views_basic\Traits\ViewsAjaxArgumentsTrait;
 use Drupal\taxonomy\TermStorageInterface;
 use Drupal\views\Plugin\views\display\DisplayPluginBase;
 use Drupal\views\ViewExecutable;
@@ -29,6 +30,8 @@ use Drupal\ys_views_basic\ViewsBasicManager;
  * @group yalesites
  */
 class ViewsBasicManagerSetupViewTest extends UnitTestCase {
+
+  use ViewsAjaxArgumentsTrait;
 
   /**
    * The manager under test.
@@ -234,6 +237,55 @@ class ViewsBasicManagerSetupViewTest extends UnitTestCase {
     // A later call with valid parameters still runs normally.
     $this->runSetupView(['filters' => ['types' => ['page']]]);
     $this->assertSame('title:ASC', $this->viewArgs['sort']);
+  }
+
+  /**
+   * A slash in a label survives a visitor's search or page change.
+   *
+   * Core joins the view arguments with "/" for the browser and splits them
+   * on "/" again on the views/ajax request, where
+   * ys_views_basic_views_pre_view() rebuilds the listing from them. A slash
+   * in the stored JSON split it, so decodeParams() refused what it got and
+   * the listing rendered nothing (YaleSites-Internal#2086).
+   *
+   * @covers ::configureView
+   */
+  public function testSlashInLabelSurvivesAjaxRequest() {
+    $stored = json_encode([
+      'filters' => ['types' => ['post']],
+      'exposed_filter_options' => [
+        'show_search_filter' => 'show_search_filter',
+        'show_category_filter' => 'show_category_filter',
+      ],
+      'category_filter_label' => 'K-12/Higher Ed',
+      'pinned_to_top' => 1,
+      'pin_label' => 'News/Events',
+      'display' => 'pager',
+      'limit' => 2,
+    ]);
+
+    // The page load.
+    $this->manager->configureView($this->createView(), $stored, 'block-uuid', TRUE);
+    $received = self::sendThroughViewsAjax($this->viewArgs);
+    $this->assertCount(count($this->viewArgs), $received, 'No argument was split on its way through views/ajax.');
+
+    // The search or pager request, as ys_views_basic_views_pre_view() runs it.
+    $params = $received[ViewsBasicManager::viewArgumentIndex('original_settings')];
+    $this->assertNotNull(ViewsBasicManager::decodeParams($params));
+    $context = ViewsBasicManager::incomingDisplayContext($received);
+    $display = $this->manager->configureView(
+      $this->createView(),
+      $params,
+      $context['block_uuid'],
+      $context['block_has_heading'],
+      $context['host_nid'],
+      ViewsBasicManager::listingKeyFromArgs($received),
+    );
+
+    $this->assertSame('News/Events', $display['pin']['pin_label']);
+    $this->assertSame('K-12/Higher Ed', $this->displayOptions['filters']['field_category_target_id']['expose']['label'] ?? NULL);
+    // The next page or search after that.
+    $this->assertSame($received, self::sendThroughViewsAjax($this->viewArgs));
   }
 
   /**
