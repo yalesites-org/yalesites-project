@@ -41,7 +41,7 @@ class ComponentColorPickerTemplateTest extends YsKernelTestBase {
       '#theme' => 'component_color_picker',
       '#group_label' => 'Section Theme',
       '#palette_options' => [
-        'default' => 'Default - No Color',
+        'default' => 'Default - White',
         'one' => 'One',
         'two' => 'Two',
       ],
@@ -50,7 +50,7 @@ class ComponentColorPickerTemplateTest extends YsKernelTestBase {
         'default' => [
           'css_var' => '#ffffff',
           'hex' => '#ffffff',
-          'token_name' => 'Default - No Color',
+          'token_name' => 'Default - White',
           'token_ref' => 'default',
         ],
         'one' => [
@@ -100,7 +100,7 @@ class ComponentColorPickerTemplateTest extends YsKernelTestBase {
       ];
     }
     $this->assertSame([
-      'default' => ['Default - No Color', 'false', '-1'],
+      'default' => ['Default - White', 'false', '-1'],
       'one' => ['Blue Yale', 'true', '0'],
       'two' => ['Two', 'false', '-1'],
     ], $state, 'Swatches are named, the selected one is checked and is the only tab stop.');
@@ -160,15 +160,38 @@ class ComponentColorPickerTemplateTest extends YsKernelTestBase {
       ];
     }
     $this->assertSame([
-      'default' => ['Default - No Color #ffffff', 'false', FALSE],
-      'one' => ['Blue Yale #00366b', 'true', FALSE],
+      'default' => ['Default - White - #ffffff', 'false', FALSE],
+      'one' => ['Blue Yale - #00366b', 'true', FALSE],
       'two' => ['Two', 'false', FALSE],
-    ], $state, 'Options are named "Name #hex", and only the selected one is aria-selected.');
+    ], $state, 'Options are named "Name - #hex", and only the selected one is aria-selected.');
 
-    // An option with no resolved color still renders, with an em dash hex.
+    // An option with no resolved color still renders its name, with no hex
+    // and no dangling separator.
     $two = $xpath->query('//*[@role="option"][@data-palette="two"]')->item(0);
     $this->assertSame('Two', trim($xpath->query('.//*[contains(@class, "palette-dropdown-name")]', $two)->item(0)->textContent));
-    $this->assertSame('—', trim($xpath->query('.//*[contains(@class, "palette-dropdown-hex")]', $two)->item(0)->textContent));
+    $this->assertSame(0, $xpath->query('.//*[contains(@class, "palette-dropdown-hex")]', $two)->length);
+    $this->assertSame(0, $xpath->query('.//*[contains(@class, "palette-dropdown-separator")]', $two)->length);
+  }
+
+  /**
+   * Each option reads on one line as "Name - #hex".
+   */
+  public function testDropdownOptionTextReadsNameDashHex(): void {
+    $xpath = $this->renderPicker('one', 'dropdown');
+
+    $text = [];
+    foreach ($xpath->query('//*[@role="option"]') as $option) {
+      $node = $xpath->query('.//*[contains(@class, "palette-dropdown-text")]', $option)->item(0);
+      $text[$option->getAttribute('data-palette')] = trim(preg_replace('/\s+/', ' ', $node->textContent));
+    }
+    $this->assertSame([
+      'default' => 'Default - White - #ffffff',
+      'one' => 'Blue Yale - #00366b',
+      'two' => 'Two',
+    ], $text);
+
+    $combobox = $xpath->query('//*[@role="combobox"]//*[contains(@class, "palette-dropdown-text")]')->item(0);
+    $this->assertSame('Blue Yale - #00366b', trim(preg_replace('/\s+/', ' ', $combobox->textContent)));
   }
 
   /**
@@ -178,7 +201,7 @@ class ComponentColorPickerTemplateTest extends YsKernelTestBase {
     $xpath = $this->renderPicker('', 'dropdown');
 
     $name = $xpath->query('//*[@role="combobox"]//*[contains(@class, "palette-dropdown-name")]');
-    $this->assertSame('Default - No Color', trim($name->item(0)->textContent));
+    $this->assertSame('Default - White', trim($name->item(0)->textContent));
     $this->assertSame(0, $xpath->query('//*[@role="option"][@aria-selected="true"]')->length);
   }
 
