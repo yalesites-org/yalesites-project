@@ -9,6 +9,8 @@
  * truth.
  */
 
+/* global once */
+
 ((Drupal, once) => {
   const sync = (details) => {
     const summary = details.querySelector(':scope > summary');
@@ -17,6 +19,7 @@
     }
   };
 
+  // eslint-disable-next-line no-param-reassign
   Drupal.behaviors.ysDetailsAriaExpanded = {
     attach(context) {
       // The toggle event does not bubble, so listen in the capture phase.
