@@ -374,4 +374,49 @@ class MenuLinkDisableNotDeleteTest extends YsKernelTestBase {
     $this->assertTrue($live());
   }
 
+  /**
+   * A hide left by a dropped draft does not show as the form's state.
+   */
+  public function testLeftoverHideAfterRevertIsNotShown(): void {
+    $node = Node::create(['type' => 'page', 'title' => 'Child', 'status' => 1]);
+    $node->save();
+    $first_revision = $node->getRevisionId();
+    $link = MenuLinkContent::create([
+      'title' => 'Child',
+      'link' => ['uri' => 'entity:node/' . $node->id()],
+      'menu_name' => 'main',
+      'enabled' => 1,
+    ]);
+    $link->save();
+    $id = $link->id();
+    $node_storage = $this->container->get('entity_type.manager')->getStorage('node');
+
+    $draft = $this->draft($node);
+    $draft->save();
+    $this->submitMenu($draft, ['enabled' => 1, 'hidden' => 1, 'entity_id' => $id]);
+
+    $hidden_default = function (NodeInterface $entity) use ($id) {
+      $form_object = $this->container->get('entity_type.manager')->getFormObject('node', 'default');
+      $form_object->setEntity($entity);
+      $form = [
+        'menu' => [
+          'enabled' => ['#type' => 'checkbox'],
+          'link' => ['entity_id' => ['#type' => 'value', '#value' => $id]],
+        ],
+      ];
+      ys_core_form_node_form_alter($form, (new FormState())->setFormObject($form_object));
+      return $form['menu']['link']['hidden']['#default_value'];
+    };
+
+    // The pending draft's own form shows the hide.
+    $this->assertSame(1, $hidden_default($node_storage->loadRevision($node_storage->getLatestRevisionId($node->id()))));
+
+    // Revert to the published revision, which drops the draft.
+    $old = $node_storage->loadRevision($first_revision);
+    $old->setNewRevision(TRUE);
+    $old->isDefaultRevision(TRUE);
+    $old->save();
+    $this->assertSame(0, $hidden_default($node_storage->loadUnchanged($node->id())));
+  }
+
 }

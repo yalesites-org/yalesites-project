@@ -5,6 +5,7 @@
  * Contains ys_core.module functions.
  */
 
+use Drupal\Core\Entity\EntityFormInterface;
 use Drupal\Core\Entity\FieldableEntityInterface;
 use Drupal\Core\Field\FieldStorageDefinitionInterface;
 use Drupal\Core\Cache\Cache;
@@ -1797,6 +1798,15 @@ function ys_core_form_node_form_alter(array &$form, FormStateInterface $form_sta
   $form['menu']['#attached']['library'][] = 'ys_core/menu_link_form';
 
   $link = _ys_core_node_menu_link_active($form['menu']['link']['entity_id']['#value'] ?? 0);
+  $form_object = $form_state->getFormObject();
+  $node = $form_object instanceof EntityFormInterface ? $form_object->getEntity() : NULL;
+  if ($link && $node instanceof NodeInterface && !$node->isNew()
+    && $node->isLatestRevision() && $node->isDefaultRevision()) {
+    // No node draft is pending, so a pending link revision is left over from a
+    // draft that was dropped (reverted or bulk published). Show the live link,
+    // and saving the form replaces the leftover.
+    $link = \Drupal::entityTypeManager()->getStorage('menu_link_content')->load($link->id()) ?? $link;
+  }
   if ($link) {
     // Inside core's link container, so it shares its visibility #states.
     $form['menu']['link']['hidden'] = [
