@@ -10,6 +10,7 @@
  */
 
 /* global once */
+/* eslint no-redeclare: ["error", { "builtinGlobals": false }] */
 
 ((Drupal, once) => {
   const sync = (details) => {
