@@ -2,6 +2,12 @@ global:
   css:
     theme:
       css/admin-ui.css: {}
+  dependencies:
+    - ys_admin_theme/details_aria_expanded
+
+# Split out so Layout Builder block dialogs, which render in the front-end
+# theme and never load the admin theme's global library, can attach it alone.
+details_aria_expanded:
   js:
     js/details-aria-expanded.js: {}
   dependencies:

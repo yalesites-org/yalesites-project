@@ -213,6 +213,13 @@ function ys_core_form_alter(&$form, FormStateInterface $form_state, $form_id) {
     $form['#attached']['library'][] = 'ys_core/block_form';
   }
 
+  // Layout Builder block dialogs render in the front-end theme, so the admin
+  // theme's global library never loads there. Keep aria-expanded on collapsible
+  // panels (for example Header links) in step with their open state.
+  if (in_array($form_id, ['layout_builder_add_block', 'layout_builder_update_block'], TRUE)) {
+    $form['#attached']['library'][] = 'ys_admin_theme/details_aria_expanded';
+  }
+
   _ys_core_disable_event_fields($form, $form_state, $form_id);
 
   // Add JavaScript preview functionality to Facts and Figures icon fields.
