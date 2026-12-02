@@ -43,7 +43,7 @@
         }
     },
     "require": {
-        "composer/installers": "^1.9",
+        "composer/installers": "^2.3",
         "consolidation/robo": "5.1.1",
         "cweagans/composer-patches": "^1.7",
         "drupal/core-composer-scaffold": "11.4.14",
@@ -129,6 +129,11 @@
     "config": {
         "preferred-install": "dist",
         "sort-packages": true,
+        "audit": {
+            "ignore-abandoned": {
+                "doctrine/common": "Dev-only dependency of drupal/devel; no replacement exists."
+            }
+        },
         "platform": {
             "php": "8.5"
         },
