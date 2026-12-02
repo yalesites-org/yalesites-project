@@ -195,6 +195,15 @@ input.form-element:not([type="checkbox"]):not([type="radio"]):not([type="file"])
   max-width: 100%;
 }
 
+// Edit-form button bar (Create New Draft, Publish, Unpublish, sidebar toggle).
+// The bar is a wrapping flex row, but as a flex item it will not shrink below
+// its content, so at 320px it ran past the edge and the page scrolled sideways
+// (WCAG 1.4.10 Reflow). Let it shrink to the header so the buttons wrap.
+.region-sticky__items__inner > .gin-sticky-form-actions {
+  min-width: 0;
+  max-width: 100%;
+}
+
 // Event date rows (Smart Date). The multi-value table sizes itself to the
 // widest unbreakable content in its row, and a native date input will not
 // shrink, so below a phone's width the table ran past the form card and the
