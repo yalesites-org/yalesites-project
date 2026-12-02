@@ -2,6 +2,7 @@
 
 namespace Drupal\Tests\ys_core\Kernel;
 
+use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Field\FieldDefinitionInterface;
 use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\Core\Form\FormState;
@@ -39,6 +40,10 @@ class SmartDateRemoveButtonTest extends YsKernelTestBase {
     $definition->method('getType')->willReturn($fieldType);
     $items = $this->createMock(FieldItemListInterface::class);
     $items->method('getFieldDefinition')->willReturn($definition);
+    // The item count marker (run first by the alter) reads the host entity.
+    $entity = $this->createMock(EntityInterface::class);
+    $entity->method('getEntityTypeId')->willReturn('node');
+    $items->method('getEntity')->willReturn($entity);
 
     $form = ['widget' => $widget];
     ys_core_field_widget_complete_form_alter($form, new FormState(), ['items' => $items]);
