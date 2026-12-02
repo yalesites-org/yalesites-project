@@ -124,3 +124,4 @@ See [docs/setup.md](/docs/setup.md) for the full DDEV section, including Pantheo
 - **Semantic Release**: Automated versioning on master branch using conventional commits
 
 
+- **Hotfix Backmerge**: The "Create a release" workflow backmerges master into develop after every release.
