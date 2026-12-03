@@ -1392,6 +1392,9 @@ class ViewsBasicManager extends ControllerBase implements ContainerInjectionInte
      * End include current node.
      */
 
+    // The JSON arguments go through ViewArgumentJson so a slash in a label
+    // does not split them on the search and pager requests, which rebuild
+    // the listing from original_settings.
     $view_arg_values = [
       'type' => $filterType,
       'terms_include' => $termsInclude,
@@ -1401,13 +1404,13 @@ class ViewsBasicManager extends ControllerBase implements ContainerInjectionInte
       'items' => $itemsLimit,
       'event_time_period' => str_contains($filterType, 'event') ? $eventTimePeriod : NULL,
       'offset' => max(0, (int) ($paramsDecoded['offset'] ?? 0)),
-      'field_display_options' => json_encode($field_display_options),
-      'event_field_display_options' => json_encode($event_field_display_options),
-      'post_field_display_options' => json_encode($post_field_display_options),
-      'pin_settings' => json_encode($pin_options),
-      'original_settings' => $params,
-      'profile_field_display_options' => json_encode($profile_field_display_options),
-      'resource_field_display_options' => json_encode($resource_field_display_options),
+      'field_display_options' => ViewArgumentJson::encode($field_display_options),
+      'event_field_display_options' => ViewArgumentJson::encode($event_field_display_options),
+      'post_field_display_options' => ViewArgumentJson::encode($post_field_display_options),
+      'pin_settings' => ViewArgumentJson::encode($pin_options),
+      'original_settings' => ViewArgumentJson::escapeSlashes($params),
+      'profile_field_display_options' => ViewArgumentJson::encode($profile_field_display_options),
+      'resource_field_display_options' => ViewArgumentJson::encode($resource_field_display_options),
     ];
 
     // Ordered by ::VIEW_ARGUMENT_ORDER rather than by the literal above, so
