@@ -1,0 +1,20 @@
+/*
+ * Required-field errors in Layout Builder block dialogs (Issue #2414).
+ *
+ * Gin Layout Builder renders inline errors in .glb-form-item--error-message
+ * with no styling, so they show as plain text against the help text. The
+ * dialog renders in the front-end theme and does not load ys_admin_theme
+ * CSS, so the rule lives in this library, which the dialog does load.
+ *
+ * Gin's dark-mode danger color is about 4.4:1 on the dark background, just
+ * under AA, so dark mode uses the lighter danger color.
+ */
+.glb-form-item--error-message {
+  color: var(--gin-color-danger, #cc3d3d);
+  font-size: var(--gin-font-size-xs, 0.875rem);
+  margin-block: 0.5rem;
+}
+
+.gin--dark-mode .glb-form-item--error-message {
+  color: var(--gin-color-danger-light, #f39b9d);
+}

@@ -158,28 +158,6 @@ input.form-element.form-autocomplete {
   overflow-wrap: normal;
 }
 
-/**
- * Required-field errors in Layout Builder block dialogs (Issue #2414)
- *
- * Problem: On Drupal 11 the dialog submits to the server and Gin Layout
- * Builder renders inline errors in .glb-form-item--error-message, which has
- * no styling: plain dark text jammed against the help text.
- *
- * Solution: Use Gin's danger color in light mode and the lighter danger color in dark mode and
- * add space above and below so errors never touch the help text.
- *
- * Achieves: WCAG 2.1 AA contrast (4.5:1 or better) in light and dark mode.
- */
-.glb-form-item--error-message {
-  color: var(--gin-color-danger) !important;
-  font-size: var(--gin-font-size-xs, 0.875rem);
-  margin-block: 0.5rem;
-}
-
-.gin--dark-mode .glb-form-item--error-message {
-  color: var(--gin-color-danger-light) !important;
-}
-
 /* 
  * Dark mode asterisk contrast fix for WCAG 2.1 AA compliance
  * YSP-1083: Required field asterisks fail color contrast in dark mode
