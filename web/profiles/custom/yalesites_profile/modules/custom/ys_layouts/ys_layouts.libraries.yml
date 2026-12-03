@@ -87,3 +87,14 @@ required_checkboxes:
   dependencies:
     - core/drupal
     - core/once
+
+# Returns focus to the moved block and dedupes the unsaved warning after a
+# Layout Builder Move; loaded like gin_lb_color_scheme above.
+lb_move_focus:
+  version: VERSION
+  js:
+    js/lb-move-focus.js: {}
+  dependencies:
+    - core/drupal
+    - core/jquery
+    - core/once
