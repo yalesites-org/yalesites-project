@@ -103,6 +103,7 @@ if ($phase === 'pre') {
   // --- Which D7 types become posts (board: "Reflections" are blog posts).
   $types = $d7->query('SELECT type, COUNT(*) n FROM {node} WHERE status = 1 GROUP BY type')->fetchAllKeyed();
   $map = [];
+  $people_landing = [];
   // Open-calls board (Michael, 2026-10-29, babysitting-directory): types the
   // board left out for this site (poc/overrides.json) don't migrate.
   $left_out = \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::leftOut($types, $probe['override'] ?? []);
@@ -120,6 +121,15 @@ if ($phase === 'pre') {
     // faculty_staff_and_families_overv (yalesite48, overview pages).
     elseif (preg_match('/^(person|persons|people|staff|faculty|team|members?|directory|profiles?)$|_(person|people|staff|faculty|coordinators?|members?|directory)(_\d{4})?$|^(staff|faculty|people)_/', $type)
       && !preg_match('/group|overv|interest|page|resource|news|event|program|course|landing|info/', $type)) {
+      // Michael (chat 2026-11-13, andovernewton faculty_and_staff): a people
+      // type that holds a list of people (paragraphs or a field collection)
+      // is a people landing page: a Page with a profile View, never a Profile.
+      $lists = $d7->query("SELECT COUNT(*) FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+        WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0 AND c.type IN ('paragraphs', 'field_collection')", [':b' => $type])->fetchField();
+      if ($lists) {
+        $people_landing[$type] = TRUE;
+        continue;
+      }
       $pick = \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PersonNode::picks($type);
       if ($pick['position'] || $pick['email'] || $pick['photo']) {
         $map[$type] = 'profile';
@@ -137,8 +147,17 @@ if ($phase === 'pre') {
   }
   $page_map = array_diff_key(\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::pageMap($types, $type_fields), $map, $left_out);
   $page_body = [];
+  foreach (array_keys($people_landing) as $ptype) {
+    $page_map[$ptype] = 'page';
+    // Its one long text field (a page blurb) is the body, when it has one.
+    $long = array_keys(array_filter($type_fields[$ptype] ?? [], static fn($t) => in_array($t, ['text_with_summary', 'text_long'], TRUE)));
+    if (!isset($type_fields[$ptype]['body']) && count($long) === 1) {
+      $page_body[$ptype] = $long[0];
+    }
+    $out['notes'][] = sprintf('People landing type "%s" came over as pages with its people list under the body (Michael, chat 2026-11-13).', $ptype);
+  }
   foreach (array_keys($page_map) as $ptype) {
-    if ($ptype === 'course') {
+    if ($ptype === 'course' || isset($people_landing[$ptype])) {
       continue;
     }
     $body_field = (string) \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::pageLikeBody($ptype, $type_fields[$ptype] ?? []);
@@ -2137,6 +2156,33 @@ if ($phase === 'post') {
       . (!empty($dropped) ? ' (' . count($dropped) . ' with no D7 address lost the link, text kept)' : '') . ': /node/' . implode(', /node/', array_slice(array_keys($listed), 0, 10)) . (count($listed) > 10 ? ', ...' : '') : '') . '.';
   }
 
+  // --- Landing pages' hand-picked pages (Michael, chat 2026-11-13,
+  // andovernewton People & Impact): the converter placed a pages View filtered
+  // by the landing page's own tag; tag each picked page with it here, once
+  // every page exists.
+  $tagged = 0;
+  foreach ((array) \Drupal::state()->get('ys_migrate_spike.featured_pages', []) as $tid => $ref) {
+    $field = (string) ($ref['field'] ?? '');
+    if (!preg_match('/^field_[a-z0-9_]+$/', $field)) {
+      continue;
+    }
+    foreach ($d7->query("SELECT {$field}_target_id FROM {field_data_$field} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => (int) ($ref['nid'] ?? 0)])->fetchCol() as $d7_nid) {
+      $page = ($nid = $node_for($d7_nid)) ? \Drupal::entityTypeManager()->getStorage('node')->load($nid) : NULL;
+      if (!$page || $page->bundle() !== 'page' || !$page->hasField('field_tags')) {
+        continue;
+      }
+      $tids = array_column($page->get('field_tags')->getValue(), 'target_id');
+      if (!in_array((string) $tid, array_map('strval', $tids), TRUE)) {
+        $page->get('field_tags')->appendItem(['target_id' => (int) $tid]);
+        $page->save();
+        $tagged++;
+      }
+    }
+  }
+  if ($tagged) {
+    $out['notes'][] = "Landing pages: tagged $tagged hand-picked pages so each landing page's pages View lists them (A to Z, not D7's order).";
+  }
+
   // --- Sparse teaser images (Michael, hub feedback 2026-10-27, music and
   // instrumentation): a list where most items have no teaser image shows a
   // row of empty image slots, so its teaser images go off.
@@ -2155,7 +2201,7 @@ if ($phase === 'post') {
   $off = [];
   foreach ($blocks->loadByProperties(['type' => 'view']) as $block) {
     $params = json_decode((string) $block->get('field_view_params')->params, TRUE) ?: [];
-    $types = array_values(array_intersect((array) ($params['filters']['types'] ?? []), ['post', 'event', 'resource']));
+    $types = array_values(array_intersect((array) ($params['filters']['types'] ?? []), ['post', 'event', 'resource', 'page']));
     if (empty($params['field_options']['show_thumbnail']) || !$types) {
       continue;
     }
@@ -2187,6 +2233,11 @@ if ($phase === 'post') {
     $share = HtmlToLayoutBuilder::firstPageImageShare($items, $per_page, !($event && $period === 'future'));
     if ($share < 0.5) {
       unset($params['field_options']['show_thumbnail']);
+      // Michael (chat 2026-11-13): a news or page card grid with no images
+      // reads better as a list.
+      if (($params['view_mode'] ?? '') === 'card' && in_array($types, [['post'], ['page']], TRUE)) {
+        $params['view_mode'] = 'list_item';
+      }
       $block->set('field_view_params', ['params' => json_encode($params)])->save();
       $off[] = sprintf('%s (%d%% of the first %d %s items as D7 sorted them have one)', $block->label(), round($share * 100), min($per_page, count($items)), implode('/', $types));
     }

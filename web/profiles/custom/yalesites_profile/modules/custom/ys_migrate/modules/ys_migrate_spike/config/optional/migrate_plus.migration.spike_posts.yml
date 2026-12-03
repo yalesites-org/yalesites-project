@@ -29,7 +29,8 @@ process:
   # Aliases come over in spike_aliases; stop pathauto inventing new ones.
   'path/pathauto': constants/zero
   # Round 5: D7's summary, or the start of the body like D7 listings showed.
-  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['body/0/summary', 'body/0/value'] }
+  # Michael (chat 2026-11-13, andovernewton): D7's own teaser field first.
+  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['field_teaser/0/value', 'field_teaser_text/0/value', 'field_summary/0/value', 'body/0/summary', 'body/0/value'] }
   'field_teaser_text/format': constants/basic_html
   _created_date: { plugin: format_date, source: created, from_format: U, to_format: 'Y-m-d H:i:s' }
   field_publish_date:

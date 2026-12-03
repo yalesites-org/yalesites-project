@@ -36,7 +36,9 @@ process:
   # Ask-once-then-rule (2026-10-27): a page-like type may keep its text in
   # another field (andover newton's landing_page blurb).
   _body: { plugin: spike_page_body, source: [nid, type, 'body/0/value'] }
-  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['body/0/summary', '@_body'] }
+  # Michael (chat 2026-11-13, andovernewton): a D7 page's own blurb is its
+  # teaser, so a landing page's list of its child pages reads like D7.
+  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['field_basic_page_blurb/0/value', 'body/0/summary', '@_body'] }
   'field_teaser_text/format': constants/basic_html
   # Aliases come over in spike_aliases; stop pathauto inventing new ones.
   'path/pathauto': constants/zero
