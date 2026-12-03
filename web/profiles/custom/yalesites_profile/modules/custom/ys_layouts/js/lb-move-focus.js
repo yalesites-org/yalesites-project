@@ -7,7 +7,8 @@
  * and shows the warning twice (YaleSites-Internal#2425).
  */
 (($, Drupal, once) => {
-  const MOVE_URL = /\/layout_builder\/move\/block\/[^/]+\/[^/]+\/[^/]+\/[^/]+\/([0-9a-f-]{36})/;
+  const MOVE_URL =
+    /\/layout_builder\/move\/block\/[^/]+\/[^/]+\/[^/]+\/[^/]+\/([0-9a-f-]{36})/;
   const MAX_WAIT_MS = 2000;
   const POLL_MS = 50;
 
