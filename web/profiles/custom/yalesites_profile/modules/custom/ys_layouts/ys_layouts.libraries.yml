@@ -3,6 +3,11 @@ block_dialog:
   css:
     theme:
       css/block-dialog.css: {}
+  js:
+    js/block-dialog-enter-submit.js: {}
+  dependencies:
+    - core/drupal
+    - core/once
 
 detach_reusable_block:
   version: VERSION
