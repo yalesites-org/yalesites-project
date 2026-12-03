@@ -427,6 +427,18 @@ function ys_core_form_taxonomy_overview_terms_alter(&$form, FormStateInterface $
     '#type' => 'markup',
     '#markup' => "<p>" . t('@description', $replacements) . "</p>",
   ];
+
+  // On Drupal 11 the term list form is an entity form for the vocabulary, so
+  // entity_redirect attaches its "Redirect after Entity Operations" settings to
+  // it. Those settings belong on the vocabulary edit form only. Without the
+  // fieldset, the builder would also overwrite the saved redirect settings.
+  unset($form['workflow']['entity_redirect']);
+  if (empty($form['workflow'])) {
+    unset($form['workflow']);
+  }
+  if (!empty($form['#entity_builders'])) {
+    $form['#entity_builders'] = array_values(array_diff($form['#entity_builders'], ['entity_redirect_bundle_builder']));
+  }
 }
 
 /**
