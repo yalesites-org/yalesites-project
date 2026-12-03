@@ -483,6 +483,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // profile View. Each person carries an affiliation term per cluster
       // they are listed under (the profile View's category filter).
       $clusters = self::accordionClusters($body, $plan['entries']);
+      // Michael (chat 2026-11-13, andovernewton Faculty & Staff): people the
+      // D7 page listed under group headings ("Andover Newton Seminary Staff",
+      // "... Faculty Members and Lecturers") get one profile View per group,
+      // under its heading, filtered by an affiliation term named after it.
+      if (!$clusters) {
+        foreach ($plan['entries'] as $n => $e) {
+          if (($g = trim((string) ($e['group'] ?? ''))) !== '') {
+            $clusters[$g][] = $n;
+          }
+        }
+        $grouped = count($clusters) >= 2 && count($clusters, COUNT_RECURSIVE) - count($clusters) === count($plan['entries']);
+        $clusters = $grouped ? $clusters : [];
+      }
       $cluster_tids = [];
       foreach (array_keys($clusters) as $cluster) {
         $cluster_tids[$cluster] = $this->term('affiliation', mb_substr($cluster, 0, 255));
@@ -532,6 +545,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $bio = !empty($e['bio']) ? [['layout' => 'layout_onecol', 'regions' => ['content' => [$this->textBlock($e['bio'])]]]] : [];
         $node->set('layout_builder__layout', $this->bundleSections('profile', $bio));
         $node->save();
+      }
+      if ($clusters && !empty($grouped)) {
+        $out = $plan['intro_html'] ?? '';
+        foreach ($clusters as $cluster => $members) {
+          $photos = count(array_filter($members, static fn($n) => !empty($plan['entries'][$n]['photo'])));
+          $mode = $photos >= 0.5 * count($members) ? 'card' : 'list_item';
+          $out .= '<p>[[spike:profiles:' . $cluster_tids[$cluster] . ':' . $mode . '|' . htmlspecialchars($cluster, ENT_NOQUOTES) . ']]</p>';
+        }
+        $this->report(sprintf('People list page with group headings: %d profiles, one profile View per group (%d), each filtered by its group\'s affiliation term', count($plan['entries']), count($clusters)));
+        return $out . ($plan['rest_html'] ?? '');
       }
       if ($clusters) {
         $cluster_markers = [];
@@ -2737,7 +2760,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:' . $kind . ':'
           // Day round 13 (directedstudies): the D7 list's own date filter
           // says upcoming, past or all events.
-          . ($kind === 'event_list' ? '@' . D7Context::eventPeriod((string) $b->delta) . '|' : '|')
+          // Michael (chat 2026-11-13, andovernewton): homepage news is a card
+          // grid (site_settings.php turns it back to a list when its first
+          // page mostly has no teaser images).
+          . ($kind === 'event_list' ? '@' . D7Context::eventPeriod((string) $b->delta) . '|' : ($is_front && $kind === 'post_list' ? ':card|' : '|'))
           . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES))
           . self::homepageListTail($is_front, $kind, (string) $b->delta, $nid) . ']]</p>'];
         continue;
@@ -2789,9 +2815,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $title = trim((string) $b->title);
         $more = D7Context::moreLink($nid, D7Context::blockCssId('fieldblock', (string) $b->delta));
         $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][]
-          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:post_list:|' . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES))
+          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:post_list::card|' . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES))
           . '|3|' . ($more ? str_replace('|', '', $more['href']) . '|' . str_replace('|', '', htmlspecialchars($more['text'], ENT_NOQUOTES)) : '|') . ']]</p>'];
-        $this->report("Homepage news D7 hand-picked ({$field[3]}) became a news list of the latest posts; the hand-picked teaser text is not shown.");
+        $this->report("Homepage news D7 hand-picked ({$field[3]}) became a news card grid of the latest posts; each post keeps its own D7 teaser.");
         continue;
       }
       // Parity scan (2026-11-03, Film Studies / and /undergraduate): a
@@ -3583,6 +3609,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         break;
 
       case 'image':
+        // Michael (chat 2026-11-13): an image D7 drew narrow is a Small
+        // Wrapped Image; the Image block always fills its column.
+        if (!empty($part['small']) && empty($part['link'])) {
+          array_push($blocks, ...$this->blocksFor(['type' => 'wrapped', 'position' => 'left', 'html' => ''] + $part, $in_columns));
+          break;
+        }
         if ($media = ($part['media'] ?? NULL) ?: $this->mediaForSrc($part['src'], $part['alt'])) {
           $fields = ['field_media' => ['target_id' => $media->id()]];
           if (!empty($part['caption'])) {
@@ -3611,14 +3643,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         break;
 
       case 'wrapped':
-        // Spike + pattern rulings: floated images become Wrapped Image. The
-        // block has no size dial, so small images can't be kept small (noted).
+        // Spike + pattern rulings: floated images become Wrapped Image. A
+        // narrow one uses the Small size (Michael, chat 2026-11-13).
         if ($media = ($part['media'] ?? NULL) ?: $this->mediaForSrc($part['src'], $part['alt'])) {
           $blocks[] = $this->block('wrapped_image', 'Wrapped Image', [
             'field_media' => ['target_id' => $media->id()],
             'field_text' => ['value' => $part['html'], 'format' => 'basic_html'],
             'field_style_position' => $part['position'] === 'right' ? 'right' : 'left',
             'field_style_variation' => 'floated',
+            'field_style_width' => !empty($part['small']) ? 'small' : 'large',
           ] + (!empty($part['caption']) ? [
             // Day round 18 (eeb, history, eall): the Yale D7 theme shows a
             // floated image's title as its caption.
@@ -3675,6 +3708,24 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           if (!empty($part['more'])) {
             $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['more']['href']), 'title' => $part['more']['text']]]]);
           }
+          break;
+        }
+        // Michael (chat 2026-11-13, andovernewton): a landing page's
+        // hand-picked pages are a pages View filtered by the landing page's
+        // own tag; the post phase tags the pages (featured_pages state).
+        if ($part['bundle'] === 'pages') {
+          [$ref, $mode] = array_pad(explode(':', (string) ($part['filter'] ?? '')), 2, 'card');
+          [$field, $d7_nid] = array_pad(explode('.', $ref), 2, '');
+          $name = trim((string) D7Context::db()->query('SELECT title FROM {node} WHERE nid = :n', [':n' => (int) $d7_nid])->fetchField());
+          if ($name === '' || !preg_match('/^field_[a-z0-9_]+$/', $field)) {
+            break;
+          }
+          $tid = $this->term('tags', $name);
+          $pending = (array) \Drupal::state()->get('ys_migrate_spike.featured_pages', []);
+          $pending[$tid] = ['field' => $field, 'nid' => (int) $d7_nid];
+          \Drupal::state()->set('ys_migrate_spike.featured_pages', $pending);
+          $blocks[] = $this->block('view', 'View', ['field_view_params' => ['params' => self::viewParams('pages', (string) $tid, $mode)]] + $heading);
+          $this->report("Landing page's hand-picked pages became a pages View (tag \"$name\", $mode); it sorts A to Z, not in D7's hand-picked order.");
           break;
         }
         // Chat board ruling (round 4): lists use the View block, preferred
@@ -4115,7 +4166,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     // Queue ruling (POC round 2): D7 news/events lists placed by the body
     // become Post List / Event List blocks (marker from withContentBlocks).
-    if ($tag === 'p' && preg_match('/^\[\[spike:(post_list|event_list|profiles|resources):(.*)\]\]$/s', trim($node->textContent), $m)) {
+    if ($tag === 'p' && preg_match('/^\[\[spike:(post_list|event_list|profiles|resources|pages):(.*)\]\]$/s', trim($node->textContent), $m)) {
       // Round 6: profiles|<affiliation tid>|<heading>, resources||<heading>.
       // Homepage board: ...|<heading>|<limit>|<more link url>|<more link text>.
       [$filter, $heading, $limit, $href, $text] = str_contains($m[2], '|') ? array_pad(explode('|', $m[2], 5), 5, '') : ['', $m[2], '', '', ''];
@@ -4179,7 +4230,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     // A floated image inside a paragraph: the paragraph wraps around it.
     $non_text = array_values(array_filter($children, static fn($c) => $c['type'] !== 'text'));
-    if (count($non_text) === 1 && $non_text[0]['type'] === 'image' && !empty($non_text[0]['float'])) {
+    if (count($non_text) === 1 && $non_text[0]['type'] === 'image' && (!empty($non_text[0]['float']) || !empty($non_text[0]['small']))) {
       $inner = trim(implode('', array_map(static fn($c) => $c['html'], array_filter($children, static fn($c) => $c['type'] === 'text'))));
       $img = $non_text[0];
       return [[
@@ -4187,7 +4238,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         'src' => $img['src'],
         'alt' => $img['alt'],
         'caption' => $img['caption'] ?? '',
-        'position' => $img['float'],
+        'position' => $img['float'] ?? 'left',
+        'small' => !empty($img['small']),
         'html' => $inner === '' ? '' : "<$tag$attrs>$inner</$tag>",
       ],
       ];
@@ -4224,6 +4276,22 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Widest an image D7 draws can be and still come over Small.
+   */
+  const SMALL_IMAGE_PX = 240;
+
+  /**
+   * The width D7 draws an image at, from its style or width attribute.
+   */
+  public static function drawnWidth(\DOMElement $img): ?int {
+    if (preg_match('/(?:^|;)\s*width\s*:\s*(\d+)px/i', (string) $img->getAttribute('style'), $m)) {
+      return (int) $m[1];
+    }
+    $w = trim((string) $img->getAttribute('width'));
+    return ctype_digit($w) ? (int) $w : NULL;
+  }
+
+  /**
    * An image piece, with float (left/right) when it floats.
    */
   private static function imagePiece(\DOMElement $img): array {
@@ -4234,6 +4302,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     ];
     if ($float = self::floatOf($img)) {
       $piece['float'] = $float;
+    }
+    // Michael (chat 2026-11-13, andovernewton signature): an image D7 draws
+    // narrow (a signature, an icon) stays small.
+    if (($w = self::drawnWidth($img)) && $w <= self::SMALL_IMAGE_PX) {
+      $piece['small'] = TRUE;
     }
     // Board (POC round 2, rotc): the Yale D7 theme shows an image's title as
     // its caption, so it comes over as the caption.
@@ -4657,10 +4730,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   public static function viewParams(string $kind, string $filter = '', string $mode = '', string $period = '', int $limit = 0): string {
     $event = $kind === 'event_list';
     $people = $kind === 'profiles';
+    $pages = $kind === 'pages';
     return json_encode([
       'view_mode' => $mode !== '' ? $mode : ($people ? 'card' : 'list_item'),
       'filters' => [
-        'types' => [$event ? 'event' : ($people ? 'profile' : 'post')],
+        'types' => [$event ? 'event' : ($people ? 'profile' : ($pages ? 'page' : 'post'))],
         // Round 6: a directory list is the profiles with one affiliation term.
         // A comma list is several terms (a D7 people page of several types).
         // Hub feedback (2026-10-27, Title IX): '&' between terms means all of them.
@@ -4682,8 +4756,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       'operator' => str_contains($filter, '&') ? ',' : '+',
       // Upcoming events read soonest first, so a limited list shows the next
       // ones, not the furthest out (2026-10-29). Past lists stay newest first.
-      'sort_by' => $people ? 'field_last_name:ASC' : ($event ? (($period ?: 'future') === 'future' ? 'field_event_date:ASC' : 'field_event_date:DESC') : 'field_publish_date:DESC'),
-      'display' => $people ? 'all' : ($limit ? 'limit' : 'pager'),
+      'sort_by' => $pages ? 'title:ASC' : ($people ? 'field_last_name:ASC' : ($event ? (($period ?: 'future') === 'future' ? 'field_event_date:ASC' : 'field_event_date:DESC') : 'field_publish_date:DESC')),
+      'display' => $people || $pages ? 'all' : ($limit ? 'limit' : 'pager'),
       'limit' => $limit ?: 10,
       'offset' => 0,
       'show_current_entity' => 0,
@@ -5730,7 +5804,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * too (2:1 or taller), so Tall doesn't crop or stretch it.
    */
   public static function bannerSize(int $width, int $height): string {
-    return $width >= 1600 && $height * 2 >= $width ? 'tall' : 'short';
+    // Always Short (Michael, 2026-12-02): a Tall Image Banner shows a 16:5 crop
+    // stretched to about 95vh, so large photos look blurry. Revisit once the
+    // platform gives Tall banners a taller crop.
+    return 'short';
   }
 
   /**

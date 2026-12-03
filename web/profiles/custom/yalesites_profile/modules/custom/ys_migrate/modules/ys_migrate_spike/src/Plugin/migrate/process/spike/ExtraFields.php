@@ -80,7 +80,7 @@ class ExtraFields extends ProcessPluginBase {
       if (in_array($i->field_name, $skip, TRUE) || !FieldShown::shown($data)) {
         continue;
       }
-      if ($i->type === 'field_collection' ? !$page_mode : ($collections_only || (!in_array($i->type, ['taxonomy_term_reference', 'entityreference'], TRUE) && !in_array($i->type, self::TEXT_TYPES, TRUE)))) {
+      if (in_array($i->type, ['field_collection', 'paragraphs'], TRUE) ? !$page_mode : ($collections_only || (!in_array($i->type, ['taxonomy_term_reference', 'entityreference'], TRUE) && !in_array($i->type, self::TEXT_TYPES, TRUE)))) {
         continue;
       }
       $fields[] = [
@@ -96,11 +96,40 @@ class ExtraFields extends ProcessPluginBase {
     usort($fields, static fn($a, $b) => $a['weight'] <=> $b['weight']);
     foreach ($fields as $f) {
       if ($f['type'] === 'field_collection') {
+        // Live check (2026-11-13, andovernewton homepage): a collection D7
+        // also places as a field block (the About, Academics, People tiles)
+        // already comes over there; printing it under the body doubled it.
+        if (D7Context::fieldIsFieldblock((string) $type, $f['name'])) {
+          continue;
+        }
         try {
           $out['bottom'] .= self::collectionHtml($f['name'], (int) $nid);
         }
         catch (\Exception) {
         }
+        continue;
+      }
+      // Michael (chat 2026-11-13, andovernewton Faculty & Staff): a D7
+      // paragraphs list (a heading per group, then its people) comes over as
+      // that heading and those people, so the people list rules build the
+      // profiles and a profile View per group.
+      if ($f['type'] === 'paragraphs') {
+        // A people list the runner already planned (detect_lists.py) is built
+        // as profiles from the plan; don't print it a second time.
+        if (isset(HtmlToLayoutBuilder::listPlan()[(string) $nid])) {
+          continue;
+        }
+        try {
+          $out['bottom'] .= self::paragraphsHtml($f['name'], (int) $nid);
+        }
+        catch (\Exception) {
+        }
+        continue;
+      }
+      // Michael (chat 2026-11-13, andovernewton People & Impact): a landing
+      // page's hand-picked pages are a View of those pages, not a link list.
+      if ($page_mode && $f['type'] === 'entityreference' && ($marker = self::featuredPagesMarker($f['name'], (int) $nid)) !== '') {
+        $out['bottom'] .= $marker;
         continue;
       }
       try {
@@ -139,6 +168,73 @@ class ExtraFields extends ProcessPluginBase {
     }
     $out['tags'] = array_values(array_unique($out['tags']));
     return $out;
+  }
+
+  /**
+   * A node's D7 paragraphs items, in order, as HTML.
+   *
+   * Each item's short text subfield is its heading (h2); its field collection
+   * subfields follow as their items (collectionItemHtml()).
+   */
+  public static function paragraphsHtml(string $field, int $nid): string {
+    $db = D7Context::db();
+    $html = '';
+    foreach ($db->query("SELECT {$field}_value FROM {field_data_{$field}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol() as $item) {
+      $bundle = (string) $db->query('SELECT bundle FROM {paragraphs_item} WHERE item_id = :i', [':i' => (int) $item])->fetchField();
+      $subs = $db->query("SELECT i.field_name, c.type, i.data FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+        WHERE i.entity_type = 'paragraphs_item' AND i.bundle = :b AND i.deleted = 0", [':b' => $bundle])->fetchAll();
+      usort($subs, static fn($a, $b) => ((@unserialize((string) $a->data, ['allowed_classes' => FALSE]) ?: [])['display']['default']['weight'] ?? 0) <=> ((@unserialize((string) $b->data, ['allowed_classes' => FALSE]) ?: [])['display']['default']['weight'] ?? 0));
+      foreach ($subs as $sub) {
+        $where = "WHERE entity_type = 'paragraphs_item' AND entity_id = :i AND deleted = 0 ORDER BY delta";
+        if (in_array($sub->type, ['text', 'text_long'], TRUE)) {
+          foreach ($db->query("SELECT {$sub->field_name}_value FROM {field_data_{$sub->field_name}} $where", [':i' => (int) $item])->fetchCol() as $v) {
+            $v = trim((string) $v);
+            $html .= $sub->type === 'text' && mb_strlen(strip_tags($v)) <= 120 ? '<h2>' . htmlspecialchars(strip_tags($v), ENT_NOQUOTES) . '</h2>' : $v;
+          }
+        }
+        elseif ($sub->type === 'field_collection') {
+          foreach ($db->query("SELECT {$sub->field_name}_value FROM {field_data_{$sub->field_name}} $where", [':i' => (int) $item])->fetchCol() as $ci) {
+            $html .= '<div>' . D7Context::collectionItemHtml($sub->field_name, (int) $ci) . '</div>';
+          }
+        }
+      }
+    }
+    return $html;
+  }
+
+  /**
+   * A landing page's hand-picked pages as a pages list marker, or ''.
+   *
+   * Michael (chat 2026-11-13): a View of the pages, tagged with the landing
+   * page's own term in the post phase (site_settings.php). Only when there
+   * are two or more and every one becomes a YaleSites page. Cards when most
+   * of them have an image, like D7's tiles; a list otherwise.
+   */
+  public static function featuredPagesMarker(string $field, int $nid): string {
+    $db = D7Context::db();
+    $refs = array_map('intval', $db->query("SELECT {$field}_target_id FROM {field_data_{$field}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol());
+    if (count($refs) < 2) {
+      return '';
+    }
+    $map = (array) \Drupal::state()->get('ys_migrate_spike.type_map', []);
+    $types = $db->query('SELECT nid, type FROM {node} WHERE nid IN (:n[])', [':n[]' => $refs])->fetchAllKeyed();
+    foreach ($refs as $ref) {
+      $t = (string) ($types[$ref] ?? '');
+      if ($t === '' || ($t !== 'page' && ($map[$t] ?? '') !== 'page')) {
+        return '';
+      }
+    }
+    $with_image = 0;
+    foreach ($refs as $ref) {
+      foreach ($db->query("SELECT i.field_name FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name WHERE i.entity_type = 'node' AND i.bundle = :b AND c.type = 'image' AND i.deleted = 0", [':b' => $types[$ref]])->fetchCol() as $f) {
+        if ($db->query("SELECT 1 FROM {field_data_$f} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 LIMIT 1", [':n' => $ref])->fetchField()) {
+          $with_image++;
+          break;
+        }
+      }
+    }
+    $mode = $with_image * 2 >= count($refs) ? 'card' : 'list_item';
+    return '<p>[[spike:pages:' . $field . '.' . $nid . ':' . $mode . '|]]</p>';
   }
 
   /**

@@ -191,6 +191,20 @@ final class D7Context {
   }
 
   /**
+   * Whether D7 places this node field as an enabled field block.
+   */
+  public static function fieldIsFieldblock(string $bundle, string $field): bool {
+    $theme = (string) (@unserialize((string) self::db()->query("SELECT value FROM {variable} WHERE name = 'theme_default'")->fetchField(), ['allowed_classes' => FALSE]) ?: '');
+    $deltas = array_flip(self::db()->query("SELECT delta FROM {block} WHERE module = 'fieldblock' AND status = 1 AND theme = :t", [':t' => $theme])->fetchCol());
+    foreach (self::db()->query("SELECT name, value FROM {variable} WHERE name LIKE :n", [':n' => 'fieldblock-node-' . $bundle . '-%'])->fetchAll() as $v) {
+      if (array_key_exists($field, (array) (@unserialize((string) $v->value, ['allowed_classes' => FALSE]) ?: [])) && isset($deltas[md5($v->name . '-' . $field)])) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
    * The field a D7 fieldblock block shows: [entity type, bundle, view mode, field].
    *
    * Day round 16 (andovernewton, 20 fleet sites): the fieldblock module shows

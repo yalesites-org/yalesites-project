@@ -130,13 +130,13 @@ class HubFeedbackTest extends UnitTestCase {
   }
 
   /**
-   * Batch 2 banners: Short by default, Tall only for a big, tall image.
+   * Banners are always Short (ruling 2026-12-02; Tall blurs large photos).
    *
    * @covers ::bannerSize
    */
-  public function testBannerIsShortUnlessHighResAndTall(): void {
-    $this->assertSame('tall', HtmlToLayoutBuilder::bannerSize(2000, 1000));
-    $this->assertSame('tall', HtmlToLayoutBuilder::bannerSize(1600, 1200));
+  public function testBannerIsAlwaysShort(): void {
+    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(2000, 1000));
+    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(1600, 1200));
     $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(2400, 600));
     $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(1200, 900));
     $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(0, 0));
