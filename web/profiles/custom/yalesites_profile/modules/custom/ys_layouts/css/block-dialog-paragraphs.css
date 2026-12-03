@@ -1,0 +1,146 @@
+/**
+ * @file
+ * Fits Paragraphs item rows (Tabs, Accordion, Tiles...) to the block dialog.
+ *
+ * Two things broke these rows in the Configure sidebar (YaleSites-Internal#2293):
+ *
+ * - Paragraphs lays out each row's header (type, badge, summary, actions) on a
+ *   grid that changes with the viewport width. On a desktop window it picks
+ *   the wide layout, with the summary squeezed between the type label and the
+ *   buttons. In a sidebar about 300px wide, that left the summary about 18px,
+ *   so every row read as one letter.
+ * - The tables size their columns to fit content. An open item's CKEditor
+ *   toolbar keeps all its buttons on one line, so the table kept widening to
+ *   fit them, to about 950px in a 438px panel. The toolbar never ran out of
+ *   room, so it never moved buttons into its "⋮" menu.
+ *
+ * Each row's wrapper is now a size container. Its content no longer sets the
+ * column width, so the table stays inside the dialog and CKEditor groups its
+ * buttons. The grid breakpoints are the ones in paragraphs.widget.css, applied
+ * to the row's width instead of the window's. Below 600px the summary takes
+ * its own full-width line, as Paragraphs already does on small screens.
+ *
+ * The rules at the end fix Paragraphs styles that only work on a light
+ * background: the row's ⋮ menu, and a white fade over the end of each summary.
+ *
+ * Attached by ys_layouts_form_alter() with block-dialog.css, and scoped to
+ * .ys-block-dialog for the same reason: Ajax dialog CSS stays on the page after
+ * the dialog closes.
+ */
+
+/* Paragraphs rows only (Paragraphs classes them by type), so other multi-value
+ * tables are left alone. The cell after the drag handle holds the item. */
+.ys-block-dialog
+  tr[class*='paragraph-type--']
+  > td.field-multiple-drag
+  + td
+  > div {
+  container: ys-paragraph-row / inline-size;
+}
+
+/* Core's off-canvas tabledrag.css makes the first cell of every row
+ * display: flex. The drag cell then stops being a table cell, so it keeps its
+ * own height instead of the row's, and stops short of the row once the summary
+ * wraps to a second line. Making it a table cell again lets it fill the row,
+ * and Paragraphs' vertical-align: middle centres the handle. The ID matches
+ * core's specificity. */
+#drupal-off-canvas-wrapper
+  .ys-block-dialog
+  tr[class*='paragraph-type--']
+  > td.field-multiple-drag {
+  display: table-cell;
+}
+
+/* Narrow rows: Paragraphs' own small-screen layout. */
+.js .ys-block-dialog .paragraph-top {
+  grid-template-columns: 100px auto 1fr auto;
+}
+
+.js .ys-block-dialog .paragraph-top .paragraph-summary {
+  grid-row: 2 / span 1;
+  grid-column: 1 / 5;
+}
+
+.js .ys-block-dialog .paragraph-top .paragraphs-actions {
+  grid-column: 3 / 5;
+}
+
+@container ys-paragraph-row (min-width: 600px) {
+  .js .ys-block-dialog .paragraph-top .paragraph-summary {
+    grid-row: 1 / span 2;
+    grid-column: 3 / 4;
+  }
+
+  .js .ys-block-dialog .paragraph-top .paragraphs-actions {
+    grid-column: 4 / 5;
+  }
+}
+
+@container ys-paragraph-row (min-width: 992px) {
+  .js .ys-block-dialog .paragraph-top {
+    grid-template-columns: 150px auto 1fr auto;
+  }
+}
+
+/* Opening an Accordion item loads paragraphs.admin.css, for the classic
+ * Paragraphs widget inside the item, and Ajax CSS stays on the page. Its rules
+ * for collapsed summaries then reach every row: a white fade over the end of
+ * the summary, which glows in dark mode and hides the ellipsis, and a 1em
+ * indent that shifts the summary off the type label. */
+.js .ys-block-dialog .paragraphs-collapsed-description::after {
+  content: none;
+}
+
+.js .ys-block-dialog .paragraph-summary .paragraphs-collapsed-description {
+  padding-inline: 0;
+}
+
+/* Dark mode for the row's ⋮ menu. Paragraphs draws the button and its menu in
+ * light colours only, and gin_lb doesn't restyle them. These follow Gin's own
+ * dark-mode Paragraphs styles. The dots use --gin-color-text because gin_lb
+ * leaves --gin-color-text-light at its light-mode grey. */
+.gin--dark-mode .ys-block-dialog .paragraphs-dropdown-toggle {
+  position: relative;
+  background: none;
+}
+
+.gin--dark-mode .ys-block-dialog .paragraphs-dropdown-toggle::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  background-color: var(--gin-color-text);
+  mask: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3e%3cpath d='M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z'/%3e%3c/svg%3e")
+    no-repeat center / 26px 26px;
+}
+
+/* Paragraphs removes the outline and marks focus with its grey border. */
+.gin--dark-mode .ys-block-dialog .paragraphs-dropdown-toggle:focus-visible {
+  outline: 2px solid var(--gin-color-primary);
+  outline-offset: 1px;
+}
+
+.gin--dark-mode .ys-block-dialog .paragraphs-dropdown-toggle:hover,
+.gin--dark-mode .ys-block-dialog .paragraphs-dropdown-toggle:focus,
+.gin--dark-mode
+  .ys-block-dialog
+  .paragraphs-dropdown.open
+  .paragraphs-dropdown-toggle {
+  border-color: transparent;
+  background-color: var(--gin-color-primary-light);
+  box-shadow: none;
+}
+
+.gin--dark-mode .ys-block-dialog .paragraphs-dropdown-toggle:hover::after,
+.gin--dark-mode .ys-block-dialog .paragraphs-dropdown-toggle:focus::after,
+.gin--dark-mode
+  .ys-block-dialog
+  .paragraphs-dropdown.open
+  .paragraphs-dropdown-toggle::after {
+  background-color: var(--gin-color-primary);
+}
+
+.gin--dark-mode .ys-block-dialog .paragraphs-dropdown-actions {
+  border-color: var(--gin-border-color);
+  background: var(--gin-bg-layer3);
+  box-shadow: 0 2px 6px 0 var(--gin-bg-app);
+}

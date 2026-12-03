@@ -44,6 +44,13 @@ class MetaFieldsManager implements ContainerFactoryPluginInterface {
   protected $localistManager;
 
   /**
+   * Event data already built during this request, keyed by node ID.
+   *
+   * @var array
+   */
+  protected $eventDataCache = [];
+
+  /**
    * Constructs a new EventMetaBlock instance.
    *
    * @param \Drupal\Core\Datetime\DateFormatter $date_formatter
@@ -278,11 +285,29 @@ class MetaFieldsManager implements ContainerFactoryPluginInterface {
 
   /**
    * Gets event all fields.
+   *
+   * The result is kept per node ID for the rest of the request, so the
+   * structured data and the event meta block share one Localist ticket lookup.
    */
   public function getEventData($node) {
     if (!($node instanceof NodeInterface)) {
       return [];
     }
+
+    $nid = $node->id();
+    if ($nid === NULL) {
+      return $this->buildEventData($node);
+    }
+    if (!isset($this->eventDataCache[$nid])) {
+      $this->eventDataCache[$nid] = $this->buildEventData($node);
+    }
+    return $this->eventDataCache[$nid];
+  }
+
+  /**
+   * Builds event all fields, including the Localist ticket lookup.
+   */
+  protected function buildEventData(NodeInterface $node) {
 
     // Event basic fields.
     $localistId = $node->field_localist_id->first() ? $node->field_localist_id->first()->getValue()['value'] : NULL;
@@ -382,38 +407,10 @@ class MetaFieldsManager implements ContainerFactoryPluginInterface {
       }
     }
 
-    /*
-     * ICS URL.
-     *
-     * If a Localist ICU url exists, use it. If not, calculate from Drupal date.
-     */
-    $icsUrl = $node->field_localist_ics_url->first() ? $node->field_localist_ics_url->first()->getValue()['uri'] : NULL;
-    if (!$icsUrl && $dates) {
-      // Dates might not be 0-based.
-      $firstDate = reset($dates);
-      $tz = new \DateTimeZone('America/New_York');
-      $date = new \DateTime();
-      $start = $date->createFromFormat('U', $firstDate['value'], $tz);
-      $end = $date->createFromFormat('U', $firstDate['end_value'], $tz);
-
-      /* Note one additional argument at the end of this function can create an
-       * address in the ICS file.
-       * @see calendar_link/src/Twig/CalendarLinkTwigExtension.php
-       */
-      $icsUrl = $this->calendarLink->calendarLink(
-        'ics',
-        $node->getTitle(),
-        $start,
-        $end,
-        $firstDate['is_all_day'],
-        $node->toUrl()->setAbsolute()->toString()
-      );
-    }
-
     return [
       'title' => $node->getTitle(),
       'dates' => $dates,
-      'ics' => $icsUrl,
+      'ics' => $this->getIcsUrl($node, $dates),
       'canonical_url' => $node->toUrl()->setAbsolute()->toString(),
       'experience' => $experience,
       'ticket_url' => $ticketLink,
@@ -440,6 +437,58 @@ class MetaFieldsManager implements ContainerFactoryPluginInterface {
       'event_featured_date' => $featuredDate,
       'event_featured_index' => $featuredIndex,
     ];
+  }
+
+  /**
+   * Gets the Add to Calendar URL for an event.
+   *
+   * A Localist event links to the ICS file Localist publishes, which lists
+   * every instance. Any other event gets a calendar file built here with one
+   * date: the featured date, which is the one the page heading shows. On a
+   * multi-date or recurring event that is the next date that has not ended,
+   * or the last date once all of them have.
+   *
+   * The built file used to take the earliest date. Once that date had passed,
+   * visitors saved a day the event was already over.
+   *
+   * One date rather than every upcoming one: Outlook for Windows imports only
+   * the first event when a visitor opens a file holding several.
+   *
+   * @param \Drupal\node\NodeInterface $node
+   *   The event node.
+   * @param array $dates
+   *   The event's dates, as prepared by orderEventDates().
+   *
+   * @return string|null
+   *   The ICS URL, or NULL when the event has no Localist ICS URL and no dates.
+   */
+  protected function getIcsUrl(NodeInterface $node, array $dates): ?string {
+    $localistIcsUrl = $node->get('field_localist_ics_url')->first()?->getValue()['uri'] ?? NULL;
+    if ($localistIcsUrl) {
+      return $localistIcsUrl;
+    }
+
+    if (!$dates) {
+      return NULL;
+    }
+
+    $calendarDate = $this->getFeaturedDateFromIndex($dates, $this->getFeaturedDateIndex($dates));
+    $tz = new \DateTimeZone('America/New_York');
+    $start = \DateTime::createFromFormat('U', $calendarDate['value'], $tz);
+    $end = \DateTime::createFromFormat('U', $calendarDate['end_value'], $tz);
+
+    /* Note one additional argument at the end of this function can create an
+     * address in the ICS file.
+     * @see calendar_link/src/Twig/CalendarLinkTwigExtension.php
+     */
+    return $this->calendarLink->calendarLink(
+      'ics',
+      $node->getTitle(),
+      $start,
+      $end,
+      $calendarDate['is_all_day'],
+      $node->toUrl()->setAbsolute()->toString()
+    );
   }
 
   /**
