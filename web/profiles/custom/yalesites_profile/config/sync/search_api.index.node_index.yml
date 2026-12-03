@@ -108,7 +108,7 @@ processor_settings:
     fields:
       - field_teaser_text
       - rendered_item
-    css_selectors: '.visually-hidden, .ys-view, .ys-resource-view, .card-collection'
+    css_selectors: '.visually-hidden, .ys-view, .ys-resource-view, .card-collection:not([data-collection-type="single"])'
   html_filter:
     weights:
       preprocess_index: -49

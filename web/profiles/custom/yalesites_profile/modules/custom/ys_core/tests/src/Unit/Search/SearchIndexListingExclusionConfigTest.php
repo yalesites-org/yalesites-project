@@ -12,7 +12,8 @@ use Symfony\Component\Yaml\Yaml;
  * without a selector for the listing wrapper a page matches on words that only
  * appear in the items it lists. The wrapper classes come from the atomic theme:
  * .ys-view and .ys-resource-view from the inline view block templates, and
- * .card-collection from the card collection component that the Directory, Post
+ * .card-collection (except single-item collections) from the card collection
+ * component that the Directory, Post
  * List and Event List views render through.
  *
  * @group ys_core
@@ -36,7 +37,7 @@ class SearchIndexListingExclusionConfigTest extends UnitTestCase {
 
     $this->assertContains('.ys-view', $selectors);
     $this->assertContains('.ys-resource-view', $selectors);
-    $this->assertContains('.card-collection', $selectors);
+    $this->assertContains('.card-collection:not([data-collection-type="single"])', $selectors);
     $this->assertContains('.visually-hidden', $selectors);
     $this->assertContains('rendered_item', $filter['fields']);
   }
