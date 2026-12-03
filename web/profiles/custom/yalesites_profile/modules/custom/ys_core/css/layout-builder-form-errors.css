@@ -26,10 +26,10 @@
  * .ui-dialog-content with an ID selector plus a :not() that adds weight.
  * Repeat the rules with a selector that outranks it.
  */
-#drupal-off-canvas-wrapper .ui-dialog .ui-dialog-content div.glb-form-item--error-message {
+#drupal-off-canvas-wrapper.ui-dialog .ui-dialog-content div.glb-form-item--error-message {
   color: #bd3333;
 }
 
-.gin--dark-mode #drupal-off-canvas-wrapper .ui-dialog .ui-dialog-content div.glb-form-item--error-message {
+.gin--dark-mode #drupal-off-canvas-wrapper.ui-dialog .ui-dialog-content div.glb-form-item--error-message {
   color: var(--gin-color-danger-light, #f39b9d);
 }
