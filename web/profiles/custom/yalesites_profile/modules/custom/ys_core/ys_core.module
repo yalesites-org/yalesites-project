@@ -5,6 +5,7 @@
  * Contains ys_core.module functions.
  */
 
+use Drupal\Core\Entity\EntityFormInterface;
 use Drupal\Core\Entity\FieldableEntityInterface;
 use Drupal\Core\Field\FieldStorageDefinitionInterface;
 use Drupal\Core\Cache\Cache;
@@ -1804,6 +1805,14 @@ function ys_core_form_node_form_alter(array &$form, FormStateInterface $form_sta
   $form['menu']['#attached']['library'][] = 'ys_core/menu_link_form';
 
   $link = _ys_core_node_menu_link_active($form['menu']['link']['entity_id']['#value'] ?? 0);
+  $form_object = $form_state->getFormObject();
+  $node = $form_object instanceof EntityFormInterface ? $form_object->getEntity() : NULL;
+  if ($link && $node instanceof NodeInterface && !$node->isNew() && _ys_core_node_has_no_pending_draft($node)) {
+    // No node draft is pending, so a pending link revision is left over from a
+    // draft that was dropped (reverted or bulk published). Show the live link,
+    // and saving the form replaces the leftover.
+    $link = \Drupal::entityTypeManager()->getStorage('menu_link_content')->load($link->id()) ?? $link;
+  }
   if ($link) {
     // Inside core's link container, so it shares its visibility #states.
     $form['menu']['link']['hidden'] = [
@@ -1819,11 +1828,32 @@ function ys_core_form_node_form_alter(array &$form, FormStateInterface $form_sta
   }
 
   foreach ($form['actions'] ?? [] as $action => $element) {
-    $key = is_array($element) ? array_search('menu_ui_form_node_form_submit', $element['#submit'] ?? [], TRUE) : FALSE;
-    if ($key !== FALSE) {
-      $form['actions'][$action]['#submit'][$key] = 'ys_core_menu_ui_node_form_submit';
+    if (!is_array($element)) {
+      continue;
+    }
+    // Core before 11.4 registers a procedural function, 11.4+ a hook class
+    // method string.
+    foreach ($element['#submit'] ?? [] as $key => $callback) {
+      if (in_array($callback, [
+        'menu_ui_form_node_form_submit',
+        'Drupal\\menu_ui\\Hook\\MenuUiHooks:formNodeFormSubmit',
+      ], TRUE)) {
+        $form['actions'][$action]['#submit'][$key] = 'ys_core_menu_ui_node_form_submit';
+      }
     }
   }
+}
+
+/**
+ * Tells whether a node's newest revision is its live one (no draft pending).
+ *
+ * Compares revision ids in storage, not the form entity's flags, which core
+ * changes while it builds the edit form.
+ */
+function _ys_core_node_has_no_pending_draft(NodeInterface $node): bool {
+  $storage = \Drupal::entityTypeManager()->getStorage('node');
+  $live = $storage->load($node->id());
+  return $live && $storage->getLatestRevisionId($node->id()) == $live->getRevisionId();
 }
 
 /**
@@ -1842,21 +1872,73 @@ function _ys_core_node_menu_link_active($link_id): ?MenuLinkContent {
  * Applies "Hide from menu" to an existing link, then lets core save it.
  * On a draft the link is saved as a pending revision, so the live link
  * changes only when the draft is published.
+ *
+ * Core (11.4+) loads the link itself with getActive(), so changes made here to
+ * another copy of the link are lost. The wanted state is handed to
+ * ys_core_menu_link_content_presave() instead, which applies it to the copy
+ * core saves.
  */
 function ys_core_menu_ui_node_form_submit(array $form, FormStateInterface $form_state) {
   $values = $form_state->getValue('menu');
+  $id = NULL;
   if (!empty($values['enabled']) && !empty($values['entity_id'])) {
-    $link = MenuLinkContent::load($values['entity_id']);
-    // Core marks the link non-default on a draft but does not start a new
-    // revision, so its save would overwrite the live link. On a published
-    // save, a new revision supersedes any pending one a draft left behind.
-    $published = $form_state->getFormObject()->getEntity()->isDefaultRevision();
-    $link->setNewRevision(!$published || !$link->isLatestRevision());
-    // _menu_ui_node_save() loads this same statically cached object, applies
-    // the form values and the node's revision status, and saves it once.
-    $link->set('enabled', empty($values['hidden']));
+    $id = $values['entity_id'];
+    _ys_core_menu_link_pending_enabled($id, empty($values['hidden']));
   }
-  menu_ui_form_node_form_submit($form, $form_state);
+  try {
+    // The procedural function is deprecated in 11.4 and removed in 12.
+    // formNodeFormSubmit() exists only from 11.4; earlier 11.x has the class
+    // without the method, so check the method, not just the class.
+    if (method_exists('Drupal\\menu_ui\\Hook\\MenuUiHooks', 'formNodeFormSubmit')) {
+      \Drupal::service('Drupal\\menu_ui\\Hook\\MenuUiHooks')->formNodeFormSubmit($form, $form_state);
+    }
+    else {
+      menu_ui_form_node_form_submit($form, $form_state);
+    }
+  }
+  finally {
+    if ($id) {
+      _ys_core_menu_link_pending_enabled($id, NULL);
+    }
+  }
+}
+
+/**
+ * Remembers the enabled state the node form wants for a menu link.
+ *
+ * @param int|string $id
+ *   The menu link content ID.
+ * @param bool|null $enabled
+ *   TRUE or FALSE to set the wanted state, NULL to clear it.
+ *
+ * @return bool|null
+ *   The wanted state, or NULL when the node form is not saving this link.
+ */
+function _ys_core_menu_link_pending_enabled($id, ?bool $enabled = NULL) {
+  $wanted = &drupal_static(__FUNCTION__, []);
+  if (func_num_args() > 1) {
+    if ($enabled === NULL) {
+      unset($wanted[$id]);
+    }
+    else {
+      $wanted[$id] = $enabled;
+    }
+  }
+  return $wanted[$id] ?? NULL;
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_presave() for menu_link_content.
+ *
+ * Applies the "Hide from menu" choice from the node form to the link core is
+ * about to save. A published save supersedes any pending revision a draft left
+ * behind; a draft save is stored as a pending revision, never the live link.
+ */
+function ys_core_menu_link_content_presave(MenuLinkContent $link) {
+  $enabled = _ys_core_menu_link_pending_enabled($link->id());
+  if ($enabled !== NULL) {
+    $link->set('enabled', $enabled);
+  }
 }
 
 /**
@@ -1892,12 +1974,15 @@ function ys_core_menu_link_content_delete(MenuLinkContent $link) {
  * draft counts; re-saving or reverting to another revision leaves it alone.
  */
 function _ys_core_publish_pending_menu_links(NodeInterface $node): void {
-  $original = $node->original ?? NULL;
-  if (!$original || !$node->isDefaultRevision() || $node->getLoadedRevisionId() == $original->getRevisionId()) {
+  // $node->original is not the live revision on Drupal 11.4 (it is the revision
+  // being saved), so the live-versus-draft test is the newest-revision check
+  // below, not a comparison with it.
+  if (!$node->isDefaultRevision()) {
     return;
   }
   // The save must start from the draft itself, the newest revision before
-  // this one. Reverting to an older revision leaves the draft unpublished.
+  // this one. Reverting to an older revision, or re-saving the live revision
+  // while a newer draft exists, leaves the draft unpublished.
   $previous = \Drupal::entityTypeManager()->getStorage('node')->getQuery()
     ->allRevisions()
     ->accessCheck(FALSE)
