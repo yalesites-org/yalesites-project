@@ -9,6 +9,9 @@
 (($, Drupal, once) => {
   const MOVE_URL =
     /\/layout_builder\/move\/block\/[^/]+\/[^/]+\/[^/]+\/[^/]+\/([0-9a-f-]{36})/;
+  // Submitting the Move form names the "op" button as the triggering element.
+  // Opening the panel and changing the Region select do not.
+  const SUBMIT_TRIGGER = /(^|&)_triggering_element_name=op(&|$)/;
   const MAX_WAIT_MS = 2000;
   const POLL_MS = 50;
 
@@ -27,6 +30,18 @@
       }
       seen.add(text);
     });
+  }
+
+  /**
+   * Whether an AJAX request is the Move form being submitted.
+   */
+  function isMoveSubmit(settings) {
+    if (String(settings.type).toUpperCase() !== 'POST') {
+      return false;
+    }
+    return SUBMIT_TRIGGER.test(
+      typeof settings.data === 'string' ? settings.data : '',
+    );
   }
 
   /**
@@ -51,8 +66,10 @@
       once('ys-lb-move-focus', 'html', context).forEach(() => {
         $(document).ajaxComplete((event, xhr, settings) => {
           const match = MOVE_URL.exec(settings.url || '');
-          if (match) {
-            focusMovedBlock(match[1]);
+          if (match && isMoveSubmit(settings)) {
+            // Drupal refocuses the dialog in a timeout after the response; run
+            // after it so the moved block keeps focus.
+            setTimeout(() => focusMovedBlock(match[1]), POLL_MS);
           }
         });
       });
