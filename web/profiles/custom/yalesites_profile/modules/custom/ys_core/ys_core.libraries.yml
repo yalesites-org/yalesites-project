@@ -22,6 +22,7 @@ node_layout_form:
       css/layout-builder-browser.css: {}
       css/multifield-form.css: { }
       css/item-count-error.css: {}
+      css/layout-builder-form-errors.css: {}
 taxonomy_form:
   css:
     theme:
