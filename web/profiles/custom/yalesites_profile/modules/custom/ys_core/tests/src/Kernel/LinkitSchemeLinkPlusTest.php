@@ -7,8 +7,8 @@ use Drupal\linkit\Utility\LinkitHelper;
 /**
  * Tests that Linkit keeps a literal "+" in phone, query, and mail links.
  *
- * Guards the patches/contrib/linkit/3436733-linkit-7.0.19-plus.patch fix for
- * links that carry a scheme (tel:, mailto:, https:), not just file paths.
+ * Guards the scheme-plus and trim patches in patches/contrib/linkit/ for links
+ * that carry a scheme (tel:, mailto:, https:). File paths use stock Linkit.
  *
  * @group yalesites
  * @group ys_core
