@@ -35,12 +35,16 @@
 }
 
 /*
- * The error banner link (Inline Form Errors "Field: reason") otherwise
- * takes the dialog's dark link color, 1.43:1 on the dark red banner.
- * Inherit the banner's own text color instead, and wrap long messages.
+ * The error banner link (Inline Form Errors "Field: reason") is colored by
+ * Gin rules marked !important (.glb-messages a is white, .glb-list a is the
+ * dark text color, and the later one wins), which left dark text on the dark
+ * red banner (1.43:1). Outrank them and inherit the banner's own text color
+ * instead, and wrap long messages.
  */
-.glb-messages--error a {
-  color: inherit;
+.glb-messages--error .glb-list a,
+.glb-messages--error .glb-list a:hover,
+.glb-messages--error .glb-list a:active {
+  color: inherit !important;
   overflow-wrap: anywhere;
   text-decoration: underline;
 }
