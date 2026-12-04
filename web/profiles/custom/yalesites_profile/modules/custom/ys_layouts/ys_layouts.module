@@ -237,6 +237,15 @@ function ys_layouts_preprocess_block(&$variables) {
  */
 function ys_layouts_form_alter(&$form, $form_state, $form_id) {
 
+  // The "Add block" picker leaves blocks a region does not accept out of its
+  // list, but opening the add-block address directly skipped that rule. Lock
+  // the form for a refused block; nothing below applies to a form nobody can
+  // use. See \Drupal\ys_layouts\BlockRegionRestriction.
+  if ($form_id == 'layout_builder_add_block'
+    && \Drupal::service('ys_layouts.block_region_restriction')->restrictAddBlockForm($form, $form_state)) {
+    return;
+  }
+
   // Updates the title and help text of reusable blocks.
   if ($form_id == 'layout_builder_update_block' || $form_id == 'layout_builder_add_block') {
     _ys_layouts_restore_block_form_ajax($form, $form_state, $form_id);
