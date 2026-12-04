@@ -33,3 +33,18 @@
 .gin--dark-mode #drupal-off-canvas-wrapper.ui-dialog .ui-dialog-content div.glb-form-item--error-message {
   color: var(--gin-color-danger-light, #f39b9d);
 }
+
+/*
+ * The error banner link (Inline Form Errors "Field: reason") is colored by
+ * Gin rules marked !important (.glb-messages a is white, .glb-list a is the
+ * dark text color, and the later one wins), which left dark text on the dark
+ * red banner (1.43:1). Outrank them and inherit the banner's own text color
+ * instead, and wrap long messages.
+ */
+.glb-messages--error .glb-list a,
+.glb-messages--error .glb-list a:hover,
+.glb-messages--error .glb-list a:active {
+  color: inherit !important;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+}
