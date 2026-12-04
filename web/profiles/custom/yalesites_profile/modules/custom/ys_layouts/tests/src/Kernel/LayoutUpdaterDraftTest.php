@@ -155,17 +155,7 @@ class LayoutUpdaterDraftTest extends YsKernelTestBase {
     ]);
     $node->save();
 
-    $editor = User::create(['name' => 'editor']);
-    $editor->save();
-    $this->container->get('current_user')->setAccount($editor);
-
-    // The editor opens the Layout tab and adds a section without saving.
-    $sectionStorage = $this->container->get('plugin.manager.layout_builder.section_storage')->load('overrides', [
-      'entity' => EntityContext::fromEntity($node),
-      'view_mode' => new Context(new ContextDefinition('string'), 'default'),
-    ]);
-    $sectionStorage->appendSection(new Section('layout_twocol_section'));
-    $this->container->get('layout_builder.tempstore_repository')->set($sectionStorage);
+    [$editor, $sectionStorage] = $this->cacheLayoutAsEditor($node);
 
     $this->container->get('current_user')->setAccount(User::getAnonymousUser());
     $this->createUpdater()->updateLocks('post');
@@ -236,6 +226,59 @@ class LayoutUpdaterDraftTest extends YsKernelTestBase {
   }
 
   /**
+   * The batched repair gives cached layouts back to their editors at the end.
+   *
+   * Saving nodes in the deploy hook stores a cached layout again as the
+   * anonymous user. The first pass records the owners and only the last pass
+   * restores them, so a sandbox that is not finished must leave them alone.
+   *
+   * @covers ::updateLocksBatched
+   */
+  public function testUpdateLocksBatchedRestoresCachedLayoutOwnersOnLastPass(): void {
+    $node = Node::create([
+      'type' => 'post',
+      'title' => 'Post',
+      'moderation_state' => 'published',
+      'layout_builder__layout' => [
+        ['section' => new Section('layout_onecol', ['label' => 'Title'])],
+      ],
+    ]);
+    $node->save();
+    [$editor, $sectionStorage] = $this->cacheLayoutAsEditor($node);
+    $key = $sectionStorage->getTempstoreKey();
+
+    // Store the layout again as the anonymous user, as a node save would.
+    $this->container->get('current_user')->setAccount(User::getAnonymousUser());
+    $this->container->get('layout_builder.tempstore_repository')->set($sectionStorage);
+    $tempstore = $this->container->get('tempstore.shared')->get('layout_builder.section_storage.overrides');
+    $this->assertNotEquals($editor->id(), $tempstore->getMetadata($key)->getOwnerId());
+
+    // Resume a run that recorded the editor as the owner. Half of the ids are
+    // left after this pass, so it does not finish and must not restore.
+    $sandbox = [
+      'ids' => range(9000, 9099),
+      'total' => 100,
+      'updated' => 0,
+      'owners' => [$key => $editor->id()],
+    ];
+    $this->createUpdater()->updateLocksBatched(['post'], $sandbox);
+    $this->assertLessThan(1, $sandbox['#finished']);
+    $this->assertNotEquals($editor->id(), $tempstore->getMetadata($key)->getOwnerId());
+
+    // The last pass restores the owner and keeps the editor's unsaved section.
+    $sandbox = [
+      'ids' => [],
+      'total' => 100,
+      'updated' => 100,
+      'owners' => [$key => $editor->id()],
+    ];
+    $this->createUpdater()->updateLocksBatched(['post'], $sandbox);
+    $this->assertEquals(1, $sandbox['#finished']);
+    $this->assertEquals($editor->id(), $tempstore->getMetadata($key)->getOwnerId());
+    $this->assertCount(2, $tempstore->get($key)['section_storage']->getSections());
+  }
+
+  /**
    * Running the batched repair twice leaves the same locks and dates.
    *
    * @covers ::updateLocksBatched
@@ -257,6 +300,29 @@ class LayoutUpdaterDraftTest extends YsKernelTestBase {
     $this->assertEquals($results[1], $results[2]);
     $this->assertEquals(self::LOCKS, $results[2][0]);
     $this->assertEquals($changed, $storage->load($nids[0])->getChangedTime());
+  }
+
+  /**
+   * Caches an unsaved layout change for a new editor, as the Layout tab does.
+   *
+   * @param \Drupal\node\Entity\Node $node
+   *   The node whose layout is edited.
+   *
+   * @return array
+   *   The editor and the cached section storage.
+   */
+  protected function cacheLayoutAsEditor(Node $node): array {
+    $editor = User::create(['name' => 'editor']);
+    $editor->save();
+    $this->container->get('current_user')->setAccount($editor);
+
+    $sectionStorage = $this->container->get('plugin.manager.layout_builder.section_storage')->load('overrides', [
+      'entity' => EntityContext::fromEntity($node),
+      'view_mode' => new Context(new ContextDefinition('string'), 'default'),
+    ]);
+    $sectionStorage->appendSection(new Section('layout_twocol_section'));
+    $this->container->get('layout_builder.tempstore_repository')->set($sectionStorage);
+    return [$editor, $sectionStorage];
   }
 
   /**

@@ -5,21 +5,25 @@
  * Contains ys_core.module functions.
  */
 
+use Drupal\Core\Entity\EntityFormInterface;
 use Drupal\Core\Entity\FieldableEntityInterface;
 use Drupal\Core\Field\FieldStorageDefinitionInterface;
 use Drupal\Core\Cache\Cache;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Render\Element;
 use Drupal\Core\Routing\RouteMatchInterface;
+use Drupal\Core\StringTranslation\ByteSizeMarkup;
 use Drupal\Core\Routing\RouteObjectInterface;
 use Drupal\Core\Url;
 use Drupal\link\Plugin\Field\FieldWidget\LinkWidget;
+use Drupal\smart_date\Plugin\Field\FieldWidget\SmartDateWidgetBase;
 use Drupal\menu_link_content\Entity\MenuLinkContent;
 use Drupal\node\Entity\Node;
 use Drupal\node\NodeInterface;
 use Drupal\Component\Utility\NestedArray;
 use Drupal\ys_core\Editoria11yRouteSuppressor;
 use Drupal\ys_core\FormErrorDescription;
+use Drupal\ys_core\ItemCountErrorPlacement;
 use Drupal\ys_core\Plugin\PlatformAdminSetting\EnvironmentIndicatorPlatformAdminSetting;
 use Drupal\ys_core\SiteMail;
 use Drupal\ys_core\SiteimproveRouteChecker;
@@ -148,6 +152,7 @@ function ys_core_linkit_uri_selector(array $element) {
  */
 function ys_core_form_alter(&$form, FormStateInterface $form_state, $form_id) {
   FormErrorDescription::alterForm($form);
+  ItemCountErrorPlacement::addValidateHandler($form);
 
   // Strip the Webform module's contextual "edit" links (Test, Results, Build,
   // Settings) from every Pre-Built Form submission form. Left in place, users
@@ -209,6 +214,13 @@ function ys_core_form_alter(&$form, FormStateInterface $form_state, $form_id) {
 
   if (in_array($form_id, $block_content_forms)) {
     $form['#attached']['library'][] = 'ys_core/block_form';
+  }
+
+  // Layout Builder block dialogs render in the front-end theme, so the admin
+  // theme's global library never loads there. Keep aria-expanded on collapsible
+  // panels (for example Header links) in step with their open state.
+  if (in_array($form_id, ['layout_builder_add_block', 'layout_builder_update_block'], TRUE)) {
+    $form['#attached']['library'][] = 'ys_admin_theme/details_aria_expanded';
   }
 
   _ys_core_disable_event_fields($form, $form_state, $form_id);
@@ -415,6 +427,18 @@ function ys_core_form_taxonomy_overview_terms_alter(&$form, FormStateInterface $
     '#type' => 'markup',
     '#markup' => "<p>" . t('@description', $replacements) . "</p>",
   ];
+
+  // On Drupal 11 the term list form is an entity form for the vocabulary, so
+  // entity_redirect attaches its "Redirect after Entity Operations" settings to
+  // it. Those settings belong on the vocabulary edit form only. Without the
+  // fieldset, the builder would also overwrite the saved redirect settings.
+  unset($form['workflow']['entity_redirect']);
+  if (empty($form['workflow'])) {
+    unset($form['workflow']);
+  }
+  if (!empty($form['#entity_builders'])) {
+    $form['#entity_builders'] = array_values(array_diff($form['#entity_builders'], ['entity_redirect_bundle_builder']));
+  }
 }
 
 /**
@@ -479,6 +503,24 @@ function ys_core_field_widget_single_element_form_alter(array &$element, FormSta
   ) {
     array_unshift($element['uri']['#element_validate'], '_ys_core_normalize_link_uri');
   }
+
+  // Drupal 11 enforces the datetime element's default year range (1902:2037)
+  // on Smart Date inputs, rejecting Events dated after 2037. Widen it so far
+  // future dates save as they do on Drupal 10.
+  if (
+    $widget instanceof SmartDateWidgetBase &&
+    ($context['items']->getFieldDefinition()->getName() ?? '') === 'field_event_date'
+  ) {
+    // The inline widget nests the inputs under 'time_wrapper'; others do not.
+    foreach (['value', 'end_value'] as $key) {
+      if (isset($element[$key])) {
+        $element[$key]['#date_year_range'] = '1902:2100';
+      }
+      if (isset($element['time_wrapper'][$key])) {
+        $element['time_wrapper'][$key]['#date_year_range'] = '1902:2100';
+      }
+    }
+  }
 }
 
 /**
@@ -515,7 +557,11 @@ function _ys_core_normalize_link_uri(array &$element, FormStateInterface $form_s
  * "internal:", "entity:", …) are returned unchanged.
  */
 function _ys_core_normalize_bare_domain_uri(string $uri): string {
+  // Stray spaces around a link are never part of it. Core's link validator
+  // refuses a spaced "https://…" with a generic message, and the Linkit
+  // trim only runs after validation, so every return below is trimmed.
   $trimmed = trim($uri);
+  $uri = $trimmed;
   if ($trimmed === '') {
     return $uri;
   }
@@ -920,7 +966,7 @@ function ys_core_preprocess_image_widget(&$variables) {
 
     if (!empty($element['fids']['#value'])) {
       $file = reset($element['#files']);
-      $element['file_' . $file->id()]['filename']['#suffix'] = ' <span class="file-size">(' . format_size($file->getSize()) . ')</span> ';
+      $element['file_' . $file->id()]['filename']['#suffix'] = ' <span class="file-size">(' . ByteSizeMarkup::create($file->getSize()) . ')</span> ';
       $file_variables = [
         'style_name' => $element['#preview_image_style'],
         'uri' => $file->getFileUri(),
@@ -1458,6 +1504,13 @@ function ys_core_entity_type_alter(array &$entity_types) {
     // @see /admin/structure/taxonomy
     $entity_types['taxonomy_vocabulary']->setHandlerClass('list_builder', 'Drupal\ys_core\YaleSitesVocabularyListBuilder');
   }
+
+  // Enforce the item limits on Tabs, Quick Links, Link Grid, Gallery and Media
+  // Grid on the server, so they hold when the browser check is skipped.
+  // @see \Drupal\ys_core\Plugin\Validation\Constraint\BlockItemCountConstraintValidator
+  if (isset($entity_types['block_content'])) {
+    $entity_types['block_content']->addConstraint('YsBlockItemCount');
+  }
 }
 
 /**
@@ -1764,6 +1817,14 @@ function ys_core_form_node_form_alter(array &$form, FormStateInterface $form_sta
   $form['menu']['#attached']['library'][] = 'ys_core/menu_link_form';
 
   $link = _ys_core_node_menu_link_active($form['menu']['link']['entity_id']['#value'] ?? 0);
+  $form_object = $form_state->getFormObject();
+  $node = $form_object instanceof EntityFormInterface ? $form_object->getEntity() : NULL;
+  if ($link && $node instanceof NodeInterface && !$node->isNew() && _ys_core_node_has_no_pending_draft($node)) {
+    // No node draft is pending, so a pending link revision is left over from a
+    // draft that was dropped (reverted or bulk published). Show the live link,
+    // and saving the form replaces the leftover.
+    $link = \Drupal::entityTypeManager()->getStorage('menu_link_content')->load($link->id()) ?? $link;
+  }
   if ($link) {
     // Inside core's link container, so it shares its visibility #states.
     $form['menu']['link']['hidden'] = [
@@ -1779,11 +1840,32 @@ function ys_core_form_node_form_alter(array &$form, FormStateInterface $form_sta
   }
 
   foreach ($form['actions'] ?? [] as $action => $element) {
-    $key = is_array($element) ? array_search('menu_ui_form_node_form_submit', $element['#submit'] ?? [], TRUE) : FALSE;
-    if ($key !== FALSE) {
-      $form['actions'][$action]['#submit'][$key] = 'ys_core_menu_ui_node_form_submit';
+    if (!is_array($element)) {
+      continue;
+    }
+    // Core before 11.4 registers a procedural function, 11.4+ a hook class
+    // method string.
+    foreach ($element['#submit'] ?? [] as $key => $callback) {
+      if (in_array($callback, [
+        'menu_ui_form_node_form_submit',
+        'Drupal\\menu_ui\\Hook\\MenuUiHooks:formNodeFormSubmit',
+      ], TRUE)) {
+        $form['actions'][$action]['#submit'][$key] = 'ys_core_menu_ui_node_form_submit';
+      }
     }
   }
+}
+
+/**
+ * Tells whether a node's newest revision is its live one (no draft pending).
+ *
+ * Compares revision ids in storage, not the form entity's flags, which core
+ * changes while it builds the edit form.
+ */
+function _ys_core_node_has_no_pending_draft(NodeInterface $node): bool {
+  $storage = \Drupal::entityTypeManager()->getStorage('node');
+  $live = $storage->load($node->id());
+  return $live && $storage->getLatestRevisionId($node->id()) == $live->getRevisionId();
 }
 
 /**
@@ -1802,21 +1884,73 @@ function _ys_core_node_menu_link_active($link_id): ?MenuLinkContent {
  * Applies "Hide from menu" to an existing link, then lets core save it.
  * On a draft the link is saved as a pending revision, so the live link
  * changes only when the draft is published.
+ *
+ * Core (11.4+) loads the link itself with getActive(), so changes made here to
+ * another copy of the link are lost. The wanted state is handed to
+ * ys_core_menu_link_content_presave() instead, which applies it to the copy
+ * core saves.
  */
 function ys_core_menu_ui_node_form_submit(array $form, FormStateInterface $form_state) {
   $values = $form_state->getValue('menu');
+  $id = NULL;
   if (!empty($values['enabled']) && !empty($values['entity_id'])) {
-    $link = MenuLinkContent::load($values['entity_id']);
-    // Core marks the link non-default on a draft but does not start a new
-    // revision, so its save would overwrite the live link. On a published
-    // save, a new revision supersedes any pending one a draft left behind.
-    $published = $form_state->getFormObject()->getEntity()->isDefaultRevision();
-    $link->setNewRevision(!$published || !$link->isLatestRevision());
-    // _menu_ui_node_save() loads this same statically cached object, applies
-    // the form values and the node's revision status, and saves it once.
-    $link->set('enabled', empty($values['hidden']));
+    $id = $values['entity_id'];
+    _ys_core_menu_link_pending_enabled($id, empty($values['hidden']));
   }
-  menu_ui_form_node_form_submit($form, $form_state);
+  try {
+    // The procedural function is deprecated in 11.4 and removed in 12.
+    // formNodeFormSubmit() exists only from 11.4; earlier 11.x has the class
+    // without the method, so check the method, not just the class.
+    if (method_exists('Drupal\\menu_ui\\Hook\\MenuUiHooks', 'formNodeFormSubmit')) {
+      \Drupal::service('Drupal\\menu_ui\\Hook\\MenuUiHooks')->formNodeFormSubmit($form, $form_state);
+    }
+    else {
+      menu_ui_form_node_form_submit($form, $form_state);
+    }
+  }
+  finally {
+    if ($id) {
+      _ys_core_menu_link_pending_enabled($id, NULL);
+    }
+  }
+}
+
+/**
+ * Remembers the enabled state the node form wants for a menu link.
+ *
+ * @param int|string $id
+ *   The menu link content ID.
+ * @param bool|null $enabled
+ *   TRUE or FALSE to set the wanted state, NULL to clear it.
+ *
+ * @return bool|null
+ *   The wanted state, or NULL when the node form is not saving this link.
+ */
+function _ys_core_menu_link_pending_enabled($id, ?bool $enabled = NULL) {
+  $wanted = &drupal_static(__FUNCTION__, []);
+  if (func_num_args() > 1) {
+    if ($enabled === NULL) {
+      unset($wanted[$id]);
+    }
+    else {
+      $wanted[$id] = $enabled;
+    }
+  }
+  return $wanted[$id] ?? NULL;
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_presave() for menu_link_content.
+ *
+ * Applies the "Hide from menu" choice from the node form to the link core is
+ * about to save. A published save supersedes any pending revision a draft left
+ * behind; a draft save is stored as a pending revision, never the live link.
+ */
+function ys_core_menu_link_content_presave(MenuLinkContent $link) {
+  $enabled = _ys_core_menu_link_pending_enabled($link->id());
+  if ($enabled !== NULL) {
+    $link->set('enabled', $enabled);
+  }
 }
 
 /**
@@ -1852,12 +1986,15 @@ function ys_core_menu_link_content_delete(MenuLinkContent $link) {
  * draft counts; re-saving or reverting to another revision leaves it alone.
  */
 function _ys_core_publish_pending_menu_links(NodeInterface $node): void {
-  $original = $node->original ?? NULL;
-  if (!$original || !$node->isDefaultRevision() || $node->getLoadedRevisionId() == $original->getRevisionId()) {
+  // $node->original is not the live revision on Drupal 11.4 (it is the revision
+  // being saved), so the live-versus-draft test is the newest-revision check
+  // below, not a comparison with it.
+  if (!$node->isDefaultRevision()) {
     return;
   }
   // The save must start from the draft itself, the newest revision before
-  // this one. Reverting to an older revision leaves the draft unpublished.
+  // this one. Reverting to an older revision, or re-saving the live revision
+  // while a newer draft exists, leaves the draft unpublished.
   $previous = \Drupal::entityTypeManager()->getStorage('node')->getQuery()
     ->allRevisions()
     ->accessCheck(FALSE)
@@ -1925,9 +2062,30 @@ function ys_core_form_menu_edit_form_alter(array &$form, FormStateInterface $for
  * declare a dependency on a theme, and core drops an undefined library without
  * an error or a log entry, so a rename on the far side would silently remove
  * the affordance.
+ *
+ * Also adds the marker the item count error is shown on for Tabs, Quick Links,
+ * Link Grid, Gallery and Media Grid (see ItemCountErrorPlacement).
  */
 function ys_core_field_widget_complete_form_alter(array &$field_widget_complete_form, FormStateInterface $form_state, array $context) {
-  if ($context['items']->getFieldDefinition()->getType() !== 'office_hours') {
+  ItemCountErrorPlacement::addMarker($field_widget_complete_form, $context);
+
+  $field_type = $context['items']->getFieldDefinition()->getType();
+
+  // Drupal 11.4 core adds a text "Remove" button to every row of an
+  // unlimited-value widget, in a column of its own. Smart Date rows already
+  // carry the multiple_fields_remove_button "X", so each Event date row showed
+  // two remove controls and the extra column pushed the form past 320px. Drop
+  // core's button and keep the "X", as on Drupal 10.
+  if ($field_type === 'smartdate' && isset($field_widget_complete_form['widget'])) {
+    foreach (Element::children($field_widget_complete_form['widget']) as $delta) {
+      if (isset($field_widget_complete_form['widget'][$delta]['remove_button'])) {
+        unset($field_widget_complete_form['widget'][$delta]['_actions']);
+      }
+    }
+    return;
+  }
+
+  if ($field_type !== 'office_hours') {
     return;
   }
 

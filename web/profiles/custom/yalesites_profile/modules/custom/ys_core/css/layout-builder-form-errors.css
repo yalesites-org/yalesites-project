@@ -1,0 +1,35 @@
+/*
+ * Required-field errors in Layout Builder block dialogs (Issue #2414).
+ *
+ * Gin Layout Builder renders inline errors in .glb-form-item--error-message
+ * with no styling, so they show as plain text against the help text. The
+ * dialog renders in the front-end theme and does not load ys_admin_theme
+ * CSS, so the rule lives in this library, which the dialog does load.
+ *
+ * Gin's dark-mode danger color is about 4.4:1 on the dark background, just
+ * under AA, so dark mode uses the lighter danger color.
+ */
+.glb-form-item--error-message {
+  /* #bd3333 is 4.98:1 on the light blue paragraph item background
+     (rgb(234, 240, 250)); Gin's #cc3d3d is only 4.26:1 there. */
+  color: #bd3333;
+  font-size: var(--gin-font-size-xs, 0.875rem);
+  margin-block: 0.5rem;
+}
+
+.gin--dark-mode .glb-form-item--error-message {
+  color: var(--gin-color-danger-light, #f39b9d);
+}
+
+/*
+ * The Configure side panel (off-canvas) sets color on every div in
+ * .ui-dialog-content with an ID selector plus a :not() that adds weight.
+ * Repeat the rules with a selector that outranks it.
+ */
+#drupal-off-canvas-wrapper.ui-dialog .ui-dialog-content div.glb-form-item--error-message {
+  color: #bd3333;
+}
+
+.gin--dark-mode #drupal-off-canvas-wrapper.ui-dialog .ui-dialog-content div.glb-form-item--error-message {
+  color: var(--gin-color-danger-light, #f39b9d);
+}
