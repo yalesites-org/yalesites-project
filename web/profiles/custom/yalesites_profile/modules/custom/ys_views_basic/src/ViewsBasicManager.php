@@ -1392,6 +1392,9 @@ class ViewsBasicManager extends ControllerBase implements ContainerInjectionInte
      * End include current node.
      */
 
+    // The JSON arguments go through ViewArgumentJson so a slash in a label
+    // does not split them on the search and pager requests, which rebuild
+    // the listing from original_settings.
     $view_arg_values = [
       'type' => $filterType,
       'terms_include' => $termsInclude,
@@ -1401,13 +1404,13 @@ class ViewsBasicManager extends ControllerBase implements ContainerInjectionInte
       'items' => $itemsLimit,
       'event_time_period' => str_contains($filterType, 'event') ? $eventTimePeriod : NULL,
       'offset' => max(0, (int) ($paramsDecoded['offset'] ?? 0)),
-      'field_display_options' => json_encode($field_display_options),
-      'event_field_display_options' => json_encode($event_field_display_options),
-      'post_field_display_options' => json_encode($post_field_display_options),
-      'pin_settings' => json_encode($pin_options),
-      'original_settings' => $params,
-      'profile_field_display_options' => json_encode($profile_field_display_options),
-      'resource_field_display_options' => json_encode($resource_field_display_options),
+      'field_display_options' => ViewArgumentJson::encode($field_display_options),
+      'event_field_display_options' => ViewArgumentJson::encode($event_field_display_options),
+      'post_field_display_options' => ViewArgumentJson::encode($post_field_display_options),
+      'pin_settings' => ViewArgumentJson::encode($pin_options),
+      'original_settings' => ViewArgumentJson::escapeSlashes($params),
+      'profile_field_display_options' => ViewArgumentJson::encode($profile_field_display_options),
+      'resource_field_display_options' => ViewArgumentJson::encode($resource_field_display_options),
     ];
 
     // Ordered by ::VIEW_ARGUMENT_ORDER rather than by the literal above, so
@@ -1445,7 +1448,11 @@ class ViewsBasicManager extends ControllerBase implements ContainerInjectionInte
     // picked (YaleSites-Internal#2102).
     if (!$otherListing && $allowed_by_identifier) {
       $query = $view->getRequest()?->query->all() ?? [];
-      $clean = self::dropUnavailableTerms($query, $allowed_by_identifier);
+      $clean = self::dropUnavailableTerms(
+        $query,
+        $allowed_by_identifier,
+        fn (string $value): bool => ctype_digit($value) && (int) $value > 0 && $this->termStorage->load((int) $value) !== NULL,
+      );
       if ($clean !== $query) {
         $view->setExposedInput($clean);
       }
@@ -1469,13 +1476,18 @@ class ViewsBasicManager extends ControllerBase implements ContainerInjectionInte
    * @param array $allowed_by_identifier
    *   Offered values, keyed by exposed filter identifier. "All" is kept only
    *   when listed, since exposed taxonomy filters have no All option.
+   * @param callable|null $term_exists
+   *   Takes a submitted value and returns whether a term has that id. When
+   *   given, values that are no existing term are kept, so Views rejects them
+   *   and the listing shows its empty state (YaleSites-Internal#2423). Without
+   *   it every value the listing does not offer is dropped.
    *
    * @return array
    *   The query with other values dropped. An emptied filter keeps its key
    *   with an empty array, so the input stays non-empty and Views does not
    *   fall back to the raw request.
    */
-  public static function dropUnavailableTerms(array $query, array $allowed_by_identifier): array {
+  public static function dropUnavailableTerms(array $query, array $allowed_by_identifier, ?callable $term_exists = NULL): array {
     foreach ($allowed_by_identifier as $identifier => $allowed) {
       if (!array_key_exists($identifier, $query)) {
         continue;
@@ -1484,7 +1496,17 @@ class ViewsBasicManager extends ControllerBase implements ContainerInjectionInte
       $values = (array) $query[$identifier];
       $query[$identifier] = array_values(array_filter(
         $values,
-        static fn ($value) => is_scalar($value) && in_array((string) $value, $allowed, TRUE),
+        static function ($value) use ($allowed, $term_exists) {
+          if (!is_scalar($value)) {
+            return FALSE;
+          }
+          $value = (string) $value;
+          if (in_array($value, $allowed, TRUE)) {
+            return TRUE;
+          }
+          // A deleted or invalid term is no excluded term: keep it.
+          return $term_exists !== NULL && $value !== 'All' && !$term_exists($value);
+        },
       ));
     }
     return $query;
