@@ -218,8 +218,11 @@ function ys_core_form_alter(&$form, FormStateInterface $form_state, $form_id) {
 
   // Layout Builder block dialogs render in the front-end theme, so the admin
   // theme's global library never loads there. Keep aria-expanded on collapsible
-  // panels (for example Header links) in step with their open state.
-  if (in_array($form_id, ['layout_builder_add_block', 'layout_builder_update_block'], TRUE)) {
+  // panels (for example Header links) in step with their open state. The
+  // layout page form (node_<bundle>_layout_builder_form) holds the Revision
+  // information panel, so it needs the library before any dialog opens.
+  $is_layout_page_form = str_starts_with($form_id, 'node_') && str_ends_with($form_id, '_layout_builder_form');
+  if ($is_layout_page_form || in_array($form_id, ['layout_builder_add_block', 'layout_builder_update_block'], TRUE)) {
     $form['#attached']['library'][] = 'ys_admin_theme/details_aria_expanded';
   }
 
