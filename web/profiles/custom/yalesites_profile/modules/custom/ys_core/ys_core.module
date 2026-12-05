@@ -1017,6 +1017,12 @@ function ys_core_preprocess_image_widget(&$variables) {
     $variables['use_favicon_preview'] = $element['#use_favicon_preview'] ?? NULL;
     $variables['use_svg_preview'] = $element['#use_svg_preview'] ?? NULL;
 
+    // After a refused upload the preview would sit between the field and its
+    // error message, pushing the reason (for example "image is too small")
+    // below the fold. The favicon template hides the preview while the field
+    // has an error so the reason shows directly under the input.
+    $variables['favicon_has_error'] = !empty($element['#errors']);
+
     $variables['data'] = [];
     foreach (Element::children($element) as $child) {
       $variables['data'][$child] = $element[$child];
