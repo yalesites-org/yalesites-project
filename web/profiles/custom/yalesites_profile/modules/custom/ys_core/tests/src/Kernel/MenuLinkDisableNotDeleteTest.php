@@ -180,6 +180,20 @@ class MenuLinkDisableNotDeleteTest extends YsKernelTestBase {
     ys_core_form_node_form_alter($form, new FormState());
     $this->assertSame(0, $form['menu']['link']['hidden']['#default_value']);
 
+    // Drupal 11.4+ registers core's submit handler as a hook class method
+    // string; it is swapped too.
+    $form = $build($link->id());
+    $form['actions']['submit']['#submit'] = [
+      '::submitForm',
+      '::save',
+      'Drupal\\menu_ui\\Hook\\MenuUiHooks:formNodeFormSubmit',
+    ];
+    ys_core_form_node_form_alter($form, new FormState());
+    $this->assertSame(
+      ['::submitForm', '::save', 'ys_core_menu_ui_node_form_submit'],
+      $form['actions']['submit']['#submit'],
+    );
+
     // No link yet: no hide box.
     $form = $build(0);
     ys_core_form_node_form_alter($form, new FormState());
@@ -358,6 +372,46 @@ class MenuLinkDisableNotDeleteTest extends YsKernelTestBase {
     $this->assertFalse($live());
     $this->publishLatest($node);
     $this->assertTrue($live());
+  }
+
+  /**
+   * A hide left by a dropped draft does not show as the form's state.
+   */
+  public function testLeftoverHideAfterRevertIsNotShown(): void {
+    $node = Node::create(['type' => 'page', 'title' => 'Child', 'status' => 1]);
+    $node->save();
+    $first_revision = $node->getRevisionId();
+    $link = MenuLinkContent::create([
+      'title' => 'Child',
+      'link' => ['uri' => 'entity:node/' . $node->id()],
+      'menu_name' => 'main',
+      'enabled' => 1,
+    ]);
+    $link->save();
+    $id = $link->id();
+    $node_storage = $this->container->get('entity_type.manager')->getStorage('node');
+
+    $draft = $this->draft($node);
+    $draft->save();
+    $this->submitMenu($draft, ['enabled' => 1, 'hidden' => 1, 'entity_id' => $id]);
+
+    $hidden_default = function (NodeInterface $entity) {
+      $form_object = $this->container->get('entity_type.manager')->getFormObject('node', 'default');
+      $form_object->setEntity($entity);
+      // Build the real form: core changes the entity's flags while it does.
+      $form = $this->container->get('form_builder')->getForm($form_object);
+      return $form['menu']['link']['hidden']['#default_value'];
+    };
+
+    // The pending draft's own form shows the hide.
+    $this->assertSame(1, $hidden_default($node_storage->loadRevision($node_storage->getLatestRevisionId($node->id()))));
+
+    // Revert to the published revision, which drops the draft.
+    $old = $node_storage->loadRevision($first_revision);
+    $old->setNewRevision(TRUE);
+    $old->isDefaultRevision(TRUE);
+    $old->save();
+    $this->assertSame(0, $hidden_default($node_storage->loadUnchanged($node->id())));
   }
 
 }

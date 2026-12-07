@@ -151,9 +151,9 @@ class ProfileCsvImportForm extends FormBase {
       '#description' => $this->t('Upload a CSV file with profile data. Maximum file size: 10MB.'),
       '#upload_location' => 'private://csv_imports/',
       '#upload_validators' => [
-        'file_validate_extensions' => ['csv'],
-      // 10MB
-        'file_validate_size' => [10485760],
+        'FileExtension' => ['extensions' => 'csv'],
+        // 10MB.
+        'FileSizeLimit' => ['fileLimit' => 10485760],
       ],
       '#required' => TRUE,
     ];
