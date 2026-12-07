@@ -17,7 +17,7 @@ class BlockDialogDetailsAriaTest extends YsKernelTestBase {
   protected static $modules = ['system', 'user', 'ys_core'];
 
   /**
-   * Add and update block dialogs attach the library; other forms do not.
+   * Block dialogs and the layout page attach the library; others do not.
    *
    * @dataProvider formIdProvider
    */
@@ -36,6 +36,7 @@ class BlockDialogDetailsAriaTest extends YsKernelTestBase {
     return [
       'add block' => ['layout_builder_add_block', TRUE],
       'update block' => ['layout_builder_update_block', TRUE],
+      'layout page form' => ['node_page_layout_builder_form', TRUE],
       'unrelated form' => ['user_login_form', FALSE],
     ];
   }
