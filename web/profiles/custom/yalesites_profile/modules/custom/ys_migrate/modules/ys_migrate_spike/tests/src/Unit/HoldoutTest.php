@@ -178,8 +178,9 @@ class HoldoutTest extends UnitTestCase {
     $out = $plugin->transform($items, $executable, $row, 'field_event_date');
     $this->assertCount(3, $out);
     $this->assertSame(90, $out[1]['duration']);
-    // No end on D7: the end equals the start (sample-30 fix, Dec 6).
-    $this->assertSame(0, $out[2]['duration']);
+    // No end on D7: a one-hour end, logged (Michael, 2026-10-24 evening;
+    // restored Dec 7 after end-at-start dropped the date on event pages).
+    $this->assertSame(60, $out[2]['duration']);
   }
 
   /**

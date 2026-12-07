@@ -35,12 +35,25 @@ class RoundTwoPluginsTest extends UnitTestCase {
   }
 
   /**
-   * A D7 event with no end ends at its start, no made-up end (Dec 6).
+   * A D7 event with no end gets a one-hour end (Michael, 2026-10-24 evening).
+   *
+   * YaleSites shows only the time, no date, for an event whose end equals
+   * its start; each added end is logged in the migration log for a person
+   * to check. Restored Dec 7 (yalesite956 lost its event date on Dec 6).
    */
-  public function testSmartDateNoEndEqualsStart(): void {
+  public function testSmartDateNoEndIsOneHour(): void {
     $v = $this->transform(new SmartDate([], 'spike_smartdate', []), ['value' => '2024-03-05 18:00:00', 'value2' => NULL]);
-    $this->assertSame(0, $v['duration']);
-    $this->assertSame($v['value'], $v['end_value']);
+    $this->assertSame(60, $v['duration']);
+    $this->assertSame($v['value'] + 3600, $v['end_value']);
+  }
+
+  /**
+   * D7 often stores a start-only event with value2 equal to value (Dec 7).
+   */
+  public function testSmartDateEndEqualToStartIsOneHour(): void {
+    $v = $this->transform(new SmartDate([], 'spike_smartdate', []), ['value' => '2024-03-05 13:00:00', 'value2' => '2024-03-05 13:00:00']);
+    $this->assertSame(60, $v['duration']);
+    $this->assertGreaterThan($v['value'], $v['end_value']);
   }
 
   /**

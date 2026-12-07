@@ -16,8 +16,8 @@ use Drupal\migrate\Row;
  * D7 stores 'Y-m-d H:i:s' (value, optional value2). The Yale D7 template's
  * event field uses tz_handling "none": wall-clock time at Yale, so it's read
  * in the configured timezone, not UTC (board round 3). An event with no
- * end keeps end equal to start (Dec 6); an all-day D7 event (00:00 to 00:00) stays a
- * full day.
+ * end gets a one-hour duration (restored Dec 7); an all-day D7 event
+ * (00:00 to 00:00, or a date with no time) is 00:00 to 23:59 (allDay()).
  *
  *
  * Overnight round 1 (jst.chem): a D7 date field with any other tz_handling
@@ -88,16 +88,58 @@ class SmartDate extends ProcessPluginBase {
         $settings = [];
       }
     }
+    // Dec 7 (bug review finding 10): an all-day D7 event (start and end at
+    // 00:00:00, or a date with no time) is a full day in Smart Date's shape,
+    // 00:00 to 23:59, not a made-up 12:00 to 1:00 am. Only for wall-clock
+    // fields: in a UTC-stored field 00:00 is 7 or 8 pm the evening before.
+    if (static::storedZone($settings, $shown) === $shown && ($all_day = static::allDay((string) $value['value'], (string) ($value['value2'] ?? ''), $shown))) {
+      return $all_day;
+    }
     $tz = new \DateTimeZone(static::storedZone($settings, $shown));
     $start = (new \DateTime($value['value'], $tz))->getTimestamp();
     $end = !empty($value['value2']) ? (new \DateTime($value['value2'], $tz))->getTimestamp() : $start;
-    // Michael (2026-10-24 evening) had a one-hour end added here; the
-    // sample-30 run (Dec 6) showed it as a made-up end time on six sites, so
-    // a start-only D7 event now ends at its start (smart_date allows a zero
-    // duration and shows the start time alone).
-    if ($end < $start) {
-      $end = $start;
+    // Michael (2026-10-24 evening): a D7 event with no end time gets a
+    // one-hour end, because YaleSites shows a wrong time for an event whose
+    // end equals its start. The Dec 6 change (end at start) was reverted on
+    // Dec 7: the event page's date atom (component-library-twig
+    // yds-date-time.twig, localist_same_day) prints only "g:i a" when start
+    // equals end, so yalesite956's event lost its date. No converter-side
+    // value shows the date without a made-up end, so the hour stays until
+    // the platform template is fixed. Each one is logged for a person.
+    if ($end <= $start) {
+      $end = $start + 3600;
+      $migrate_executable->saveMessage('Event has no end time on D7: a one-hour end was added, check it (' . $value['value'] . ')', 3);
     }
+    return [
+      'value' => $start,
+      'end_value' => $end,
+      'duration' => intdiv($end - $start, 60),
+      'rrule' => NULL,
+      'timezone' => $shown,
+    ];
+  }
+
+  /**
+   * Smart Date value for an all-day D7 date, or NULL if it has a time.
+   *
+   * @param string $value
+   *   D7 start ('Y-m-d H:i:s', 'Y-m-dTH:i:s' or 'Y-m-d').
+   * @param string $value2
+   *   D7 end, or ''.
+   * @param string $shown
+   *   The site's timezone: the day is a wall-clock day there.
+   */
+  public static function allDay(string $value, string $value2, string $shown): ?array {
+    $midnight = static fn(string $v): ?string => preg_match('/^(\d{4}-\d{2}-\d{2})(?:[T ]00:00(?::00)?)?$/', trim($v), $m) ? $m[1] : NULL;
+    $first = $midnight($value);
+    $last = trim($value2) === '' ? $first : $midnight($value2);
+    if ($first === NULL || $last === NULL) {
+      return NULL;
+    }
+    $last = max($first, $last);
+    $tz = new \DateTimeZone($shown);
+    $start = (new \DateTime("$first 00:00:00", $tz))->getTimestamp();
+    $end = (new \DateTime("$last 23:59:00", $tz))->getTimestamp();
     return [
       'value' => $start,
       'end_value' => $end,

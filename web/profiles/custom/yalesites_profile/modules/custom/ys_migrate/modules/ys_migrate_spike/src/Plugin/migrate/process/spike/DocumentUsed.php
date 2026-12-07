@@ -78,12 +78,37 @@ class DocumentUsed extends ProcessPluginBase {
     $files_path = trim($files_path, '/');
     $uris = [];
     $paths = array_unique([$files_path, 'sites/default/files']);
+    // Dec 7 leftover fix (bug review finding 2): an attribute value runs to
+    // its closing quote, so href="/sites/default/files/My File.pdf" (a raw
+    // space, common in IMCE links) is public://My File.pdf, not public://My.
+    // A value with no quotes around it (a menu link path) is read whole.
+    $quoted = [];
+    if (preg_match_all('#"([^"<>]*)"|\'([^\'<>]*)\'#', $html, $q, PREG_SET_ORDER)) {
+      foreach ($q as $one) {
+        $quoted[] = ($one[2] ?? '') !== '' ? $one[2] : $one[1];
+      }
+    }
+    if (!preg_match('#["\'<>]#', $html)) {
+      $quoted[] = $html;
+    }
     foreach ($paths as $p) {
-      if ($p === '' || !preg_match_all('#' . preg_quote($p, '#') . '/([^"\'\s<>?\#]+)#i', $html, $m)) {
+      if ($p === '') {
         continue;
       }
-      foreach ($m[1] as $rel) {
-        $uris[] = 'public://' . rawurldecode(html_entity_decode($rel, ENT_QUOTES | ENT_HTML5));
+      foreach ($quoted as $value) {
+        if (preg_match('#' . preg_quote($p, '#') . '/([^?\#]+)#i', $value, $one)) {
+          $uris[] = 'public://' . rawurldecode(html_entity_decode(trim($one[1]), ENT_QUOTES | ENT_HTML5));
+        }
+      }
+      if (preg_match_all('#' . preg_quote($p, '#') . '/([^"\'\s<>?\#]+)#i', $html, $m)) {
+        foreach ($m[1] as $rel) {
+          $uris[] = 'public://' . rawurldecode(html_entity_decode($rel, ENT_QUOTES | ENT_HTML5));
+        }
+      }
+    }
+    foreach ($quoted as $value) {
+      if (preg_match('#public://([^?\#]+)#i', $value, $one)) {
+        $uris[] = 'public://' . rawurldecode(trim($one[1]));
       }
     }
     if (preg_match_all('#public://([^"\'\s<>?\#]+)#i', $html, $m)) {

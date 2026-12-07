@@ -255,6 +255,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       catch (\Exception) {
       }
     }
+    // Dec 7 second pass (yalesite671 /rental_faq): a basic page that is a
+    // run of question headings becomes an Accordion (posts never do).
+    if ($bundle === 'page' && !$is_front && ($faq = self::faqHeadingsAccordion($html)) !== $html) {
+      $html = $faq;
+      $this->report('Question headings with their answers became an Accordion (FAQ page)');
+    }
     // Round 3 (neuroscience): a D7 FAQ field (faqfield) under the body
     // becomes an Accordion block there.
     if ($nid !== '' && $bundle === 'page') {
@@ -267,6 +273,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // its files under the body; they come over as links there.
       try {
         $html .= D7Context::attachmentsHtml(D7Context::attachments((int) $nid, $type));
+      }
+      catch (\Exception) {
+      }
+    }
+    // Dec 7 second pass (yalesite956 event "Materials", 2 PDFs): an event's
+    // or post's own file field lists its files under the body too.
+    elseif ($nid !== '' && in_array($bundle, ['event', 'post'], TRUE)) {
+      try {
+        $html .= D7Context::attachmentsHtml(D7Context::attachments((int) $nid, $type, TRUE));
       }
       catch (\Exception) {
       }
@@ -1900,6 +1915,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         $marker = '<p>[[spike:' . $kind . ':' . $filter . '|' . htmlspecialchars($label, ENT_NOQUOTES) . '|' . self::d7Count((string) $b->delta) . '|'
           . ($more ? str_replace('|', '', $more['href']) . '|' . str_replace('|', '', htmlspecialchars($more['text'], ENT_NOQUOTES)) : '|') . ']]</p>';
+        // Dec 7 second pass (Michael's hub note, yalesite956): on the homepage
+        // a sidebar events list (D7's calendar block) goes in the main
+        // section, as a full events View under the main content.
+        if ($is_front && $kind === 'event_list') {
+          foreach (self::splitHtml($marker, $this->destDir()) as $part) {
+            array_push($this->sidebarOverflow, ...$this->blocksFor($part, FALSE));
+          }
+          $this->report('Homepage sidebar events list (D7 calendar block) moved to the main section: ' . ($label ?: $b->delta));
+          continue;
+        }
         $this->listSlot = 'condensed';
         foreach (self::splitHtml($marker, $this->destDir()) as $part) {
           foreach ($this->blocksFor($part, TRUE) as $block) {
@@ -2866,10 +2891,20 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       || $root->getElementsByTagName('iframe')->length) {
       return [];
     }
-    foreach (['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as $h) {
-      foreach (iterator_to_array($root->getElementsByTagName($h)) as $el) {
-        $el->parentNode->removeChild($el);
+    // Dec 7 (bug review finding 6): a heading above the first link is the
+    // box's own title and goes. A heading after a link starts a second group
+    // ("Related sites"), which one Link Grid under the box title would lose,
+    // so that box is not a plain list of links.
+    $seen_link = FALSE;
+    foreach (iterator_to_array((new \DOMXPath($doc))->query('.//a | .//h1 | .//h2 | .//h3 | .//h4 | .//h5 | .//h6', $root)) as $el) {
+      if (strtolower($el->nodeName) === 'a') {
+        $seen_link = TRUE;
+        continue;
       }
+      if ($seen_link) {
+        return [];
+      }
+      $el->parentNode->removeChild($el);
     }
     $links = [];
     $outside = $root->textContent;
@@ -2884,6 +2919,129 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     // Separators (| • ·) and spaces are fine between links; words are not.
     return preg_match('/[\p{L}\p{N}]/u', (string) $outside) ? [] : $links;
+  }
+
+  /**
+   * Wraps a run of question headings in the accordion shortcode markers.
+   *
+   * Dec 7 second pass (FAQ pages): when 3 or more top-level headings of one
+   * level in a row end in "?" (each with its answer below it) and they are
+   * most of the page's headings, that stretch is marked [accordion] ...
+   * [/accordion], which splitHtml() already builds into an Accordion. Any
+   * other heading inside the stretch, or headings that are mostly not
+   * questions, leave the HTML as it was.
+   */
+  public static function faqHeadingsAccordion(string $html): string {
+    if (str_contains($html, '[accordion') || !preg_match('/\?/', $html)) {
+      return $html;
+    }
+    $doc = new \DOMDocument();
+    libxml_use_internal_errors(TRUE);
+    $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    $root = $doc->getElementById('spike-root');
+    if (!$root) {
+      return $html;
+    }
+    // Hub note (yalesite170 /faq): questions written as bold paragraphs
+    // (<p><strong>...?</strong></p>) count as h3 question headings. The
+    // HTML only changes if a question run is found below.
+    if (!preg_match('/<h[2-6]\b/i', $html)) {
+      foreach (iterator_to_array($root->childNodes) as $c) {
+        if ($c instanceof \DOMElement && strtolower($c->nodeName) === 'p' && preg_match('/\?\s*$/u', self::trimSpace($c->textContent))) {
+          $kids_el = array_values(array_filter(iterator_to_array($c->childNodes), static fn($n) => !($n instanceof \DOMText && trim($n->textContent) === '')));
+          if (count($kids_el) === 1 && in_array(strtolower($kids_el[0]->nodeName), ['strong', 'b'], TRUE)) {
+            self::rename($doc, $c, 'h3', TRUE);
+          }
+        }
+      }
+    }
+    $all = [[]];
+    foreach (['h2', 'h3', 'h4', 'h5', 'h6'] as $h) {
+      foreach ($root->getElementsByTagName($h) as $el) {
+        $all[0][] = $el;
+      }
+    }
+    if (count($all[0]) < 3) {
+      return $html;
+    }
+    $kids = [];
+    foreach ($root->childNodes as $c) {
+      if ($c instanceof \DOMElement || trim($c->textContent) !== '') {
+        $kids[] = $c;
+      }
+    }
+    $level = static fn($n) => $n instanceof \DOMElement && preg_match('/^h([2-6])$/i', $n->nodeName, $m) ? (int) $m[1] : 0;
+    $question = static fn($n) => (bool) preg_match('/\?\s*$/u', self::trimSpace(html_entity_decode($n->textContent, ENT_QUOTES | ENT_HTML5)));
+    // The longest run of same-level question headings, each with its answer.
+    $best = NULL;
+    for ($i = 0; $i < count($kids); $i++) {
+      $l = $level($kids[$i]);
+      // The accordion takes h2 to h4 as its item headings.
+      if (!$l || $l > 4 || !$question($kids[$i])) {
+        continue;
+      }
+      $n = 0;
+      $end = $i;
+      for ($j = $i; $j < count($kids); $j++) {
+        $lj = $level($kids[$j]);
+        if ($lj && !($lj === $l && $question($kids[$j]))) {
+          break;
+        }
+        $n += $lj ? 1 : 0;
+        $end = $j;
+      }
+      if ($n >= 3 && (!$best || $n > $best[2])) {
+        $best = [$i, $end, $n];
+      }
+      $i = $end;
+    }
+    if (!$best || $best[2] * 2 <= count($all[0])) {
+      return $html;
+    }
+    $open = $doc->createElement('p', '[accordion]');
+    $close = $doc->createElement('p', '[/accordion]');
+    $root->insertBefore($open, $kids[$best[0]]);
+    $kids[$best[1]]->nextSibling ? $root->insertBefore($close, $kids[$best[1]]->nextSibling) : $root->appendChild($close);
+    $out = '';
+    foreach ($root->childNodes as $c) {
+      $out .= $doc->saveHTML($c);
+    }
+    return $out;
+  }
+
+  /**
+   * Whether a table's cells hold headings (a layout table, not data).
+   */
+  public static function tableHoldsHeadings(\DOMElement $table): bool {
+    foreach (['td', 'th'] as $cell) {
+      foreach ($table->getElementsByTagName($cell) as $c) {
+        foreach (['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as $h) {
+          if ($c->getElementsByTagName($h)->length) {
+            return TRUE;
+          }
+        }
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * An image's file name, the same for every style or size of it.
+   */
+  public static function imageKey(string $src): string {
+    $path = rawurldecode((string) parse_url(html_entity_decode($src), PHP_URL_PATH));
+    $name = strtolower(basename($path));
+    // D7 resize module copies are name-WxH.ext.
+    return (string) preg_replace('/-\d+x\d+(\.\w+)$/', '$1', $name);
+  }
+
+  /**
+   * The image keys (imageKey()) of every <img> in some HTML.
+   */
+  public static function imageKeys(string $html): array {
+    preg_match_all('/<img\b[^>]*\bsrc="([^"]+)"/i', $html, $m);
+    return array_values(array_unique(array_map([self::class, 'imageKey'], $m[1])));
   }
 
   /**
@@ -2936,10 +3094,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           ];
         continue;
       }
-      if ($kind && isset($placed[$kind])) {
+      // Dec 7 second pass (pbe-yale-edu meetings): an Upcoming and a Past
+      // events list on one page are two lists, so event lists are kept apart
+      // by their period. Other kinds still come over once per page.
+      $place_key = $kind === 'event_list' ? 'event_list@' . D7Context::eventPeriod((string) $b->delta) : $kind;
+      if ($kind && isset($placed[$place_key])) {
         continue;
       }
       if ($kind) {
+        $placed[$place_key] = TRUE;
         $placed[$kind] = TRUE;
         $title = trim((string) $b->title);
         // Gap board (Michael, 2026-10-30, homepage-list-headings): a homepage
@@ -2998,8 +3161,21 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             $chunk .= ($vt !== '' ? '<h3>' . htmlspecialchars($vt, ENT_NOQUOTES) . '</h3>' : '') . '<p><iframe src="' . htmlspecialchars($v, ENT_QUOTES) . '"></iframe></p>';
           }
           // Several images (a D7 slideshow) become one Gallery (3+), not a stack.
+          // Dec 7 second pass (yalesite561 books): every image comes over (the
+          // 12-image cap dropped books), and a list whose images are all
+          // already on the page (the same books twice) adds no second gallery.
+          $page_imgs ??= self::imageKeys($html);
+          $keys = array_map(static fn($img) => self::imageKey((string) $img['src']), $items['images']);
+          $repeat = $keys && !array_diff($keys, $page_imgs);
+          if ($repeat) {
+            $this->report('D7 list of a custom type: its images are already on the page, so no second gallery: ' . ($title ?: $b->delta));
+          }
+          $page_imgs = array_merge($page_imgs, $keys);
+          if ($repeat && !$items['videos']) {
+            continue;
+          }
           $imgs = '';
-          foreach (array_slice($items['images'], 0, 12) as $img) {
+          foreach ($repeat ? [] : $items['images'] as $img) {
             $imgs .= '<img src="' . htmlspecialchars($img['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($img['alt'], ENT_QUOTES) . '" data-spike-title="' . htmlspecialchars($img['title'] ?? '', ENT_QUOTES) . '">';
           }
           $chunk .= $imgs !== '' ? "<div>$imgs</div>" : '';
@@ -3375,6 +3551,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    *   Each [position, html].
    */
   public static function cardGroups(array $out, bool $is_front = FALSE): array {
+    // Dec 7 second pass (yalesite170 homepage program boxes): homepage cards
+    // carry up to 800 characters of text (300 elsewhere), and the group is
+    // marked "long" so walk() reads its cards with the same limit.
+    $max = $is_front ? 800 : 300;
     $groups = [];
     foreach ($out as $i => $o) {
       if (!empty($o[2])) {
@@ -3392,7 +3572,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $card = FALSE;
         if ($i !== NULL && empty($out[$i][2]) && !str_contains($out[$i][1], 'data-spike-notice') && !str_contains($out[$i][1], 'data-spike-side') && !str_contains($out[$i][1], 'data-spike-band')) {
           @$doc->loadHTML('<?xml encoding="utf-8"?><div>' . $out[$i][1] . '</div>');
-          $card = (bool) self::cardPiece($doc->getElementsByTagName('div')->item(0));
+          $card = (bool) self::cardPiece($doc->getElementsByTagName('div')->item(0), $max);
         }
         if ($card) {
           $run[] = $i;
@@ -3412,13 +3592,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $all = TRUE;
       foreach ($idx as $i) {
         @$doc->loadHTML('<?xml encoding="utf-8"?><div>' . $out[$i][1] . '</div>');
-        $all = $all && self::cardPiece($doc->getElementsByTagName('div')->item(0));
+        $all = $all && self::cardPiece($doc->getElementsByTagName('div')->item(0), $max);
       }
       if (!$all) {
         continue;
       }
       $first = array_shift($idx);
-      $out[$first][1] = '<div data-spike-cards="1">' . implode('', array_map(static fn($i) => '<div>' . $out[$i][1] . '</div>', [$first, ...$idx])) . '</div>';
+      $out[$first][1] = '<div data-spike-cards="' . ($is_front ? 'long' : '1') . '">' . implode('', array_map(static fn($i) => '<div>' . $out[$i][1] . '</div>', [$first, ...$idx])) . '</div>';
       foreach ($idx as $i) {
         unset($out[$i]);
       }
@@ -4097,7 +4277,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           [$filter, $sort] = self::resourceFilterSort((string) ($part['filter'] ?? ''));
           // Section rules board (Michael, 2026-12-03, lists): in a column or
           // sidebar, the resource card or condensed list block.
-          $slot = $this->listSlot !== '' ? $this->listSlot : ($in_columns ? 'card' : '');
+          // Dec 7 second pass (Michael's hub note, yalesite218 /publications):
+          // a citation list in a column is the condensed Resource block, as it
+          // is in a one-column page (Resource View, condensed), not cards.
+          $slot = $this->listSlot !== '' ? $this->listSlot : ($in_columns ? 'condensed' : '');
           if ($slot !== '') {
             $blocks[] = $this->block("resource_$slot", 'Resource ' . ucfirst($slot), ['field_view_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort, FALSE, $slot === 'card' ? 'card' : 'condensed')]] + $heading);
             if (!empty($part['more'])) {
@@ -4148,7 +4331,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           break;
         }
         if ($slot !== '' && ($list_bundle = self::columnListBundle((string) $part['bundle'], $slot))) {
-          $blocks[] = $this->block($list_bundle, ucfirst(str_replace('_', ' ', $list_bundle)), ['field_view_params' => ['params' => self::viewParams($part['bundle'], $tid, $mode, $period, (int) ($part['limit'] ?? 0))]] + $heading);
+          $blocks[] = $this->block($list_bundle, ucfirst(str_replace('_', ' ', $list_bundle)), ['field_view_params' => ['params' => self::slotViewParams((string) $part['bundle'], (string) $tid, $slot, $period, (int) ($part['limit'] ?? 0))]] + $heading);
           if (!empty($part['more'])) {
             $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['more']['href']), 'title' => $part['more']['text']]]]);
           }
@@ -4350,6 +4533,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     self::divParagraphs($doc, $root);
     self::numberedParagraphs($doc, $root);
     self::invertedCapsHeaders($root);
+    self::mailtoShownAddress($root);
     self::mergeAdjacentLinks($root);
     self::emptyLinks($root);
     self::proseSubSup($root);
@@ -4403,7 +4587,42 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       array_push($pieces, ...self::walk($child, $dest_dir));
     }
-    return self::mergeText($pieces);
+    return self::redundantImageLinks(self::mergeText($pieces));
+  }
+
+  /**
+   * Drops a linked image's link when it adds nothing (Dec 7 leftover fix).
+   *
+   * Sample 30 (yalesite561 homepage, yalesite317 in-the-media): D7 linked an
+   * image to the same address as the text link right above or below it, or
+   * to the image file itself. Each became an extra "Learn more" link under
+   * the Image block. The link goes when it points at an image file or when
+   * the text next to the image already links to the same address; a linked
+   * image whose link is found nowhere else keeps its link.
+   */
+  public static function redundantImageLinks(array $parts): array {
+    $norm = static fn(string $h): string => rtrim(preg_replace('#^(https?:)?//(www\.)?#i', '', trim(html_entity_decode($h, ENT_QUOTES | ENT_HTML5))), '/');
+    $hrefs = static function (array $part) use ($norm): array {
+      if (($part['type'] ?? '') !== 'text' || !preg_match_all('/href="([^"]*)"/i', (string) $part['html'], $m)) {
+        return [];
+      }
+      return array_map($norm, $m[1]);
+    };
+    foreach ($parts as $i => $part) {
+      if (($part['type'] ?? '') !== 'image' || empty($part['link'])) {
+        continue;
+      }
+      $link = $norm((string) $part['link']);
+      $path = strtolower(rawurldecode((string) parse_url(html_entity_decode((string) $part['link']), PHP_URL_PATH)));
+      $image_file = (bool) preg_match('/\.(jpe?g|png|gif|webp|bmp|tiff?|svg)$/', $path);
+      $nearby = in_array($link, array_merge($hrefs($parts[$i - 1] ?? []), $hrefs($parts[$i + 1] ?? [])), TRUE);
+      if ($image_file || $nearby) {
+        $parts[$i]['link'] = '';
+        $parts[$i]['link_text'] = '';
+        self::$splitNotes[] = 'Image link dropped (' . ($image_file ? 'it pointed at the image file' : 'the text beside it already links there') . ')';
+      }
+    }
+    return $parts;
   }
 
   /**
@@ -4592,6 +4811,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($tag === 'table' && self::isLayoutTable($node)) {
       return self::tableColumns($node, $dest_dir);
     }
+    // Dec 7 second pass (yalesite801 faculty searches page): a table kept as
+    // a table but used to lay out the page (headings inside its cells) is
+    // flagged for the owner.
+    if ($tag === 'table' && self::tableHoldsHeadings($node)) {
+      self::$splitNotes[] = 'Table used for page layout (headings inside its cells) kept as a table: rebuild it as headings and text, since layout tables read badly on phones and with screen readers';
+    }
     if (in_array($tag, ['div', 'section'], TRUE) && ($cols = self::columnChildren($node))) {
       // Section rules board (Michael, 2026-12-03, side-by-side): three or
       // more boxes of the same shape are Custom Cards, not columns.
@@ -4677,8 +4902,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     // A floated image inside a paragraph: the paragraph wraps around it.
+    // Dec 7 second pass (yalesite218 /bio): not for an inline tag (a span
+    // around the image): the image passes up to the enclosing paragraph, so
+    // the whole paragraph wraps it instead of being split in two.
     $non_text = array_values(array_filter($children, static fn($c) => $c['type'] !== 'text'));
-    if (count($non_text) === 1 && $non_text[0]['type'] === 'image' && (!empty($non_text[0]['float']) || !empty($non_text[0]['small']))) {
+    if (!in_array($tag, ['span', 'a', 'strong', 'b', 'em', 'i', 'sup', 'sub', 'cite', 'code'], TRUE) && count($non_text) === 1 && $non_text[0]['type'] === 'image' && (!empty($non_text[0]['float']) || !empty($non_text[0]['small']))) {
       $inner = trim(implode('', array_map(static fn($c) => $c['html'], array_filter($children, static fn($c) => $c['type'] === 'text'))));
       $img = $non_text[0];
       return [[
@@ -5135,6 +5363,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   public static function isDateTimeText(string $text): bool {
     $t = mb_strtolower(self::trimSpace(html_entity_decode($text, ENT_QUOTES | ENT_HTML5)));
     if ($t === '' || !preg_match('/\d/', $t)) {
+      return FALSE;
+    }
+    // Dec 7 (bug review finding 5): a year, a year range or a month and year
+    // ("2024", "2025-2026", "May 2024") heads a section of a publications or
+    // archive page, so it stays a heading. Only text with a clock time or a
+    // day of the month (the ruling's "March 3, 2026") is demoted.
+    $time = preg_match('/\d\s*(?:a\.?m\.?|p\.?m\.?)(?![a-z])|\d:\d\d|\b(?:noon|midnight)\b/u', $t);
+    // An academic year ("2025-26") is a year range, not a day.
+    $day = preg_match('/(?<!\d)\d{1,2}(?!\d)/u', preg_replace('/\d{4}\s*[-\x{2013}\x{2014}\/]\s*\d{2}(?!\d)/u', '', $t));
+    if (!$time && !$day) {
       return FALSE;
     }
     $words = '(?:a\.?m\.?|p\.?m\.?|noon|midnight|to|through|and|from|at|'
@@ -5878,6 +6116,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * View params for a list in a sidebar or column (card or condensed block).
+   *
+   * Dec 7 (bug review finding 3): the params' view_mode is what YaleSites
+   * renders, so it has to match the block (the slot), not the list's own
+   * mode, which was usually empty and so became list_item.
+   */
+  public static function slotViewParams(string $kind, string $filter, string $slot, string $period = '', int $limit = 0): string {
+    return self::viewParams($kind, $filter, $slot, $period, $limit);
+  }
+
+  /**
    * View block (views_basic) params for a D7 list: post_list or event_list.
    */
   public static function viewParams(string $kind, string $filter = '', string $mode = '', string $period = '', int $limit = 0): string {
@@ -6377,6 +6626,30 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
 
   /**
+   * A mailto link shows the address its words show (Dec 7 leftover fix).
+   *
+   * Sample 30 (yalesite283 /about/director-and-assistant-director): D7 stored
+   * <a href="mailto:richard.prum@yale.edu">ty.kamp@yale.edu</a>. D7's email
+   * filter wrapped the shown address in its own mailto link, which is the one
+   * a visitor clicked, so D7 sent mail to the shown address. Without that
+   * filter the stale href won. When a mailto link's words are exactly one
+   * email address, the href follows the words.
+   */
+  public static function mailtoShownAddress(\DOMElement $root): void {
+    foreach (iterator_to_array($root->getElementsByTagName('a')) as $a) {
+      $href = trim(html_entity_decode((string) $a->getAttribute('href'), ENT_QUOTES | ENT_HTML5));
+      $shown = self::trimSpace(preg_replace('/[\s\x{a0}]+/u', ' ', $a->textContent));
+      if (!preg_match('/^mailto:\s*([^?]*)(\?.*)?$/i', $href, $m) || !preg_match('/^[\w.+\'-]+@[\w-]+(\.[\w-]+)+$/u', $shown)) {
+        continue;
+      }
+      if (strcasecmp(trim(rawurldecode($m[1])), $shown) !== 0) {
+        $a->setAttribute('href', 'mailto:' . $shown . ($m[2] ?? ''));
+        self::$splitNotes[] = "Email link pointed at another address than it showed; it now goes to $shown";
+      }
+    }
+  }
+
+  /**
    * Sample-30 fix (Dec 6, yalesite956): adjacent links to the same URL merge.
    *
    * D7 editors left "U", "C" and " Berkeley CDIPS" as three links to one
@@ -6386,6 +6659,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     foreach (iterator_to_array($root->getElementsByTagName('a')) as $a) {
       if (!$a->parentNode || !$a->hasAttribute('href')) {
         continue;
+      }
+      // Dec 7 second pass (yalesite801 /resources/teaching): "<a>t</a>
+      // <span><a>o be ...</a></span>", one link split at a span edge, drew an
+      // external-link icon after the "t". The first part moves into the span
+      // so the two merge below.
+      $next = $a->nextSibling;
+      if ($next instanceof \DOMElement && strtolower($next->tagName) === 'span' && ($inner = $next->firstChild) instanceof \DOMElement
+        && strtolower($inner->tagName) === 'a' && $inner->getAttribute('href') === $a->getAttribute('href')) {
+        $next->insertBefore($a, $inner);
       }
       while (($next = $a->nextSibling) instanceof \DOMElement && strtolower($next->tagName) === 'a'
         && $next->getAttribute('href') === $a->getAttribute('href')) {
@@ -6716,7 +6998,26 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * Ys_core's getUrlType() shows the download icon for URLs ending in a
    * document extension, so the link has to be the file URL, not /media/N.
    */
-  public static function documentHref(string $href, string $dest_dir): string {
+  public static function documentHref(string $href, string $dest_dir, ?string $own_host = NULL): string {
+    // Dec 7 leftover fix (yalesite313 Yale Chemical Hygiene Plan): a document
+    // on another site (ehs.yale.edu/sites/default/files/...) is not one of
+    // this site's files. It used to be pointed at a local copy that never
+    // existed, and then the link was removed as dead.
+    $host = preg_replace('/^www\./', '', strtolower((string) parse_url(trim($href), PHP_URL_HOST)));
+    if ($host !== '') {
+      if ($own_host === NULL) {
+        try {
+          $own_host = \Drupal::hasContainer() ? (string) \Drupal::state()->get('ys_migrate_spike.host', '') : '';
+        }
+        catch (\Throwable) {
+          $own_host = '';
+        }
+      }
+      $own = preg_replace('/^www\./', '', strtolower(trim($own_host)));
+      if ($own !== '' && $host !== $own) {
+        return $href;
+      }
+    }
     if (preg_match('#^(?:https?://[^/]+)?/sites/default/files/(?!' . preg_quote($dest_dir, '#') . '/)(.+\.(?:' . self::DOC_EXT . '))$#i', $href, $m)) {
       return '/sites/default/files/' . $dest_dir . '/' . $m[1];
     }

@@ -19,8 +19,12 @@ final class D7Context {
 
   /**
    * The D7 regions that hold sidebar blocks in the Yale themes.
+   *
+   * Dec 7 (pbe-yale-edu): some sites run a theme whose sidebars are
+   * sidebar_left / sidebar_right (adminimal). Their homepage contact box sat
+   * in sidebar_right and was never read, so it went missing.
    */
-  public const SIDEBAR_REGIONS = ['sidebar_first', 'sidebar_second'];
+  public const SIDEBAR_REGIONS = ['sidebar_first', 'sidebar_second', 'sidebar_left', 'sidebar_right'];
 
   /**
    * Regions shown above the body, in the Yale themes.
@@ -30,7 +34,7 @@ final class D7Context {
   /**
    * Regions shown below the body, in the Yale themes.
    */
-  public const BELOW_REGIONS = ['postscript_first', 'postscript_second', 'postscript_third', 'postscript_fourth'];
+  public const BELOW_REGIONS = ['postscript_first', 'postscript_second', 'postscript_third', 'postscript_fourth', 'content_after'];
 
   /**
    * The D7 source database.
@@ -590,13 +594,20 @@ final class D7Context {
    * @return array
    *   ['label' => field label, 'files' => [['uri', 'description']]], or [].
    */
-  public static function attachments(int $nid, string $type = 'page'): array {
+  public static function attachments(int $nid, string $type = 'page', bool $own_field = FALSE): array {
     $db = self::db();
     [$field, $bundle] = ['field_file_attachments', 'page'];
+    // Dec 7 second pass: events and posts ($own_field) use their own type's
+    // file field, never the page field.
+    if ($own_field && $type !== 'page') {
+      $bundle = $type;
+      $field = (string) $db->query("SELECT i.field_name FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+        WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0 AND c.type = 'file' ORDER BY i.id LIMIT 1", [':b' => $type])->fetchField();
+    }
     // Ask-once-then-rule (2026-10-27): a page-like type (eeb's
     // academics_page "File Uploads") lists its file field's files the same
     // way. Other nodes (homepage types) keep the page field as before.
-    if ($type !== 'page' && in_array($type, TypeMap::pageTypes((array) \Drupal::state()->get('ys_migrate_spike.type_map', [])), TRUE)) {
+    elseif ($type !== 'page' && in_array($type, TypeMap::pageTypes((array) \Drupal::state()->get('ys_migrate_spike.type_map', [])), TRUE)) {
       $bundle = $type;
       $field = (string) $db->query("SELECT i.field_name FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
         WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0 AND c.type = 'file' ORDER BY i.id LIMIT 1", [':b' => $type])->fetchField();
@@ -700,7 +711,9 @@ final class D7Context {
    */
   public static function sidebarSide(string $region, ?array $sides = NULL): string {
     $sides ??= (array) \Drupal::state()->get('ys_migrate_spike.sidebar_sides', []);
-    return ($sides[$region] ?? 'right') === 'left' ? 'left' : 'right';
+    // A region named for its side (sidebar_left) is on that side when the
+    // probe didn't see it.
+    return ($sides[$region] ?? ($region === 'sidebar_left' ? 'left' : 'right')) === 'left' ? 'left' : 'right';
   }
 
   /**
@@ -1005,11 +1018,52 @@ final class D7Context {
     }
     $links = [];
     foreach ($rows as $r) {
+      // Dec 7 second pass (Michael, yalesite170 /people): no Home link in
+      // any migrated menu; the site title links home.
+      if (self::isFrontPath((string) $r->link_path)) {
+        continue;
+      }
       $alias = $db->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => $r->link_path])->fetchField();
       $href = preg_match('#^(https?:|mailto:)#', $r->link_path) ? $r->link_path : '/' . ($alias ?: ($r->link_path === '<front>' ? '' : $r->link_path));
       $links[] = ['title' => $r->link_title, 'href' => $href];
     }
     return ['title' => $title, 'links' => $links, 'root_mlid' => $root_mlid ?? NULL];
+  }
+
+  /**
+   * The D7 paths that are the front page: <front>, '', home, the front node
+   * path and its aliases (Dec 7 second pass, Michael: no Home menu links).
+   *
+   * @return string[]
+   *   Paths without a leading slash.
+   */
+  public static function frontPaths(): array {
+    static $paths = NULL;
+    if ($paths !== NULL) {
+      return $paths;
+    }
+    $paths = ['<front>', '', 'home', 'node'];
+    try {
+      $front = trim((string) self::variable('site_frontpage'), '/');
+      if ($front !== '') {
+        $paths[] = $front;
+        array_push($paths, ...self::db()->query('SELECT alias FROM {url_alias} WHERE source = :s', [':s' => $front])->fetchCol());
+      }
+    }
+    catch (\Throwable) {
+    }
+    return $paths = array_values(array_unique(array_map('strtolower', $paths)));
+  }
+
+  /**
+   * Whether a D7 menu link path (or a URL on no host) is the front page.
+   */
+  public static function isFrontPath(string $path, ?array $front = NULL): bool {
+    $path = strtolower(trim(preg_replace('#[?\#].*$#', '', $path)));
+    if (preg_match('#^(https?:)?//#', $path)) {
+      return FALSE;
+    }
+    return in_array(trim($path, '/'), $front ?? self::frontPaths(), TRUE);
   }
 
   /**
@@ -1771,7 +1825,7 @@ final class D7Context {
     $titles = [];
     foreach ($rows ?: [$el] as $row) {
       $title = $rows ? self::rowTitle($row) : '';
-      preg_match_all('#(?:youtube\.com/(?:embed/|watch\?v=)|youtu\.be/)([\w-]{11})|vimeo\.com/(?:video/)?(\d+)#', $doc->saveHTML($row), $m, PREG_SET_ORDER);
+      preg_match_all('#(?:youtube\.com/(?:embed/|watch\?v=)|youtu\.be/)([\w-]{11})|vimeo\.com/(?:video/)?(\d+)#', self::playerUrls($row), $m, PREG_SET_ORDER);
       foreach ($m as $hit) {
         $url = !empty($hit[1]) ? "https://www.youtube.com/watch?v={$hit[1]}" : "https://vimeo.com/{$hit[2]}";
         if (!in_array($url, $videos, TRUE)) {
@@ -1793,6 +1847,29 @@ final class D7Context {
       }
     }
     return ['videos' => $videos, 'images' => $images, 'titles' => $titles];
+  }
+
+  /**
+   * The video addresses a list row plays, one per line.
+   *
+   * Dec 7 second pass (yalesite561 books): a YouTube link in a book's
+   * write-up made the row a video. Only embedded players (iframe, video,
+   * embed, object) count, and a thumbnail image linked to a video (a video
+   * field's teaser); a text link in the prose does not.
+   */
+  public static function playerUrls(\DOMElement $row): string {
+    $urls = [];
+    foreach (['iframe' => 'src', 'embed' => 'src', 'source' => 'src', 'video' => 'src', 'object' => 'data'] as $tag => $attr) {
+      foreach ($row->getElementsByTagName($tag) as $el) {
+        $urls[] = (string) $el->getAttribute($attr);
+      }
+    }
+    foreach ($row->getElementsByTagName('a') as $a) {
+      if ($a->getElementsByTagName('img')->length && trim($a->textContent) === '') {
+        $urls[] = (string) $a->getAttribute('href');
+      }
+    }
+    return implode("\n", $urls);
   }
 
   /**
