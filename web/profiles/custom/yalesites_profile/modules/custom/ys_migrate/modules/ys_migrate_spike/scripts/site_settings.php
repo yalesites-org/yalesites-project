@@ -111,15 +111,29 @@ if ($phase === 'pre') {
   $files_path = trim((string) ($extra[2] ?? 'sites/default/files'), '/');
   $used = ['fids' => [], 'uris' => []];
   if ($d7->schema()->tableExists('file_usage')) {
-    $used['fids'] = array_map('strval', $d7->query("SELECT DISTINCT fid FROM {file_usage} WHERE type = 'node'")->fetchCol());
+    // Dec 7 (bug review finding 2): every entity type, not only nodes (a file
+    // field inside a field collection or paragraph is used by that item).
+    $used['fids'] = array_map('strval', $d7->query("SELECT DISTINCT fid FROM {file_usage}")->fetchCol());
   }
   $text_tables = $d7->query("SELECT field_name FROM {field_config} WHERE type IN ('text_long', 'text_with_summary', 'text') AND deleted = 0")->fetchCol();
   foreach ($text_tables as $f) {
     if (!preg_match('/^[a-z0-9_]+$/', $f) || !$d7->schema()->tableExists("field_data_$f") || !$d7->schema()->fieldExists("field_data_$f", "{$f}_value")) {
       continue;
     }
-    foreach ($d7->query("SELECT {$f}_value FROM {field_data_$f} WHERE entity_type IN ('node', 'bean', 'fieldable_panels_pane') AND ({$f}_value LIKE '%files/%' OR {$f}_value LIKE '%public://%')")->fetchCol() as $html) {
+    // Dec 7 (bug review finding 2): text in any entity (field collections and
+    // paragraphs are rendered into page bodies), not only nodes and blocks.
+    foreach ($d7->query("SELECT {$f}_value FROM {field_data_$f} WHERE {$f}_value LIKE '%files/%' OR {$f}_value LIKE '%public://%'")->fetchCol() as $html) {
       array_push($used['uris'], ...DocumentUsed::linkedUris((string) $html, $files_path));
+    }
+  }
+  // Dec 7 (bug review finding 2): D7 link fields that hold a file URL.
+  foreach ($d7->query("SELECT field_name FROM {field_config} WHERE type = 'link_field' AND deleted = 0")->fetchCol() as $f) {
+    if (!preg_match('/^[a-z0-9_]+$/', $f) || !$d7->schema()->tableExists("field_data_$f") || !$d7->schema()->fieldExists("field_data_$f", "{$f}_url")) {
+      continue;
+    }
+    foreach ($d7->query("SELECT {$f}_url FROM {field_data_$f} WHERE {$f}_url LIKE '%files/%' OR {$f}_url LIKE '%public://%'")->fetchCol() as $url) {
+      $url = (string) $url;
+      array_push($used['uris'], ...DocumentUsed::linkedUris(preg_match('#^(https?:)?//#i', $url) ? $url : '/' . ltrim($url, '/'), $files_path));
     }
   }
   if ($d7->schema()->tableExists('block_custom')) {
@@ -559,7 +573,10 @@ if ($phase === 'post') {
     if (!empty($page['unpublish'])) {
       $node->set('status', 0);
       if ($node->hasField('moderation_state')) {
-        $node->set('moderation_state', 'draft');
+        // Dec 7 (bug review finding 1): Draft is not a default revision, so
+        // the published revision stayed live. "archived" (Unpublished in the
+        // editorial workflow, Archived in events) is, so the node is status 0.
+        $node->set('moderation_state', 'archived');
       }
       $node->save();
       $out['set']["unpublished:node/$nid"] = ['value' => TRUE, 'why' => "D7 /{$page['path']} is behind a page password"];
@@ -596,7 +613,10 @@ if ($phase === 'post') {
       $path = (string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$d7_nid"])->fetchField() ?: "node/$d7_nid";
       $node->set('status', 0);
       if ($node->hasField('moderation_state')) {
-        $node->set('moderation_state', 'draft');
+        // Dec 7 (bug review finding 1): Draft is not a default revision, so
+        // the published revision stayed live. "archived" (Unpublished in the
+        // editorial workflow, Archived in events) is, so the node is status 0.
+        $node->set('moderation_state', 'archived');
       }
       if ($node->hasField('field_login_required')) {
         $node->set('field_login_required', 0);
@@ -708,7 +728,11 @@ if ($phase === 'post') {
       $front_set = TRUE;
     }
     else {
-      $out['notes'][] = "D7 front page node/$d7_front was not migrated (unpublished or an unmigrated type).";
+      // Dec 7 second pass (yalesite801): name a Panels homepage plainly.
+      $front_type = (string) $d7->query('SELECT type FROM {node} WHERE nid = :n', [':n' => (int) $d7_front])->fetchField();
+      $out['notes'][] = in_array($front_type, ['panel', 'panel_node', 'panels'], TRUE)
+        ? "D7 homepage is a Panels page, not migrated: build the homepage by hand (node/$d7_front)."
+        : "D7 front page node/$d7_front was not migrated (unpublished or an unmigrated type).";
     }
   }
   // Round 6 (commonplace): when that node didn't come over, the page D7's /
@@ -750,6 +774,20 @@ if ($phase === 'post') {
     $home->save();
     $set('system.site', 'page.front', '/node/' . $home->id(), 'D7 front page "node": the newest content, as a View block');
     $out['notes'][] = 'D7 front page was its default list of newest content: the YaleSites homepage is a new page with a View block of posts.';
+    $front_set = TRUE;
+  }
+  // Dec 7 second pass (yalesite801, a Panels homepage): with no front page
+  // set, YaleSites' / would be the default /node listing. An empty homepage
+  // page (the site's name, no content invented) is the front page instead,
+  // and the note above asks for it to be built by hand.
+  if (!$front_set) {
+    $home = \Drupal::entityTypeManager()->getStorage('node')->create(['type' => 'page', 'title' => (string) ($var('site_name') ?: 'Home'), 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
+    $home->set('layout_builder__layout', [
+      new Section('layout_onecol', ['label' => 'Content Section'], [], ['layout_builder_lock' => ['lock' => []]]),
+    ]);
+    $home->save();
+    $set('system.site', 'page.front', '/node/' . $home->id(), 'No D7 homepage came over: an empty homepage page to build by hand');
+    $out['notes'][] = 'No D7 homepage came over: the YaleSites homepage is a new empty page; build it by hand.';
   }
 
   // --- Header: YaleSites' basic nav shows two levels, mega adds a third.
@@ -1263,6 +1301,26 @@ if ($phase === 'post') {
       }
     }
   }
+  // Dec 7 second pass (Michael, yalesite170: "remove + add more aggressive
+  // rule"): a Home link in the main menu goes even when it has children;
+  // its children move up to its place. (SpikeMenuLink already skips a
+  // childless one.)
+  $front_uris = ['internal:/', 'base:/', 'route:<front>', 'internal:/home'];
+  if (preg_match('#^/node/(\d+)$#', (string) \Drupal::config('system.site')->get('page.front'), $fm)) {
+    $front_uris[] = 'entity:node/' . $fm[1];
+    $front_uris[] = 'internal:/node/' . $fm[1];
+  }
+  $menu_links = \Drupal::entityTypeManager()->getStorage('menu_link_content');
+  foreach ($menu_links->loadByProperties(['menu_name' => 'main']) as $link) {
+    if (!in_array((string) $link->get('link')->uri, $front_uris, TRUE)) {
+      continue;
+    }
+    foreach ($menu_links->loadByProperties(['menu_name' => 'main', 'parent' => 'menu_link_content:' . $link->uuid()]) as $child) {
+      $child->set('parent', (string) $link->get('parent')->value)->save();
+    }
+    $out['notes'][] = "Main menu \"{$link->label()}\" link to the homepage removed (the site title links home); its sub-links moved up a level.";
+    $link->delete();
+  }
   $course_links = [];
   // d7-hotlinks-never-ship (batch-3 calls board, 2026-11-02): a main menu
   // link written as an absolute URL to the D7 domain (Forscher's
@@ -1332,6 +1390,17 @@ if ($phase === 'post') {
       && D7Context::listBlockFor(basename($path))) {
       $row = (object) ['name' => basename($path), 'base_table' => 'node', 'id' => 'page', 'display_options' => ''];
       $out['notes'][] = "Menu link \"{$link->label()}\" points at /$path, a D7 view defined in code (no views_display row): treated as a " . basename($path) . " list.";
+    }
+    // Dec 7 second pass (Michael, yalesite170 /people/faculty "faculty page
+    // is missing?"): the Yale template's people directory (/people,
+    // /people/faculty) is a view defined in code. When D7's router has that
+    // path (or people/%) and the site has people, it's a profiles list.
+    if (!$row && preg_match('#^(people|directory|faculty|staff)(/[a-z0-9_-]+)?$#', $path)
+      && $d7->schema()->tableExists('menu_router')
+      && $d7->query('SELECT 1 FROM {menu_router} WHERE path IN (:p[])', [':p[]' => [$path, dirname($path) . '/%']])->fetchField()
+      && !$d7->query('SELECT 1 FROM {url_alias} WHERE alias = :a', [':a' => $path])->fetchField()) {
+      $row = (object) ['name' => 'people', 'base_table' => 'users', 'id' => 'page', 'display_options' => ''];
+      $out['notes'][] = "Menu link \"{$link->label()}\" points at /$path, the D7 people directory (a view defined in code): it became a profiles list page.";
     }
     if (!$row) {
       $out['notes'][] = "Menu link \"{$link->label()}\" points at /$path: no D7 node, alias or Views page there, so no page made.";
