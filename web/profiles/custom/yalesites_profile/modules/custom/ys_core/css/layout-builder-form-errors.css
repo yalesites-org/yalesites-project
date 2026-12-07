@@ -46,5 +46,5 @@
 .glb-messages--error .glb-list a:active {
   color: inherit !important;
   overflow-wrap: anywhere;
-  text-decoration: underline;
+  text-decoration: underline !important;
 }
