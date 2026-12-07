@@ -71,3 +71,8 @@ services:
     arguments: ['@entity_type.manager', '@database', '@inline_block.usage', '@plugin.manager.layout_builder.section_storage']
     tags:
       - { name: event_subscriber }
+  # Restores the "Add reusable block" title on core's /block/add route.
+  ys_layouts.block_add_route_subscriber:
+    class: Drupal\ys_layouts\Routing\BlockAddRouteSubscriber
+    tags:
+      - { name: event_subscriber }

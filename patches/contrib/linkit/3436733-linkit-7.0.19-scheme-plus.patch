@@ -1,0 +1,11 @@
+--- a/src/Utility/LinkitHelper.php
++++ b/src/Utility/LinkitHelper.php
+@@ -119,7 +119,7 @@
+     $scheme = parse_url($input, PHP_URL_SCHEME);
+     // Check if the input already contains a scheme.
+     if (!empty($scheme)) {
+-      return urldecode($input);
++      return rawurldecode($input);
+     }
+ 
+     return "internal:" . urldecode($input);
