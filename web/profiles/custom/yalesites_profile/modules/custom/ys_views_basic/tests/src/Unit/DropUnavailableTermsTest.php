@@ -59,4 +59,21 @@ class DropUnavailableTermsTest extends UnitTestCase {
     $this->assertSame(['b' => ['9']], ViewsBasicManager::dropUnavailableTerms(['b' => ['9']], $allowed));
   }
 
+  /**
+   * A value that is no existing term stays, so Views shows the empty state.
+   *
+   * Existing terms the listing does not offer are still dropped (#2102).
+   *
+   * @covers ::dropUnavailableTerms
+   */
+  public function testMissingTermsStayWhenExistenceIsKnown(): void {
+    $exists = static fn (string $value): bool => in_array($value, ['361', '5'], TRUE);
+    $allowed = ['a' => [5]];
+    $this->assertSame(['a' => ['5', '999999']], ViewsBasicManager::dropUnavailableTerms(['a' => ['361', '5', '999999']], $allowed, $exists));
+    $this->assertSame(['a' => ['abc']], ViewsBasicManager::dropUnavailableTerms(['a' => ['abc']], $allowed, $exists));
+    $this->assertSame(['a' => ['-1']], ViewsBasicManager::dropUnavailableTerms(['a' => '-1'], $allowed, $exists));
+    // All is not a term, so it is still dropped.
+    $this->assertSame(['a' => []], ViewsBasicManager::dropUnavailableTerms(['a' => ['All']], $allowed, $exists));
+  }
+
 }

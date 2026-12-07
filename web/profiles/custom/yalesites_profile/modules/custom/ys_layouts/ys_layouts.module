@@ -727,6 +727,7 @@ function ys_layouts_library_info_alter(array &$libraries, $extension) {
   if ($extension === 'gin_lb' && isset($libraries['gin_lb'])) {
     $libraries['gin_lb']['dependencies'][] = 'ys_layouts/gin_lb_color_scheme';
     $libraries['gin_lb']['dependencies'][] = 'ys_layouts/off_canvas_resize_handle';
+    $libraries['gin_lb']['dependencies'][] = 'ys_layouts/lb_move_focus';
   }
 }
 

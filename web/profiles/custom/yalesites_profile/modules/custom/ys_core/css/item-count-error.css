@@ -1,0 +1,10 @@
+/*
+ * The item count error is placed on a marker above the items (see
+ * ItemCountErrorPlacement). Gin Layout Builder styles its inline error in body
+ * text color inside the dialog, so show it in the error color like the rest of
+ * the admin UI.
+ */
+[class*="ys-item-count-message"] .form-item__error-message,
+[class*="ys-item-count-message"] .glb-form-item--error-message {
+  color: var(--gin-color-danger, #cc3d3d);
+}

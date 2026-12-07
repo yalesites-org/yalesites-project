@@ -8,3 +8,8 @@ services:
       - '@stream_wrapper_manager'
       - '@cache_tags.invalidator'
       - '@module_handler'
+
+  ys_file_management.security_rename_notice:
+    class: Drupal\ys_file_management\EventSubscriber\SecurityRenameNoticeSubscriber
+    tags:
+      - { name: event_subscriber }

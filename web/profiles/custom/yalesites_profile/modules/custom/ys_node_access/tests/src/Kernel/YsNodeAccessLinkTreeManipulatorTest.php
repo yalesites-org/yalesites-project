@@ -126,7 +126,7 @@ class YsNodeAccessLinkTreeManipulatorTest extends YsKernelTestBase {
     ]);
     $menu_link_entity->save();
 
-    $instance = MenuLinkMock::create([
+    $instance = MenuLinkMock::createMock([
       'id' => 'menu_link_content:' . $menu_link_entity->uuid(),
       'route_name' => 'entity.node.canonical',
       'route_parameters' => ['node' => $node->id()],
