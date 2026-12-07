@@ -1,0 +1,32 @@
+{#
+/**
+ * @file
+ * Override of Gin's views-view-field--status.html.twig.
+ *
+ * Gin 5.0.16 calls entity.hasTranslation(row.node_field_data_langcode) with no
+ * check. On views that are not node views (media, files, people) that value is
+ * null, which PHP 8.5 reports as "Using null as an array offset is deprecated".
+ * This copy only looks up the translation when the row has a langcode.
+ *
+ * Remove this override once Gin ships the guard upstream.
+ *
+ * Available variables:
+ * - view: The view that the field belongs to.
+ * - field: The field handler that can process the input.
+ * - row: The raw result of the database query that generated this field.
+ * - output: The processed output that will normally be used.
+ *
+ * @see template_preprocess_views_view_field()
+ */
+#}
+{% set entity = row._entity %}
+{% set langcode = row.node_field_data_langcode %}
+{% if langcode and entity.hasTranslation(langcode) %}
+  {% set entity = entity.getTranslation(langcode) %}
+{% endif %}
+
+{% if entity.isPublished() %}
+  <span class="marker marker--published">{{ output -}}</span>
+{% else %}
+  <span class="marker">{{ output -}}</span>
+{% endif %}

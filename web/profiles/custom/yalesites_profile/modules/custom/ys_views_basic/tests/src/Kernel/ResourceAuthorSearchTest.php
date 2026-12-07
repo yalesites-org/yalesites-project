@@ -42,6 +42,7 @@ class ResourceAuthorSearchTest extends YsKernelTestBase {
     'taxonomy',
     'double_field',
     'views',
+    'better_exposed_filters',
     'ys_views_basic',
   ];
 
