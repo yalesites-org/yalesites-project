@@ -175,6 +175,65 @@ input.form-element:not([type="checkbox"]):not([type="radio"]):not([type="file"])
   white-space: nowrap;
 }
 
+// Linkit's link widget (the Event Website field) gives its URL and link text
+// items `min-width: 20em` (320px). Inside the form card on a phone, or at 400%
+// zoom, that is wider than the card and the whole form scrolls sideways
+// (WCAG 1.4.10 Reflow). Cap the minimum at the width of the row.
+.linkit-widget-container .fieldset__wrapper > .form-item--linkit-widget-uri,
+.linkit-widget-container .fieldset__wrapper > .form-item--linkit-widget-title {
+  min-width: min(20em, 100%);
+}
+
+// Visually hidden text (in the Event date row, the Linkit widget and the tab list) is
+// clipped and absolutely positioned but keeps a full-width box, which still
+// counts toward the page's scroll width. Shrink the box; screen readers still
+// read it.
+.field--name-field-event-date .visually-hidden:not(.skip-link),
+.linkit-widget-container .visually-hidden:not(.skip-link),
+.horizontal-tabs-list.visually-hidden {
+  width: 1px;
+  max-width: 100%;
+}
+
+// Edit-form button bar (Create New Draft, Publish, Unpublish, sidebar toggle).
+// The bar is a wrapping flex row, but as a flex item it will not shrink below
+// its content, so at 320px it ran past the edge and the page scrolled sideways
+// (WCAG 1.4.10 Reflow). Let it shrink to the header so the buttons wrap.
+.region-sticky__items__inner > .gin-sticky-form-actions {
+  min-width: 0;
+  max-width: 100%;
+}
+
+// Event date rows (Smart Date). The multi-value table sizes itself to the
+// widest unbreakable content in its row, and a native date input will not
+// shrink, so below a phone's width the table ran past the form card and the
+// whole page scrolled sideways (WCAG 1.4.10 Reflow). Let the row flow in the
+// card's width instead of in table cells.
+@media (max-width: 480px) {
+  .field--name-field-event-date table.field-multiple-table {
+    &,
+    tbody {
+      display: block;
+    }
+
+    tr.draggable {
+      display: flex;
+      align-items: flex-start;
+    }
+
+    td.has-multiple-fields-remove-button {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+
+    // The column core 11.4 reserves for its own Remove button, now empty.
+    td:empty,
+    th:empty {
+      display: none;
+    }
+  }
+}
+
 // Linkit URI fields use `.form-linkit-autocomplete` only (not `.form-autocomplete`).
 // Extra specificity (element + two classes / attribute) beats Gin defaults without !important.
 input.form-element.form-linkit-autocomplete,
