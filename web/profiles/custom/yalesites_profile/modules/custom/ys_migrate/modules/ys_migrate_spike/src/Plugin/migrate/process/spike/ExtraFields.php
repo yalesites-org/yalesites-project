@@ -48,7 +48,7 @@ class ExtraFields extends ProcessPluginBase {
     }
     // Hub feedback (2026-10-27): person nodes become profiles too.
     $profile = $entity === 'user' || !empty($this->configuration['profile']);
-    $out = ['top' => '', 'bottom' => '', 'tags' => []];
+    $out = ['top' => '', 'bottom' => '', 'tags' => [], 'category' => []];
     // Courses ruling (2026-10-25): on pages, only the D7 types mapped to
     // pages get their extra fields (a course's term, instructor, times);
     // D7 basic pages and homepage nodes keep their own handling.
@@ -59,7 +59,7 @@ class ExtraFields extends ProcessPluginBase {
       && !in_array((string) $type, TypeMap::pageTypes((array) \Drupal::state()->get('ys_migrate_spike.type_map', [])), TRUE);
     try {
       $db = D7Context::db();
-      $instances = $db->query("SELECT i.field_name, i.data, c.type, c.data cdata FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+      $instances = $db->query("SELECT i.field_name, i.data, c.type, c.data cdata, c.cardinality FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
         WHERE i.entity_type = :e AND i.bundle = :b AND i.deleted = 0", [':e' => $entity, ':b' => (string) $type])->fetchAll();
     }
     catch (\Exception) {
@@ -80,7 +80,10 @@ class ExtraFields extends ProcessPluginBase {
       if (in_array($i->field_name, $skip, TRUE) || !FieldShown::shown($data)) {
         continue;
       }
-      if (in_array($i->type, ['field_collection', 'paragraphs'], TRUE) ? !$page_mode : ($collections_only || (!in_array($i->type, ['taxonomy_term_reference', 'entityreference'], TRUE) && !in_array($i->type, self::TEXT_TYPES, TRUE)))) {
+      // Rule gaps (Michael, 2026-12-03, terms): every migrated node keeps its
+      // D7 terms as real terms, pages included.
+      $term_field = $i->type === 'taxonomy_term_reference' && !$profile;
+      if (!$term_field && (in_array($i->type, ['field_collection', 'paragraphs'], TRUE) ? !$page_mode : ($collections_only || (!in_array($i->type, ['taxonomy_term_reference', 'entityreference'], TRUE) && !in_array($i->type, self::TEXT_TYPES, TRUE))))) {
         continue;
       }
       $fields[] = [
@@ -91,6 +94,8 @@ class ExtraFields extends ProcessPluginBase {
         'entity' => $entity,
         'allowed' => (@unserialize((string) $i->cdata, ['allowed_classes' => FALSE]) ?: [])['settings']['allowed_values'] ?? [],
         'link_pages' => $page_mode,
+        'cardinality' => (int) ($i->cardinality ?? -1),
+        'widget' => (string) ($data['widget']['type'] ?? ''),
       ];
     }
     usort($fields, static fn($a, $b) => $a['weight'] <=> $b['weight']);
@@ -144,9 +149,18 @@ class ExtraFields extends ProcessPluginBase {
       if ($f['type'] === 'taxonomy_term_reference') {
         // An author kept as a term (environment-review's authorslug) is the
         // byline, not a topic.
-        // A page has no tags: its terms are lines like the rest.
-        if (!$profile && empty($this->configuration['page_types_only']) && !self::isByline($f)) {
-          array_push($out['tags'], ...$values);
+        // Rule gaps (Michael, 2026-12-03, terms): pages keep their terms as
+        // terms too (no more "Label: term" lines), each vocabulary to Tags or
+        // Category (termTarget()).
+        if (!$profile && !self::isByline($f)) {
+          [$vocab, $vocab_label, $count] = self::vocabulary($f['name']);
+          $target = self::termTarget($f['cardinality'], $count, $f['widget']);
+          array_push($out[$target], ...$values);
+          $seen = (array) \Drupal::state()->get('ys_migrate_spike.vocab_targets', []);
+          if ($vocab !== '' && !isset($seen[$vocab])) {
+            $seen[$vocab] = ['label' => $vocab_label, 'target' => $target];
+            \Drupal::state()->set('ys_migrate_spike.vocab_targets', $seen);
+          }
           continue;
         }
         $values = array_map(static fn($v) => htmlspecialchars($v, ENT_NOQUOTES), $values);
@@ -167,7 +181,39 @@ class ExtraFields extends ProcessPluginBase {
       }
     }
     $out['tags'] = array_values(array_unique($out['tags']));
+    $out['category'] = array_values(array_unique($out['category']));
     return $out;
+  }
+
+  /**
+   * Tags or Category for a D7 vocabulary's terms.
+   *
+   * Rule gaps (Michael, 2026-12-03, terms): a single-select or small (15
+   * terms or fewer) vocabulary that isn't free tagging reads like a section
+   * or type, so Category; free tagging or a larger one is Tags. Unsure is
+   * Tags.
+   */
+  public static function termTarget(int $cardinality, int $term_count, string $widget): string {
+    if ($widget === 'taxonomy_autocomplete' || $term_count <= 0) {
+      return 'tags';
+    }
+    return $cardinality === 1 || $term_count <= 15 ? 'category' : 'tags';
+  }
+
+  /**
+   * A D7 term field's vocabulary: [machine name, label, term count].
+   */
+  private static function vocabulary(string $field): array {
+    static $cache = [];
+    if (isset($cache[$field])) {
+      return $cache[$field];
+    }
+    $db = D7Context::db();
+    $data = @unserialize((string) $db->query('SELECT data FROM {field_config} WHERE field_name = :f', [':f' => $field])->fetchField(), ['allowed_classes' => FALSE]) ?: [];
+    $machine = (string) ($data['settings']['allowed_values'][0]['vocabulary'] ?? '');
+    $row = $machine !== '' ? $db->query('SELECT vid, name FROM {taxonomy_vocabulary} WHERE machine_name = :m', [':m' => $machine])->fetchAssoc() : NULL;
+    $count = $row ? (int) $db->query('SELECT COUNT(*) FROM {taxonomy_term_data} WHERE vid = :v', [':v' => $row['vid']])->fetchField() : 0;
+    return $cache[$field] = [$machine, (string) ($row['name'] ?? $machine), $count];
   }
 
   /**
@@ -240,6 +286,7 @@ class ExtraFields extends ProcessPluginBase {
   /**
    * The field's shown values on the node: plain text, a link, or term names.
    */
+
   /**
    * A node's items of a D7 field collection, in order, as HTML.
    *
@@ -289,6 +336,9 @@ class ExtraFields extends ProcessPluginBase {
     return $imgs;
   }
 
+  /**
+   *
+   */
   private static function values(array $f, int $nid): array {
     $db = D7Context::db();
     $table = 'field_data_' . $f['name'];

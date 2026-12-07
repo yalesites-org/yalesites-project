@@ -11,12 +11,15 @@ process:
     plugin: skip_on_value
     source: filemime
     not_equals: true
-    value: ['image/jpeg', 'image/png', 'image/webp']
+    # Rule gaps (Michael, 2026-12-03, gif-still): GIFs too, as still PNGs.
+    value: ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
     method: row
   name: filename
   status: { plugin: default_value, default_value: 1 }
   uid: constants/admin_uid
-  'field_media_image/target_id': { plugin: migration_lookup, migration: spike_files, source: fid, no_stub: true }
+  'field_media_image/target_id':
+    - { plugin: migration_lookup, migration: spike_files, source: fid, no_stub: true }
+    - { plugin: spike_gif_still }
   # Calls board (alt-filename): D7's real alt, else empty and logged for the owner.
   'field_media_image/alt': { plugin: spike_image_alt, source: [fid, filename, uri] }
 destination:

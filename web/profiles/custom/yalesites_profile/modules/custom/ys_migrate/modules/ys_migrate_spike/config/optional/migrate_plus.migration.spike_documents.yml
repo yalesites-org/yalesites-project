@@ -7,6 +7,9 @@ source:
   plugin: d7_file
   scheme: public
 process:
+  # Rule gaps (Michael, 2026-12-03, linked-documents-only): a document
+  # nothing migrated links to is left out (listed in the hand-off report).
+  _used: { plugin: spike_document_used, source: [fid, uri, filemime] }
   _document:
     plugin: skip_on_value
     source: filemime

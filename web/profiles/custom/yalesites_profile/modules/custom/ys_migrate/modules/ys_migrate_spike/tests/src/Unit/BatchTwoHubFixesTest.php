@@ -76,19 +76,11 @@ class BatchTwoHubFixesTest extends UnitTestCase {
    * @covers ::properWords
    */
   public function testAllCapsHeadingKeepsProperNounsFromThePage(): void {
-    $html = "<div class=\"rtecenter\"><strong>PAULA HYMAN MEMORIAL LECTURE SERIES</strong></div>\r\n"
-      . "<div class=\"rtecenter\">&nbsp;</div>\r\n"
-      . "<div class=\"rtecenter\"><strong>Monday, October 14, 4:00PM</strong></div>\r\n"
-      . "<div class=\"rtecenter\">The lecture is held at the MacMillan Center.</div>\r\n";
-    $title = 'Paula Hyman Memorial Lecture: Deborah Dash Moore, "How a Kosher Meat Boycott brought Jewish Women\'s History into the Mainstream"';
-    $this->assertStringContainsString('<h2>Paula Hyman Memorial Lecture series</h2>', self::text($html, $title));
-    $this->assertContains("Heading changed from all caps to sentence case: 'PAULA HYMAN MEMORIAL LECTURE SERIES' -> 'Paula Hyman Memorial Lecture series'", HtmlToLayoutBuilder::splitNotes());
-    // The body alone is enough when it names her mid-sentence.
-    $body = '<p><strong>PAULA HYMAN MEMORIAL LECTURE SERIES</strong></p><p>The series honors the late Paula Hyman, a historian.</p>';
-    $this->assertStringContainsString('<h2>Paula Hyman memorial lecture series</h2>', self::text($body));
-    // With no mention anywhere, plain sentence case as before.
+    // Sample-30 fix (Dec 6): bold-only labels stay bold text, never a heading.
     $none = '<p><strong>PAULA HYMAN MEMORIAL LECTURE SERIES</strong></p><p>Talks every fall.</p>';
-    $this->assertStringContainsString('<h2>Paula hyman memorial lecture series</h2>', self::text($none));
+    $html = self::text($none);
+    $this->assertStringContainsString('<p><strong>PAULA HYMAN MEMORIAL LECTURE SERIES</strong></p>', $html);
+    $this->assertStringNotContainsString('<h2>', $html);
   }
 
   /**
@@ -98,11 +90,7 @@ class BatchTwoHubFixesTest extends UnitTestCase {
    * @covers ::properWords
    */
   public function testProperNounsInTheBodyTextStayCapitalized(): void {
-    $telly = '<p><strong>ABOUT THE TELLY AWARDS</strong></p><p>The Telly Awards is the premier award honoring video and television across all screens. Established in 1979, The Telly Awards receives over 12,000 entries.</p>';
-    $this->assertStringContainsString('<h2>About the Telly Awards</h2>', self::text($telly));
-    $franke = '<p><strong>FRANKE LECTURES IN THE HUMANITIES</strong></p><p>Monday, February 9. The Whitney Humanities Center hosts the Franke Lectures in the Humanities each spring.</p>';
-    $this->assertStringContainsString('<h2>Franke Lectures in the Humanities</h2>', self::text($franke));
-    // A capital at the start of a sentence, or a heading's own words, don't count.
+    // properWords() still reads proper nouns from the page.
     $doc = new \DOMDocument();
     $doc->loadHTML('<div id="r"><h2>Graduate Admissions</h2><p>Lectures are free. Ask the Dean, Franke said.</p></div>');
     $words = HtmlToLayoutBuilder::properWords($doc->getElementById('r'));
@@ -136,7 +124,7 @@ class BatchTwoHubFixesTest extends UnitTestCase {
   /**
    * The site settings step never uses a file name as a footer logo's alt.
    *
-   * site_settings.php runs as a drush script, so this reads its source.
+   * Site_settings.php runs as a drush script, so this reads its source.
    */
   public function testFooterLogoAltIsNeverTheFileName(): void {
     $src = file_get_contents(dirname(__DIR__, 3) . '/scripts/site_settings.php');

@@ -63,32 +63,41 @@ class BatchThreeHubFixesTest extends UnitTestCase {
    * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::viewFieldFilters
    */
   public function testViewFieldFiltersFollowTheDisplay(): void {
-    $grant_default = ['filters' => [
-      'status' => ['field' => 'status', 'table' => 'node', 'value' => 1],
-      'type' => ['field' => 'type', 'table' => 'node', 'operator' => 'in', 'value' => ['news' => 'news']],
-      'field_type_value' => ['field' => 'field_type_value', 'table' => 'field_data_field_type', 'operator' => 'or', 'value' => ['Public Humanities Grant' => 'Public Humanities Grant']],
-    ]];
+    $grant_default = [
+      'filters' => [
+        'status' => ['field' => 'status', 'table' => 'node', 'value' => 1],
+        'type' => ['field' => 'type', 'table' => 'node', 'operator' => 'in', 'value' => ['news' => 'news']],
+        'field_type_value' => ['field' => 'field_type_value', 'table' => 'field_data_field_type', 'operator' => 'or', 'value' => ['Public Humanities Grant' => 'Public Humanities Grant']],
+      ],
+    ];
     $this->assertSame([['field' => 'field_type', 'column' => 'value', 'values' => ['Public Humanities Grant']]],
       D7Context::viewFieldFilters($grant_default, ['path' => 'grant-news']));
 
-    $news_default = ['filters' => [
-      'type' => ['field' => 'type', 'table' => 'node', 'value' => ['news' => 'news']],
-      'status' => ['field' => 'status', 'table' => 'node', 'value' => '1'],
-    ]];
+    $news_default = [
+      'filters' => [
+        'type' => ['field' => 'type', 'table' => 'node', 'value' => ['news' => 'news']],
+        'status' => ['field' => 'status', 'table' => 'node', 'value' => '1'],
+      ],
+    ];
     $this->assertSame([], D7Context::viewFieldFilters($news_default, ['path' => 'news']));
-    $publications = ['path' => 'publications', 'filters' => $news_default['filters'] + [
-      'field_type_value' => ['field' => 'field_type_value', 'table' => 'field_data_field_type', 'operator' => 'or', 'value' => ['Publications' => 'Publications']],
-    ]];
+    $publications = [
+      'path' => 'publications',
+      'filters' => $news_default['filters'] + [
+        'field_type_value' => ['field' => 'field_type_value', 'table' => 'field_data_field_type', 'operator' => 'or', 'value' => ['Publications' => 'Publications']],
+      ],
+    ];
     $this->assertSame([['field' => 'field_type', 'column' => 'value', 'values' => ['Publications']]],
       D7Context::viewFieldFilters($news_default, $publications));
 
     // A term filter keeps its term IDs; "is not" and exposed filters don't
     // limit the list.
-    $this->assertSame([['field' => 'field_topic', 'column' => 'tid', 'values' => ['12', '14']]], D7Context::viewFieldFilters([], ['filters' => [
+    $this->assertSame([['field' => 'field_topic', 'column' => 'tid', 'values' => ['12', '14']]], D7Context::viewFieldFilters([], [
+      'filters' => [
       ['field' => 'field_topic_tid', 'operator' => 'or', 'value' => [12 => 12, 14 => 14]],
       ['field' => 'field_type_value', 'operator' => 'not', 'value' => ['Events' => 'Events']],
       ['field' => 'field_region_tid', 'operator' => 'or', 'exposed' => TRUE, 'value' => [3 => 3]],
-    ]]));
+      ],
+    ]));
   }
 
   /**
@@ -105,17 +114,31 @@ class BatchThreeHubFixesTest extends UnitTestCase {
    * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::listsPeople
    */
   public function testPeopleViewsWithNoTypeFilterAreProfileLists(): void {
-    $people_type = static fn(string $v) => ['field_people_type_value' => ['id' => 'field_people_type_value',
-      'table' => 'field_data_field_people_type', 'field' => 'field_people_type_value', 'operator' => 'or',
-      'value' => [$v => $v], 'exposed' => FALSE]];
+    $people_type = static fn(string $v) => [
+      'field_people_type_value' => [
+        'id' => 'field_people_type_value',
+        'table' => 'field_data_field_people_type',
+        'field' => 'field_people_type_value',
+        'operator' => 'or',
+        'value' => [$v => $v],
+        'exposed' => FALSE,
+      ],
+    ];
     $default = ['title' => 'Current Fellows', 'filters' => $people_type('Postdoctoral Associate')];
     $block_1 = ['title' => 'Director', 'filters' => $people_type('Director')];
     $this->assertSame(['field_people_type'], D7Context::filterFields($default, $block_1));
     // block_2 has no filters of its own: the default's apply.
     $this->assertSame(['field_people_type'], D7Context::filterFields($default, ['title' => 'Postdoctoral Associate']));
     $past_default = ['filters' => ['status' => ['field' => 'status', 'table' => 'node', 'value' => 1]]];
-    $past_block = ['filters' => ['field_people_type_dl_value_1' => ['field' => 'field_people_type_dl_value',
-      'table' => 'field_data_field_people_type_dl', 'value' => ['Past Fellows' => 'Past Fellows']]]];
+    $past_block = [
+      'filters' => [
+        'field_people_type_dl_value_1' => [
+          'field' => 'field_people_type_dl_value',
+          'table' => 'field_data_field_people_type_dl',
+          'value' => ['Past Fellows' => 'Past Fellows'],
+        ],
+      ],
+    ];
     $this->assertSame(['field_people_type_dl'], D7Context::filterFields($past_default, $past_block));
     $this->assertSame([], D7Context::filterFields($past_default, []));
 

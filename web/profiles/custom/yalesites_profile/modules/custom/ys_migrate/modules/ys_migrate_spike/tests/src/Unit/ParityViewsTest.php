@@ -66,11 +66,13 @@ class ParityViewsTest extends UnitTestCase {
    * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::viewItemText
    */
   public function testViewsListBodyIsTheCardText(): void {
-    $partners = ['fields' => [
-      'title' => ['field' => 'title', 'exclude' => 0],
-      'body' => ['field' => 'body', 'type' => 'text_default', 'exclude' => 0],
-      'field_website' => ['field' => 'field_website', 'type' => 'link_url', 'exclude' => 0],
-    ]];
+    $partners = [
+      'fields' => [
+        'title' => ['field' => 'title', 'exclude' => 0],
+        'body' => ['field' => 'body', 'type' => 'text_default', 'exclude' => 0],
+        'field_website' => ['field' => 'field_website', 'type' => 'link_url', 'exclude' => 0],
+      ],
+    ];
     $body = "<p>is examining organic, medicinal, and computational chemistry to simulate reactions &amp; computer-aided drug discoveries.</p>\n";
     $this->assertSame('<p>is examining organic, medicinal, and computational chemistry to simulate reactions &amp; computer-aided drug discoveries.</p>', HtmlToLayoutBuilder::viewItemText($partners, $body));
     // A trimmed formatter shows the summary when there is one.

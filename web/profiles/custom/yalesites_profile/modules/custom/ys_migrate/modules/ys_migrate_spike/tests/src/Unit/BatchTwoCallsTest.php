@@ -117,15 +117,21 @@ class BatchTwoCallsTest extends UnitTestCase {
       . '<p><strong>Quick links:</strong><br><a href="/people">People</a><br><a href="/news">News</a></p>';
     $split = HtmlToLayoutBuilder::footerSplit($html);
     $this->assertSame([
-      ['heading' => 'Resources', 'links' => [
+      [
+        'heading' => 'Resources',
+        'links' => [
         ['link_url' => '/handbook', 'link_title' => 'Handbook'],
         ['link_url' => 'https://registrar.yale.edu', 'link_title' => 'Registrar'],
         ['link_url' => '/forms', 'link_title' => 'Forms'],
-      ]],
-      ['heading' => 'Quick links', 'links' => [
+        ],
+      ],
+      [
+        'heading' => 'Quick links',
+        'links' => [
         ['link_url' => '/people', 'link_title' => 'People'],
         ['link_url' => '/news', 'link_title' => 'News'],
-      ]],
+        ],
+      ],
     ], $split['columns']);
     $this->assertStringContainsString('New Haven, CT 06520-8106', $split['text']);
     $this->assertStringContainsString('mailto:eeb@yale.edu', $split['text']);

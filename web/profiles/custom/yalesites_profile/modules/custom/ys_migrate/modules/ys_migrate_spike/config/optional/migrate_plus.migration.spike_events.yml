@@ -25,7 +25,10 @@ process:
   # Aliases come over in spike_aliases; stop pathauto inventing new ones.
   'path/pathauto': constants/zero
   # Round 5: D7's summary, or the start of the body like D7 listings showed.
-  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['field_teaser/0/value', 'body/0/summary', 'body/0/value'] }
+  # Rule gaps (Michael, 2026-12-03, meta-teaser): the D7 search description
+  # after the hand-written teaser fields; a custom page title to metatags.
+  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['field_teaser/0/value', 'body/0/summary', 'body/0/value'], meta_after: 1 }
+  field_metatags: { plugin: spike_meta_title, source: nid }
   'field_teaser_text/format': constants/basic_html
   # Round 2: every D7 date comes over (epe's lecture series ran three days).
   field_event_date: { plugin: spike_smartdate, source: field_event_time, field: field_event_time, fields: [field_event_time, field_date, field_event_date], timezone: America/New_York }
@@ -48,9 +51,31 @@ process:
   field_event_cta: { plugin: spike_event_cta, source: [nid, type] }
   'field_event_location_details/value': { plugin: spike_d7_location, source: 'field_location/0/lid' }
   'field_event_location_details/format': constants/basic_html
-  # D7 events have no format field; nearly all are in person. Flagged in the run report.
-  field_event_format: constants/inperson
+  # Rule gaps (Michael, 2026-12-03, event-format): Online with a meeting link
+  # or a "Zoom"/"Teams" location, both (Hybrid) with a physical place too,
+  # else In-person; the meeting link fills Stream URL.
+  field_event_format: { plugin: spike_event_format, source: nid, part: format }
+  field_stream_url: { plugin: spike_event_format, source: nid, part: url }
   field_teaser_media: { plugin: migration_lookup, migration: spike_media, source: 'field_event_image/0/fid', no_stub: true }
+  # Rule gaps (Michael, 2026-12-03, terms): D7 terms as real terms, each
+  # vocabulary to Tags or Category (ExtraFields::termTarget).
+  _extra: { plugin: spike_extra_fields, source: [nid, type] }
+  field_tags:
+    - { plugin: get, source: '@_extra/tags' }
+    - { plugin: skip_on_empty, method: process }
+    - plugin: entity_generate
+      entity_type: taxonomy_term
+      bundle_key: vid
+      bundle: tags
+      value_key: name
+  field_category:
+    - { plugin: get, source: '@_extra/category' }
+    - { plugin: skip_on_empty, method: process }
+    - plugin: entity_generate
+      entity_type: taxonomy_term
+      bundle_key: vid
+      bundle: event_category
+      value_key: name
   # Board (round 3): field_contact_name is the contact person, not the event
   # website, so it joins the text as a contact line (converter, contact: true).
   layout_builder__layout:

@@ -16,7 +16,7 @@ use Drupal\migrate\Row;
  * D7 stores 'Y-m-d H:i:s' (value, optional value2). The Yale D7 template's
  * event field uses tz_handling "none": wall-clock time at Yale, so it's read
  * in the configured timezone, not UTC (board round 3). An event with no
- * end gets a one-hour duration; an all-day D7 event (00:00 to 00:00) stays a
+ * end keeps end equal to start (Dec 6); an all-day D7 event (00:00 to 00:00) stays a
  * full day.
  *
  *
@@ -91,13 +91,12 @@ class SmartDate extends ProcessPluginBase {
     $tz = new \DateTimeZone(static::storedZone($settings, $shown));
     $start = (new \DateTime($value['value'], $tz))->getTimestamp();
     $end = !empty($value['value2']) ? (new \DateTime($value['value2'], $tz))->getTimestamp() : $start;
-    // Michael (2026-10-24 evening): a D7 event with no end time gets a
-    // one-hour end, because YaleSites shows a wrong time for an event whose
-    // end equals its start (platform bug, drafted). The end isn't from D7, so
-    // each one is logged for a person to check.
-    if ($end <= $start) {
-      $end = $start + 3600;
-      $migrate_executable->saveMessage('Event has no end time on D7: a one-hour end was added, check it (' . $value['value'] . ')', 3);
+    // Michael (2026-10-24 evening) had a one-hour end added here; the
+    // sample-30 run (Dec 6) showed it as a made-up end time on six sites, so
+    // a start-only D7 event now ends at its start (smart_date allows a zero
+    // duration and shows the start time alone).
+    if ($end < $start) {
+      $end = $start;
     }
     return [
       'value' => $start,

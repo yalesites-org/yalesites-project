@@ -118,9 +118,13 @@ class OpenCallsTest extends UnitTestCase {
     $this->assertStringContainsString("P. O. Box 208106<br />\r\nNew Haven, CT 06520-8106", $trim['texts'][1]);
     $this->assertStringNotContainsString('DUS', $trim['texts'][1]);
     $this->assertStringContainsString('eebbusiness@yale.edu', $trim['texts'][1]);
-    $this->assertSame([['heading' => '', 'links' => [
+    $this->assertSame([[
+      'heading' => '',
+      'links' => [
       ['link_url' => 'mailto:kelly.pyers@yale.edu', 'link_title' => 'DUS and DGS: eeb.registrar@yale.edu'],
-    ]]], $trim['columns']);
+      ],
+    ],
+    ], $trim['columns']);
     $this->assertSame([
       'Footer text: dropped an address shown twice ("P.O. Box 208106 New Haven, CT 06520-8106").',
       'Footer text: the line "For matters requiring DUS and DGS attention, please email eeb.registrar@yale.edu" became the footer link "DUS and DGS: eeb.registrar@yale.edu" (its link text says eeb.registrar@yale.edu but it emails kelly.pyers@yale.edu).',
@@ -220,7 +224,8 @@ class OpenCallsTest extends UnitTestCase {
     // video lines and the JPG line stay under their heading.
     $html = $plan['html'];
     $order = ['HEBR 1100', '[[spike:documents:0]]', 'Laura Wagner:', 'laura_wagner', 'Barkotel Zemenu:', 'HEBR 1200', '[[spike:documents:1]]',
-      '1300, Intermediate', '[[spike:documents:2]]', 'Return Story.jpg', 'HEBR 1400', '[[spike:documents:3]]'];
+      '1300, Intermediate', '[[spike:documents:2]]', 'Return Story.jpg', 'HEBR 1400', '[[spike:documents:3]]',
+    ];
     $at = 0;
     foreach ($order as $needle) {
       $pos = strpos($html, $needle === 'Return Story.jpg' ? 'Return%20Story.jpg' : $needle, $at);
