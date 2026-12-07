@@ -22,6 +22,10 @@
  * as closely as it can be.
  */
 
+use Drupal\Core\Cache\Cache;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExtraFields;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PersonNode;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap;
 use Drupal\layout_builder\Section;
 use Drupal\Core\File\FileExists;
 use Drupal\Core\File\FileSystemInterface;
@@ -29,6 +33,7 @@ use Drupal\Core\Database\Database;
 use Drupal\Core\Serialization\Yaml;
 use Drupal\layout_builder\SectionComponent;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\DocumentUsed;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExternalRedirect;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 
@@ -86,6 +91,8 @@ if ($phase === 'pre') {
   \Drupal::state()->delete('ys_migrate_spike.reusable');
   \Drupal::state()->delete('ys_migrate_spike.footer_contact');
   \Drupal::state()->delete('ys_migrate_spike.footer_logos');
+  // Rule gaps (Michael, 2026-12-03, terms): which D7 vocabularies went where.
+  \Drupal::state()->delete('ys_migrate_spike.vocab_targets');
   // Local POC only: PHP warnings stay in the log, not on the page, so board
   // screenshots show what visitors see (production hides them too). The atomic
   // resource-thumbnail warning they showed is platform ticket 01.
@@ -97,6 +104,40 @@ if ($phase === 'pre') {
   \Drupal::state()->set('ys_migrate_spike.lead_shown', $probe['leadShown'] ?? []);
   // Board 2026-10-24: image sizes as live D7 draws them on the homepage.
   \Drupal::state()->set('ys_migrate_spike.shown_sizes', $probe['shownSizes'] ?? []);
+  // Rule gaps (Michael, 2026-12-03, linked-documents-only): the documents
+  // something on the site uses: file fields on nodes (file_usage), links in
+  // node text (every text field, by files path or public:// URI) and menu
+  // links. spike_files and spike_documents skip the others (DocumentUsed).
+  $files_path = trim((string) ($extra[2] ?? 'sites/default/files'), '/');
+  $used = ['fids' => [], 'uris' => []];
+  if ($d7->schema()->tableExists('file_usage')) {
+    $used['fids'] = array_map('strval', $d7->query("SELECT DISTINCT fid FROM {file_usage} WHERE type = 'node'")->fetchCol());
+  }
+  $text_tables = $d7->query("SELECT field_name FROM {field_config} WHERE type IN ('text_long', 'text_with_summary', 'text') AND deleted = 0")->fetchCol();
+  foreach ($text_tables as $f) {
+    if (!preg_match('/^[a-z0-9_]+$/', $f) || !$d7->schema()->tableExists("field_data_$f") || !$d7->schema()->fieldExists("field_data_$f", "{$f}_value")) {
+      continue;
+    }
+    foreach ($d7->query("SELECT {$f}_value FROM {field_data_$f} WHERE entity_type IN ('node', 'bean', 'fieldable_panels_pane') AND ({$f}_value LIKE '%files/%' OR {$f}_value LIKE '%public://%')")->fetchCol() as $html) {
+      array_push($used['uris'], ...DocumentUsed::linkedUris((string) $html, $files_path));
+    }
+  }
+  if ($d7->schema()->tableExists('block_custom')) {
+    foreach ($d7->query("SELECT body FROM {block_custom} WHERE body LIKE '%files/%'")->fetchCol() as $html) {
+      array_push($used['uris'], ...DocumentUsed::linkedUris((string) $html, $files_path));
+    }
+  }
+  foreach ($d7->query("SELECT link_path FROM {menu_links} WHERE link_path LIKE '%files/%' AND hidden = 0")->fetchCol() as $link) {
+    array_push($used['uris'], ...DocumentUsed::linkedUris('/' . ltrim((string) $link, '/'), $files_path));
+  }
+  $used['uris'] = array_values(array_unique($used['uris']));
+  \Drupal::state()->set('ys_migrate_spike.used_documents', $used);
+  // Section rules board (Michael, 2026-12-03): which side each D7 sidebar
+  // region is drawn on (sidebars), whether a rule divides it from the main
+  // column (dividers), and blocks drawn as full-width colored bands (colors).
+  \Drupal::state()->set('ys_migrate_spike.sidebar_sides', array_filter((array) ($probe['sidebarSides'] ?? [])));
+  \Drupal::state()->set('ys_migrate_spike.sidebar_rule', !empty($probe['sidebarRule']));
+  \Drupal::state()->set('ys_migrate_spike.bands', array_filter((array) ($probe['bands'] ?? [])));
   // Per-site overrides Michael approved (poc/overrides.json), passed in by the runner.
   \Drupal::state()->set('ys_migrate_spike.banner_heading', (string) ($probe['override']['banner_heading'] ?? ''));
 
@@ -106,7 +147,7 @@ if ($phase === 'pre') {
   $people_landing = [];
   // Open-calls board (Michael, 2026-10-29, babysitting-directory): types the
   // board left out for this site (poc/overrides.json) don't migrate.
-  $left_out = \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::leftOut($types, $probe['override'] ?? []);
+  $left_out = TypeMap::leftOut($types, $probe['override'] ?? []);
   foreach ($types as $type => $n) {
     if (isset($left_out[$type])) {
       continue;
@@ -130,7 +171,7 @@ if ($phase === 'pre') {
         $people_landing[$type] = TRUE;
         continue;
       }
-      $pick = \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PersonNode::picks($type);
+      $pick = PersonNode::picks($type);
       if ($pick['position'] || $pick['email'] || $pick['photo']) {
         $map[$type] = 'profile';
       }
@@ -145,7 +186,7 @@ if ($phase === 'pre') {
     WHERE i.entity_type = 'node' AND i.deleted = 0")->fetchAll() as $fi) {
     $type_fields[$fi->bundle][$fi->field_name] = $fi->type;
   }
-  $page_map = array_diff_key(\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::pageMap($types, $type_fields), $map, $left_out);
+  $page_map = array_diff_key(TypeMap::pageMap($types, $type_fields), $map, $left_out);
   $page_body = [];
   foreach (array_keys($people_landing) as $ptype) {
     $page_map[$ptype] = 'page';
@@ -160,7 +201,7 @@ if ($phase === 'pre') {
     if ($ptype === 'course' || isset($people_landing[$ptype])) {
       continue;
     }
-    $body_field = (string) \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::pageLikeBody($ptype, $type_fields[$ptype] ?? []);
+    $body_field = (string) TypeMap::pageLikeBody($ptype, $type_fields[$ptype] ?? []);
     if ($body_field !== 'body') {
       $page_body[$ptype] = $body_field;
     }
@@ -528,6 +569,82 @@ if ($phase === 'post') {
     $node->set('field_login_required', 1)->save();
     $out['set']["login_required:node/$nid"] = ['value' => TRUE, 'why' => "D7 /{$page['path']} is Yale-only ({$page['why']})"];
     $out['notes'][] = "Yale-only on D7, kept behind the CAS login: /{$page['path']}";
+  }
+
+  // --- Rule gaps (Michael, 2026-12-03, role-limited-pages): a published D7
+  // node only certain roles (or people) could see migrates unpublished, and
+  // the notes name the page and those roles. A page any logged-in user could
+  // see keeps the CAS login rule above. Same test the grader uses
+  // (grader/collect.py login_only_nodes): access grants, none for anonymous
+  // (realm all gid 0, or a *_rid realm gid 1), none for authenticated (gid 2).
+  if ($d7->schema()->tableExists('node_access')) {
+    $limited = $d7->query("SELECT DISTINCT n.nid FROM {node} n JOIN {node_access} a ON a.nid = n.nid
+      WHERE n.status = 1 AND a.realm <> 'all'
+      AND n.nid NOT IN (SELECT nid FROM {node_access} WHERE grant_view = 1 AND ((realm = 'all' AND gid = 0) OR (realm LIKE '%\_rid' AND gid IN (1, 2))))")->fetchCol();
+    $roles = $d7->schema()->tableExists('role') ? $d7->query('SELECT rid, name FROM {role}')->fetchAllKeyed() : [];
+    foreach ($limited as $d7_nid) {
+      $nid = $node_for($d7_nid);
+      $node = $nid ? \Drupal::entityTypeManager()->getStorage('node')->load($nid) : NULL;
+      if (!$node) {
+        continue;
+      }
+      $who = [];
+      foreach ($d7->query("SELECT realm, gid FROM {node_access} WHERE nid = :n AND grant_view = 1 AND realm <> 'all'", [':n' => $d7_nid])->fetchAll() as $g) {
+        $who[] = str_ends_with((string) $g->realm, '_rid') ? (string) ($roles[$g->gid] ?? "role {$g->gid}") : 'specific people';
+      }
+      $who = array_values(array_unique($who));
+      $path = (string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$d7_nid"])->fetchField() ?: "node/$d7_nid";
+      $node->set('status', 0);
+      if ($node->hasField('moderation_state')) {
+        $node->set('moderation_state', 'draft');
+      }
+      if ($node->hasField('field_login_required')) {
+        $node->set('field_login_required', 0);
+      }
+      $node->save();
+      $out['set']["unpublished:node/$nid"] = ['value' => TRUE, 'why' => "D7 /$path was limited to " . implode(', ', $who)];
+      $out['notes'][] = "Limited to certain roles on D7 (" . ($who ? implode(', ', $who) : 'unknown roles') . "), migrated unpublished: /$path";
+    }
+  }
+
+  // --- Rule gaps (Michael, 2026-12-03, linked-documents-only): the documents
+  // left out, for the hand-off report (poc/handoff.py reads this note).
+  $used = \Drupal::state()->get('ys_migrate_spike.used_documents');
+  if (is_array($used)) {
+    $skipped = [];
+    foreach ($d7->query("SELECT fid, filename, uri, filemime FROM {file_managed} WHERE uri LIKE 'public://%' AND filemime IN (:m[])", [':m[]' => DocumentUsed::DOCUMENT_MIMES])->fetchAll() as $f) {
+      if (!DocumentUsed::keep((string) $f->fid, (string) $f->uri, (string) $f->filemime, $used)) {
+        $skipped[] = (string) $f->filename . ' (https://' . $host . '/' . trim((string) ($extra[2] ?? 'sites/default/files'), '/') . '/' . implode('/', array_map('rawurlencode', explode('/', substr((string) $f->uri, 9)))) . ')';
+      }
+    }
+    if ($skipped) {
+      $out['notes'][] = 'Documents not migrated, nothing on the site linked to them (linked-documents-only): ' . count($skipped) . ': ' . implode('; ', $skipped);
+    }
+  }
+
+  // --- Rule gaps (Michael, 2026-12-03, terms): one site-level line naming
+  // the D7 vocabularies that went to Tags and to Category.
+  $vocabs = (array) \Drupal::state()->get('ys_migrate_spike.vocab_targets', []);
+  if ($vocabs) {
+    $by = ['tags' => [], 'category' => []];
+    foreach ($vocabs as $v) {
+      $by[$v['target']][] = '"' . $v['label'] . '"';
+    }
+    $out['notes'][] = 'D7 terms kept as terms (terms): ' . implode('; ', array_filter([
+      $by['tags'] ? 'Tags from ' . implode(', ', $by['tags']) : '',
+      $by['category'] ? 'Category from ' . implode(', ', $by['category']) : '',
+    ])) . '.';
+  }
+
+  // --- Rule gaps (Michael, 2026-12-03, bedework-localist): events that came
+  // from Yale's old Bedework calendar feed still migrate; the hand-off report
+  // tells the owner they won't update (poc/handoff.py reads this note).
+  if ($d7->schema()->tableExists('feeds_item')) {
+    $bedework = (int) $d7->query("SELECT COUNT(DISTINCT f.entity_id) FROM {feeds_item} f JOIN {node} n ON n.nid = f.entity_id
+      WHERE f.entity_type = 'node' AND f.id LIKE '%bedework%'")->fetchField();
+    if ($bedework) {
+      $out['notes'][] = "D7 Bedework feed events: $bedework events came from the old Bedework calendar feed (bedework-localist)";
+    }
   }
 
   // --- Publications with no D7 year (round 3, forscherlab and epe): the
@@ -1086,7 +1203,9 @@ if ($phase === 'post') {
     }
     else {
       $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
-        'type' => 'text', 'info' => 'Contact', 'reusable' => FALSE,
+        'type' => 'text',
+        'info' => 'Contact',
+        'reusable' => FALSE,
         'field_text' => ['value' => $footer_roster, 'format' => 'basic_html'],
       ]);
       $block->save();
@@ -1115,7 +1234,9 @@ if ($phase === 'post') {
   // block library. Never on the homepage or in a sidebar.
   if ($contact_html !== '') {
     $contact_block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
-      'type' => 'text', 'info' => 'Contact information', 'reusable' => TRUE,
+      'type' => 'text',
+      'info' => 'Contact information',
+      'reusable' => TRUE,
       'field_text' => ['value' => $contact_html, 'format' => 'basic_html'],
     ]);
     $contact_block->save();
@@ -1135,7 +1256,7 @@ if ($phase === 'post') {
   // Courses ruling (Michael, night-calls board 2026-10-25): the D7 courses
   // that came over as pages (D7 nid => new nid), for the collection below.
   $course_new = [];
-  if (in_array('course', \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::pageTypes((array) \Drupal::state()->get('ys_migrate_spike.type_map', [])), TRUE)) {
+  if (in_array('course', TypeMap::pageTypes((array) \Drupal::state()->get('ys_migrate_spike.type_map', [])), TRUE)) {
     foreach ($d7->query("SELECT nid FROM {node} WHERE type = 'course' ORDER BY nid")->fetchCol() as $cnid) {
       if ($new = $lookup('migrate_map_spike_pages', $cnid)) {
         $course_new[(int) $cnid] = (int) $new;
@@ -1252,7 +1373,10 @@ if ($phase === 'post') {
       }
       if ($items) {
         $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
-          'type' => 'accordion', 'info' => $page_title, 'reusable' => FALSE, 'field_accordion_items' => $items,
+          'type' => 'accordion',
+          'info' => $page_title,
+          'reusable' => FALSE,
+          'field_accordion_items' => $items,
         ]);
         $block->save();
         $page = $nodes->create(['type' => 'page', 'title' => $page_title, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
@@ -1355,8 +1479,12 @@ if ($phase === 'post') {
           }
         }
         if ($count) {
-          $block = $etm->getStorage('block_content')->create(['type' => 'view', 'info' => $page_title, 'reusable' => FALSE,
-            'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams('post_list', (string) $term->id())]]);
+          $block = $etm->getStorage('block_content')->create([
+            'type' => 'view',
+            'info' => $page_title,
+            'reusable' => FALSE,
+            'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams('post_list', (string) $term->id())],
+          ]);
           $plugin = 'inline_block:view';
         }
       }
@@ -1375,12 +1503,16 @@ if ($phase === 'post') {
         }
         $dated_items = [];
         foreach ($items as $it) {
-          $dated_items[] = ['nid' => (int) $it->nid, 'title' => (string) $it->title, 'created' => (int) $it->created,
-            'date' => $date_field !== '' ? (string) $d7->query("SELECT {$date_field}_value FROM {field_data_{$date_field}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $it->nid])->fetchField() : ''];
+          $dated_items[] = [
+            'nid' => (int) $it->nid,
+            'title' => (string) $it->title,
+            'created' => (int) $it->created,
+            'date' => $date_field !== '' ? (string) $d7->query("SELECT {$date_field}_value FROM {field_data_{$date_field}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $it->nid])->fetchField() : '',
+          ];
         }
         $builder = HtmlToLayoutBuilder::create(\Drupal::getContainer(), ['file_dest_dir' => 'd7'], 'spike_html_to_layout_builder', []);
         foreach (HtmlToLayoutBuilder::galleryLandingOrder($dated_items) as $it) {
-          $images = \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExtraFields::galleryImages($image_fields, $it['nid']);
+          $images = ExtraFields::galleryImages($image_fields, $it['nid']);
           if ($images && ($gallery = $builder->galleryBlock($it['heading'], $images))) {
             $galleries[] = ['inline_block:gallery', 'Gallery', $gallery];
           }
@@ -1643,6 +1775,22 @@ if ($phase === 'post') {
       [$res_mode, $res_fields] = D7Context::resourceListShows($lopts);
       $views = ['' => HtmlToLayoutBuilder::resourceViewParams('', $per_page, 'field_publish_date:DESC', in_array($lopts['pager']['type'] ?? '', ['full', 'mini'], TRUE), $res_mode, $res_fields)];
     }
+    // --- Rule gaps (Michael, 2026-12-03, list-search): a D7 keyword search
+    // or taxonomy filter visitors could use turns on the list's search box or
+    // Category filter (the Category filter reads field_category, which the
+    // terms rule fills). Anything YaleSites lists can't offer is noted.
+    $exposed = HtmlToLayoutBuilder::listSearchOptions((array) ($lopts ?? $opts ?? []));
+    if ($exposed['options'] && isset($views[''])) {
+      $pp = json_decode((string) $views[''], TRUE) ?: [];
+      $pp['exposed_filter_options'] = array_merge((array) ($pp['exposed_filter_options'] ?? []), $exposed['options']);
+      if ($exposed['category_label'] !== NULL && isset($exposed['options']['show_category_filter'])) {
+        $pp['category_filter_label'] = $exposed['category_label'];
+      }
+      $views[''] = json_encode($pp);
+    }
+    if ($exposed['unmatched']) {
+      $out['notes'][] = "List page /$path: visitors could also filter or sort the old list by " . implode(', ', $exposed['unmatched']) . "; YaleSites lists can't, so those were left off (list-search).";
+    }
     $components = [];
     foreach ($views as $heading => $view_params) {
       $block = \Drupal::entityTypeManager()->getStorage('block_content')->create($resources ? [
@@ -1748,7 +1896,9 @@ if ($phase === 'post') {
       $first_link = $course_links ? $course_links[D7Context::coursesRootOrder(array_keys($course_links))[0]] : NULL;
       $root_title = $first_link && trim((string) $first_link->label()) !== '' ? trim((string) $first_link->label()) : 'Courses';
       $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
-        'type' => 'text', 'info' => $root_title, 'reusable' => FALSE,
+        'type' => 'text',
+        'info' => $root_title,
+        'reusable' => FALSE,
         'field_text' => ['value' => D7Context::courseListHtml($courses, array_values($group_labels)), 'format' => 'basic_html'],
       ]);
       $block->save();
@@ -1917,6 +2067,34 @@ if ($phase === 'post') {
     }
   }
 
+  // --- Old homepage addresses (sample-30 fix, Dec 6): 34 pages on the
+  // sample answered "bad request" at D7 front-page aliases like /home and
+  // /welcome, which reached / only through a chain (/welcome -> /home -> /).
+  // Every D7 alias of the front node, and every D7 redirect to it, now
+  // redirects straight to /.
+  if ($front_nid && ($front_new = $node_for($front_nid))) {
+    $redirects = \Drupal::entityTypeManager()->getStorage('redirect');
+    $old = $d7->query('SELECT alias FROM {url_alias} WHERE source = :s', [':s' => "node/$front_nid"])->fetchCol();
+    $fixed = 0;
+    foreach ($redirects->loadMultiple() as $redirect) {
+      $uri = (string) $redirect->get('redirect_redirect')->uri;
+      if (in_array($uri, ["internal:/node/$front_new", "entity:node/$front_new"], TRUE)) {
+        $old[] = (string) $redirect->get('redirect_source')->path;
+        $redirect->delete();
+      }
+    }
+    foreach (array_unique(array_filter(array_map(static fn ($a) => trim((string) $a, '/'), $old))) as $alias) {
+      foreach ($redirects->loadByProperties(['redirect_source__path' => $alias]) as $dupe) {
+        $dupe->delete();
+      }
+      $redirects->create(['redirect_source' => ['path' => $alias], 'redirect_redirect' => ['uri' => 'internal:/'], 'status_code' => 301])->save();
+      $fixed++;
+    }
+    if ($fixed) {
+      $out['set']['front_redirects'] = ['value' => $fixed, 'why' => 'D7 homepage addresses (front node aliases and redirects to it) redirect to /'];
+    }
+  }
+
   // --- Homepage that redirected to a list on D7 (board, reimaginingchurch).
   $landed = trim((string) ($probe['landedPath'] ?? '/'), '/');
   $front_alias = (string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$front_nid"])->fetchField();
@@ -2075,7 +2253,7 @@ if ($phase === 'post') {
       }
     }
     if ($moved || $stale) {
-      \Drupal\Core\Cache\Cache::invalidateTags(['rendered', 'block_content_view']);
+      Cache::invalidateTags(['rendered', 'block_content_view']);
       $out['notes'][] = "Links to the live D7 site ($own): $moved now point at the migrated page" . ($stale ? '; ' . count($stale) . " point at pages that did not migrate: $unlinked_total text link(s) lost their link and kept their words" . ($menu_off ? ', and menu link(s) ' . implode(', ', $menu_off) . ' were disabled' : '') . ' (d7-hotlinks-never-ship). The pages: ' . implode(', ', array_slice(array_keys($stale), 0, 10)) . (count($stale) > 10 ? ', ...' : '') : '') . '.';
     }
   }
@@ -2147,11 +2325,11 @@ if ($phase === 'post') {
     }
   }
   if ($webform_counted = $webform_counted ?? $webform_links) {
-    \Drupal\Core\Cache\Cache::invalidateTags(['rendered', 'block_content_view']);
+    Cache::invalidateTags(['rendered', 'block_content_view']);
     $out['notes'][] = "Links to D7 webforms (not rebuilt): $webform_counted lost the link, text kept.";
   }
   if (!empty($counted) || !empty($listed)) {
-    \Drupal\Core\Cache\Cache::invalidateTags(['rendered', 'block_content_view']);
+    Cache::invalidateTags(['rendered', 'block_content_view']);
     $out['notes'][] = "Links to D7 node numbers: $counted now point at the migrated page" . ($listed ? '; links to ' . count($listed) . ' D7 nodes that did not migrate point at their D7 address and 404 until that type migrates'
       . (!empty($dropped) ? ' (' . count($dropped) . ' with no D7 address lost the link, text kept)' : '') . ': /node/' . implode(', /node/', array_slice(array_keys($listed), 0, 10)) . (count($listed) > 10 ? ', ...' : '') : '') . '.';
   }
@@ -2181,6 +2359,82 @@ if ($phase === 'post') {
   }
   if ($tagged) {
     $out['notes'][] = "Landing pages: tagged $tagged hand-picked pages so each landing page's pages View lists them (A to Z, not D7's order).";
+  }
+
+  // --- Rule gaps (Michael, 2026-12-03, empty-upcoming-events): a site with
+  // no published upcoming events gets its upcoming-events lists as past
+  // events, newest first, with the same display and count. A page that
+  // already shows a past list (a calendar landing page) keeps its upcoming
+  // list, which shows its own empty message.
+  $list_nodes = static function () use ($db): array {
+    if (!$db->schema()->tableExists('node__layout_builder__layout')) {
+      return [];
+    }
+    $q = $db->select('node__layout_builder__layout', 'l')->fields('l', ['entity_id'])->distinct();
+    $or = $q->orConditionGroup();
+    foreach (['inline_block:view', 'inline_block:resource_view', 'inline_block:event_', 'inline_block:post_', 'inline_block:page_', 'inline_block:profile_', 'inline_block:resource_'] as $id) {
+      $or->condition('l.layout_builder__layout_section', '%' . $db->escapeLike($id) . '%', 'LIKE');
+    }
+    return \Drupal::entityTypeManager()->getStorage('node')->loadMultiple($q->condition($or)->execute()->fetchCol());
+  };
+  $list_params = static function ($block): ?array {
+    foreach (['field_view_params', 'field_view_resource_params'] as $f) {
+      if ($block->hasField($f) && !$block->get($f)->isEmpty()) {
+        return json_decode((string) $block->get($f)->params, TRUE) ?: [];
+      }
+    }
+    return NULL;
+  };
+  $block_store = \Drupal::entityTypeManager()->getStorage('block_content');
+  if ($db->schema()->tableExists('node__field_event_date')) {
+    $future = (int) $db->query("SELECT COUNT(*) FROM {node_field_data} n JOIN {node__field_event_date} e ON e.entity_id = n.nid
+      WHERE n.type = 'event' AND n.status = 1 AND COALESCE(e.field_event_date_end_value, e.field_event_date_value) >= :now", [':now' => \Drupal::time()->getRequestTime()])->fetchField();
+    $events = (int) $db->query("SELECT COUNT(*) FROM {node_field_data} WHERE type = 'event' AND status = 1")->fetchField();
+    $flipped = [];
+    if (!$future && $events) {
+      foreach ($list_nodes() as $node) {
+        if (!$node->hasField('layout_builder__layout')) {
+          continue;
+        }
+        $upcoming = [];
+        $has_past = FALSE;
+        foreach ($node->get('layout_builder__layout')->getSections() as $section) {
+          foreach ($section->getComponents() as $component) {
+            $rev = (int) ($component->get('configuration')['block_revision_id'] ?? 0);
+            $block = $rev ? $block_store->loadRevision($rev) : NULL;
+            $params = $block ? $list_params($block) : NULL;
+            if (!$params || (array) ($params['filters']['types'] ?? []) !== ['event']) {
+              continue;
+            }
+            if (($params['filters']['event_time_period'] ?? 'future') === 'past') {
+              $has_past = TRUE;
+            }
+            elseif (($params['filters']['event_time_period'] ?? 'future') === 'future') {
+              $upcoming[] = [$block, $params];
+            }
+          }
+        }
+        if ($has_past) {
+          continue;
+        }
+        foreach ($upcoming as [$block, $params]) {
+          $params['filters']['event_time_period'] = 'past';
+          $params['sort_by'] = 'field_event_date:DESC';
+          $field = $block->hasField('field_view_params') ? 'field_view_params' : 'field_view_resource_params';
+          $block->set($field, ['params' => json_encode($params)]);
+          if ($block->hasField('field_heading') && !$block->get('field_heading')->isEmpty()) {
+            $h = $block->get('field_heading')->getValue();
+            $h[0]['value'] = preg_replace('/\bupcoming\b/i', 'Recent', (string) $h[0]['value']);
+            $block->set('field_heading', $h);
+          }
+          $block->save();
+          $flipped[] = sprintf('%s (%s)', $block->label(), $node->toUrl()->toString());
+        }
+      }
+    }
+    if ($flipped) {
+      $out['notes'][] = 'No upcoming events when this site migrated, so these event lists show past events, newest first: ' . implode('; ', $flipped) . '. When you add upcoming events, switch each list back to Upcoming in its settings.';
+    }
   }
 
   // --- Sparse teaser images (Michael, hub feedback 2026-10-27, music and
@@ -2244,6 +2498,68 @@ if ($phase === 'post') {
   }
   if ($off) {
     $out['notes'][] = 'Teaser images turned off on lists whose first page mostly has none: ' . implode('; ', $off) . '.';
+  }
+
+  // --- Rule gaps (Michael, 2026-12-03, list-blocks): every list is the
+  // platform's per-type list block (Posts, Events, Pages, Profiles or
+  // Resources, in its card, condensed or list display), not the generic View
+  // or Resource View block. Lists are built as View blocks above (so every
+  // earlier rule still reads one shape) and switched here, last. A list with
+  // no per-type equivalent (several types, a calendar) stays a View block and
+  // is named in the hand-off notes. DAVE TO REVIEW: that the per-type blocks
+  // honor every params key the View block did (pager, exposed filters, terms).
+  $bundles = \Drupal::service('entity_type.bundle.info')->getBundleInfo('block_content');
+  $switched = 0;
+  $kept_views = [];
+  foreach ($list_nodes() as $node) {
+    if (!$node->hasField('layout_builder__layout')) {
+      continue;
+    }
+    $sections = $node->get('layout_builder__layout')->getSections();
+    $changed = FALSE;
+    foreach ($sections as $section) {
+      foreach ($section->getComponents() as $component) {
+        $conf = $component->get('configuration');
+        if (!in_array($conf['id'] ?? '', ['inline_block:view', 'inline_block:resource_view'], TRUE)) {
+          continue;
+        }
+        $old = $block_store->loadRevision((int) ($conf['block_revision_id'] ?? 0));
+        if (!$old) {
+          continue;
+        }
+        $resource = $old->bundle() === 'resource_view';
+        $params = $list_params($old) ?? [];
+        $bundle = HtmlToLayoutBuilder::listBlockType($params, $resource);
+        if (!$bundle || !isset($bundles[$bundle])) {
+          $kept_views[] = sprintf('%s (%s)', $old->label(), $node->toUrl()->toString());
+          continue;
+        }
+        $fields = \Drupal::service('entity_field.manager')->getFieldDefinitions('block_content', $bundle);
+        $values = ['type' => $bundle, 'info' => $old->label(), 'reusable' => FALSE, 'field_view_params' => ['params' => json_encode($params)]];
+        foreach (['field_heading', 'field_heading_links', 'field_padding_options'] as $f) {
+          if (isset($fields[$f]) && $old->hasField($f) && !$old->get($f)->isEmpty()) {
+            $values[$f] = $old->get($f)->getValue();
+          }
+        }
+        $new = $block_store->create($values);
+        $new->save();
+        $conf['id'] = "inline_block:$bundle";
+        $conf['block_revision_id'] = $new->getRevisionId();
+        $component->setConfiguration($conf);
+        $changed = TRUE;
+        $switched++;
+      }
+    }
+    if ($changed) {
+      $node->set('layout_builder__layout', $sections);
+      $node->save();
+    }
+  }
+  if ($switched) {
+    $out['notes'][] = "Lists: $switched built with the per-type list blocks (Posts, Events, Pages, Profiles, Resources) instead of the generic View block.";
+  }
+  if ($kept_views) {
+    $out['notes'][] = 'Lists kept as the generic View block (no per-type list block fits them; check each): ' . implode('; ', $kept_views) . '.';
   }
 }
 

@@ -30,7 +30,10 @@ process:
   'path/pathauto': constants/zero
   # Round 5: D7's summary, or the start of the body like D7 listings showed.
   # Michael (chat 2026-11-13, andovernewton): D7's own teaser field first.
-  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['field_teaser/0/value', 'field_teaser_text/0/value', 'field_summary/0/value', 'body/0/summary', 'body/0/value'] }
+  # Rule gaps (Michael, 2026-12-03, meta-teaser): the D7 search description
+  # after the hand-written teaser fields; a custom page title to metatags.
+  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['field_teaser/0/value', 'field_teaser_text/0/value', 'field_summary/0/value', 'body/0/summary', 'body/0/value'], meta_after: 3 }
+  field_metatags: { plugin: spike_meta_title, source: nid }
   'field_teaser_text/format': constants/basic_html
   _created_date: { plugin: format_date, source: created, from_format: U, to_format: 'Y-m-d H:i:s' }
   field_publish_date:
@@ -59,6 +62,16 @@ process:
       entity_type: taxonomy_term
       bundle_key: vid
       bundle: tags
+      value_key: name
+  # Rule gaps (Michael, 2026-12-03, terms): D7 terms as real terms, each
+  # vocabulary to Tags or Category (ExtraFields::termTarget).
+  field_category:
+    - { plugin: get, source: '@_extra/category' }
+    - { plugin: skip_on_empty, method: process }
+    - plugin: entity_generate
+      entity_type: taxonomy_term
+      bundle_key: vid
+      bundle: post_category
       value_key: name
   # Teaser image: the D7 node's first image field, whatever it's called
   # (news image, featured image...). Round 5: Reflections had none.

@@ -2,6 +2,7 @@
 
 namespace Drupal\Tests\ys_migrate_spike\Unit;
 
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\Component\Serialization\Yaml;
 use Drupal\migrate\MigrateExecutableInterface;
 use Drupal\migrate\MigrateSkipRowException;
@@ -181,7 +182,7 @@ class HubFeedbackTest extends UnitTestCase {
    * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::slideshowFor
    */
   public function testFeatureCarouselIsAHomepageSlideshow(): void {
-    $show = \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::slideshowFor('feature_carousel-block_3');
+    $show = D7Context::slideshowFor('feature_carousel-block_3');
     $this->assertSame('feature_carousel', $show['type']);
     $this->assertSame(['field_carousel_image'], $show['image']);
   }
@@ -315,18 +316,10 @@ class HubFeedbackTest extends UnitTestCase {
    * @covers ::splitNotes
    */
   public function testAllCapsLabelHeadingGoesToSentenceCase(): void {
-    $html = self::text('<p><strong>OUTSIDE FELLOWSHIPS OR GRANTS:</strong></p><p>Students may apply.</p>'
-      . '<p><strong>YALE PHD AND MA FUNDING FROM NIH</strong></p><p>More.</p>'
-      . '<p><strong>CONTACT US:</strong></p><p>Email.</p>');
-    $this->assertStringContainsString('<h2>Outside fellowships or grants</h2>', $html);
-    $this->assertStringContainsString('<h2>Yale PhD and MA funding from NIH</h2>', $html);
-    $this->assertStringContainsString('<h2>Contact us</h2>', $html);
-    $this->assertSame([
-      "Heading changed from all caps to sentence case: 'OUTSIDE FELLOWSHIPS OR GRANTS:' -> 'Outside fellowships or grants'",
-      "Heading changed from all caps to sentence case: 'YALE PHD AND MA FUNDING FROM NIH' -> 'Yale PhD and MA funding from NIH'",
-      "Heading changed from all caps to sentence case: 'CONTACT US:' -> 'Contact us'",
-    ], HtmlToLayoutBuilder::splitNotes());
-    $this->assertSame([], HtmlToLayoutBuilder::splitNotes());
+    // Sample-30 fix (Dec 6): bold-only labels stay bold text, never a heading.
+    $html = self::text('<p><strong>OUTSIDE FELLOWSHIPS OR GRANTS:</strong></p><p>Students may apply.</p>');
+    $this->assertStringContainsString('<p><strong>OUTSIDE FELLOWSHIPS OR GRANTS:</strong></p>', $html);
+    $this->assertStringNotContainsString('<h2>', $html);
   }
 
   /**
@@ -364,9 +357,6 @@ class HubFeedbackTest extends UnitTestCase {
     $html = self::text('<p>Committee members:<br>Jane Doe<br>John Smith, Chair<br>Ana de la Cruz<br>Lee Wong</p>');
     $this->assertStringContainsString('<p>Committee members:</p><ul><li>Jane Doe</li>', $html);
     $this->assertSame(['Line-per-name paragraph turned into a bulleted list (4 names)'], HtmlToLayoutBuilder::splitNotes());
-    // A bold lead-in then reads as a label and becomes a heading (existing rule).
-    $bold = self::text('<p><strong>Committee members:</strong><br>Jane Doe<br>John Smith, Chair<br>Ana de la Cruz<br>Lee Wong</p>');
-    $this->assertStringContainsString('<h2>Committee members:</h2><ul><li>Jane Doe</li>', $bold);
     // The lead-in doesn't count toward the 4 lines.
     $this->assertStringNotContainsString('<ul>', self::text('<p>Committee members:<br>Jane Doe<br>John Smith<br>Lee Wong</p>'));
   }

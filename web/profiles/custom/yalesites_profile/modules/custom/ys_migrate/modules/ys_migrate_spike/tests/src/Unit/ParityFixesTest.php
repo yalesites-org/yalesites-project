@@ -2,6 +2,7 @@
 
 namespace Drupal\Tests\ys_migrate_spike\Unit;
 
+use Symfony\Component\Yaml\Yaml;
 use Drupal\Tests\UnitTestCase;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExternalRedirect;
@@ -232,7 +233,7 @@ class ParityFixesTest extends UnitTestCase {
    * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::PUBLICATION_YEAR_FIELDS
    */
   public function testPublicationYearFieldsMatchTheMigration(): void {
-    $yml = \Symfony\Component\Yaml\Yaml::parseFile(dirname(__DIR__, 3) . '/config/optional/migrate_plus.migration.spike_resources.yml');
+    $yml = Yaml::parseFile(dirname(__DIR__, 3) . '/config/optional/migrate_plus.migration.spike_resources.yml');
     $sources = array_map(static fn($s) => explode('/', $s)[0], $yml['process']['_year'][0]['source']);
     $this->assertSame($sources, D7Context::PUBLICATION_YEAR_FIELDS);
   }

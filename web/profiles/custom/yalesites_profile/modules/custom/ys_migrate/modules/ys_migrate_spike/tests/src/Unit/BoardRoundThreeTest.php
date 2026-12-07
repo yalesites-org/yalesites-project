@@ -108,7 +108,7 @@ class BoardRoundThreeTest extends UnitTestCase {
    * Round 3: the D7 event contact is a contact line, not the event website.
    */
   public function testContactLine(): void {
-    $this->assertSame('<p><strong>Contact:</strong> <a href="https://x.edu/a">Alison Cunningham</a>, <a href="mailto:a@yale.edu">a@yale.edu</a>, 203-432-0000</p>',
+    $this->assertSame('<p><strong>Contact:</strong><br><a href="https://x.edu/a">Alison Cunningham</a><br><a href="mailto:a@yale.edu">a@yale.edu</a><br>203-432-0000</p>',
       HtmlToLayoutBuilder::contactLine(['title' => 'Alison Cunningham', 'url' => 'https://x.edu/a'], 'a@yale.edu', '203-432-0000'));
     $this->assertSame('', HtmlToLayoutBuilder::contactLine([], '', ''));
   }

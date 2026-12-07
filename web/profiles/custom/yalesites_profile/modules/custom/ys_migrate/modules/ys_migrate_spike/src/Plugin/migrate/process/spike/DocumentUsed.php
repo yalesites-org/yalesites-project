@@ -1,0 +1,97 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\ys_migrate_spike\Plugin\migrate\process\spike;
+
+use Drupal\migrate\Attribute\MigrateProcess;
+use Drupal\migrate\MigrateExecutableInterface;
+use Drupal\migrate\MigrateSkipRowException;
+use Drupal\migrate\ProcessPluginBase;
+use Drupal\migrate\Row;
+
+/**
+ * Skips a D7 document nothing the migration keeps links to.
+ *
+ * Rule gaps (Michael, 2026-12-03, linked-documents-only): a non-image
+ * document (PDF, Word, Excel, PowerPoint) migrates only when migrated text
+ * links to it (by path or public:// URI), a node's file field uses it
+ * (file_usage), or a menu link points at it. Images are never skipped here.
+ * The site settings pre phase works out what is linked (state
+ * ys_migrate_spike.used_documents) and the post phase lists what was left
+ * out for the hand-off report. DAVE TO REVIEW: a skip in the file
+ * migrations, the least invasive place; the runner still downloads every
+ * file, unused documents included.
+ *
+ * Source: [fid, uri, filemime].
+ */
+#[MigrateProcess(id: 'spike_document_used')]
+class DocumentUsed extends ProcessPluginBase {
+
+  public const DOCUMENT_MIMES = [
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  ];
+
+  /**
+   * {@inheritdoc}
+   */
+  public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property): mixed {
+    [$fid, $uri, $mime] = array_pad((array) $value, 3, '');
+    $used = \Drupal::state()->get('ys_migrate_spike.used_documents');
+    // No list (an older runner): everything migrates, as before.
+    if (!is_array($used) || static::keep((string) $fid, (string) $uri, (string) $mime, $used)) {
+      return $value;
+    }
+    throw new MigrateSkipRowException('Document not linked from migrated content (linked-documents-only): ' . basename((string) $uri));
+  }
+
+  /**
+   * Whether a file migrates: not a document, or a document something uses.
+   *
+   * @param array $used
+   *   ['fids' => [...], 'uris' => [...]] (uris as public://path).
+   */
+  public static function keep(string $fid, string $uri, string $mime, array $used): bool {
+    if (!in_array(strtolower($mime), self::DOCUMENT_MIMES, TRUE)) {
+      return TRUE;
+    }
+    return in_array($fid, array_map('strval', $used['fids'] ?? []), TRUE)
+      || in_array(rawurldecode($uri), $used['uris'] ?? [], TRUE)
+      || in_array($uri, $used['uris'] ?? [], TRUE);
+  }
+
+  /**
+   * The public:// URIs a D7 text links to.
+   *
+   * @param string $html
+   *   The text.
+   * @param string $files_path
+   *   The site's public files path (sites/default/files, sites/x/files).
+   */
+  public static function linkedUris(string $html, string $files_path): array {
+    $files_path = trim($files_path, '/');
+    $uris = [];
+    $paths = array_unique([$files_path, 'sites/default/files']);
+    foreach ($paths as $p) {
+      if ($p === '' || !preg_match_all('#' . preg_quote($p, '#') . '/([^"\'\s<>?\#]+)#i', $html, $m)) {
+        continue;
+      }
+      foreach ($m[1] as $rel) {
+        $uris[] = 'public://' . rawurldecode(html_entity_decode($rel, ENT_QUOTES | ENT_HTML5));
+      }
+    }
+    if (preg_match_all('#public://([^"\'\s<>?\#]+)#i', $html, $m)) {
+      foreach ($m[1] as $rel) {
+        $uris[] = 'public://' . rawurldecode($rel);
+      }
+    }
+    return array_values(array_unique($uris));
+  }
+
+}

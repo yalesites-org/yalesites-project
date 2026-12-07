@@ -649,6 +649,101 @@ final class D7Context {
   /**
    * A D7 custom block's body and its admin label.
    */
+  /**
+   * Which side a D7 block's theme draws its image on, from its CSS class.
+   *
+   * Hub feedback (2026-12-03, archaeology): the D7 themes' "feature-profile"
+   * class (block_class module) puts a block's image beside its text, left by
+   * default, right with "feature-profile-right".
+   *
+   * @return string|null
+   *   'left', 'right', or NULL for a block without that class.
+   */
+
+  /**
+   * A D7 node's hand-written metatags: ['description' => ..., 'title' => ...].
+   *
+   * Rule gaps (Michael, 2026-12-03, meta-teaser). Values with tokens
+   * ("[node:title] | [site:name]") are the site's defaults, not hand-written,
+   * and are left out.
+   */
+  public static function metatags(int $nid): array {
+    $db = self::db();
+    if (!$db->schema()->tableExists('metatag')) {
+      return [];
+    }
+    $data = $db->query("SELECT data FROM {metatag} WHERE entity_type = 'node' AND entity_id = :n ORDER BY revision_id DESC LIMIT 1", [':n' => $nid])->fetchField();
+    return self::metatagValues((string) $data);
+  }
+
+  /**
+   * The description and title from a D7 metatag data blob.
+   */
+  public static function metatagValues(string $serialized): array {
+    $data = @unserialize($serialized, ['allowed_classes' => FALSE]);
+    $out = [];
+    foreach (['description', 'title'] as $key) {
+      $v = is_array($data) ? trim((string) ($data[$key]['value'] ?? '')) : '';
+      if ($v !== '' && !str_contains($v, '[')) {
+        $out[$key] = $v;
+      }
+    }
+    return $out;
+  }
+
+  /**
+   * The side the live D7 theme draws a sidebar region on: 'left' or 'right'.
+   *
+   * Section rules board (Michael, 2026-12-03, sidebars), from the homepage
+   * probe (poc/d7probe.cjs, state ys_migrate_spike.sidebar_sides). A region
+   * the probe didn't see stays on the right, as the converter always did.
+   */
+  public static function sidebarSide(string $region, ?array $sides = NULL): string {
+    $sides ??= (array) \Drupal::state()->get('ys_migrate_spike.sidebar_sides', []);
+    return ($sides[$region] ?? 'right') === 'left' ? 'left' : 'right';
+  }
+
+  /**
+   * The background color the live D7 homepage draws a block with as a full
+   * width band, or NULL.
+   *
+   * Section rules board (Michael, 2026-12-03, colors), from the homepage
+   * probe (state ys_migrate_spike.bands, keyed by the block's CSS id).
+   */
+  public static function bandColor(string $css_id, ?array $bands = NULL): ?string {
+    $bands ??= (array) \Drupal::state()->get('ys_migrate_spike.bands', []);
+    $color = $bands[$css_id] ?? NULL;
+    return is_string($color) && $color !== '' ? $color : NULL;
+  }
+
+  /**
+   *
+   */
+  public static function blockImageSide(string $module, string $delta): ?string {
+    $db = self::db();
+    static $has;
+    $has ??= $db->schema()->fieldExists('block', 'css_class');
+    if (!$has) {
+      return NULL;
+    }
+    $class = (string) $db->query('SELECT css_class FROM {block} WHERE module = :m AND delta = :d AND theme = :t',
+      [':m' => $module, ':d' => $delta, ':t' => (string) self::variable('theme_default')])->fetchField();
+    return self::imageSideForClass($class);
+  }
+
+  /**
+   * The image side a "feature-profile" class names, or NULL.
+   */
+  public static function imageSideForClass(string $class): ?string {
+    if (!preg_match('/(?:^|\s)feature-profile(?:-(left|right))?(?:\s|$)/', $class, $m)) {
+      return NULL;
+    }
+    return ($m[1] ?? '') === 'right' ? 'right' : 'left';
+  }
+
+  /**
+   *
+   */
   public static function customBlock(string $bid): ?object {
     $block = self::db()->query('SELECT info, body, format FROM {block_custom} WHERE bid = :b', [':b' => $bid])->fetchObject() ?: NULL;
     // Day round 15 (urban): a block in the PHP code format showed what its
@@ -728,7 +823,7 @@ final class D7Context {
    * yale_rotating_feature and the "Feature" view of rotating_feature were not.
    */
   public const SLIDESHOWS = [
-    ['deltas' => ['rotating_feature-%', 'Feature-%'], 'type' => 'rotating_feature', 'image' => ['field_feature_image', 'field_feature_background_image'], 'caption' => ['field_caption'], 'link' => ['field_related_story_url', 'field_related_content_url'], 'order' => 'ASC'],
+    ['deltas' => ['rotating_feature-%', 'Feature-%', 'home_page_rotating_feature-%'], 'type' => 'rotating_feature', 'image' => ['field_feature_image', 'field_feature_background_image'], 'caption' => ['field_caption'], 'link' => ['field_related_story_url', 'field_related_content_url'], 'order' => 'ASC'],
     ['deltas' => ['yale_rotating_feature-%'], 'type' => 'yale_rotating_feature', 'image' => ['field_yrf_feature_image'], 'caption' => ['field_yrf_caption'], 'link' => ['field_yrf_related_story_url'], 'order' => 'ASC'],
     ['deltas' => ['rotating_header_image-%'], 'type' => 'rotating_header_image', 'image' => ['field_header_image'], 'caption' => [], 'link' => [], 'order' => 'DESC'],
     // Hub feedback (2026-10-28, Yale-Smithsonian): the Slick "Feature
@@ -780,6 +875,10 @@ final class D7Context {
    * Which slideshow a D7 views block delta is, or NULL.
    */
   public static function slideshowFor(string $delta): ?array {
+    // Hub feedback (2026-12-03, archaeology): a views block whose name runs
+    // past 32 characters is stored under its md5 hash
+    // ("home_page_rotating_feature-block"), so the homepage lost its banner.
+    $delta = self::viewDelta($delta);
     foreach (self::SLIDESHOWS as $show) {
       foreach ($show['deltas'] as $pattern) {
         if (preg_match('#^' . str_replace('%', '.*', preg_quote($pattern, '#')) . '$#', $delta)) {
@@ -1034,6 +1133,38 @@ final class D7Context {
    * The content types a D7 views block display filters on (its own filters,
    * or the default display's), or [] when the view isn't in the database.
    */
+
+  /**
+   * Whether a D7 views block draws a grid (cards), not a list (Dec 6).
+   *
+   * Ruling 5 (Michael, Dec 6): a homepage news list D7 drew as an image-left
+   * list is the post List block; only a D7 grid stays a card grid.
+   */
+  public static function viewIsGrid(string $view_delta): bool {
+    [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
+    try {
+      $rows = self::db()->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
+        [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    }
+    catch (\Exception) {
+      return FALSE;
+    }
+    foreach ([$display, 'default'] as $id) {
+      $options = isset($rows[$id]) ? @unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) : NULL;
+      if (is_array($options) && !empty($options['style_plugin'])) {
+        return self::isGridStyle((string) $options['style_plugin']);
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Whether a D7 views style plugin lays items out as a grid.
+   */
+  public static function isGridStyle(string $style): bool {
+    return (bool) preg_match('/grid|bootstrap_grid|responsive_grid|jcarousel|masonry/i', $style);
+  }
+
   /**
    * How many items a D7 views display shows ("some" or "full" pager), or 0.
    */
@@ -1262,6 +1393,9 @@ final class D7Context {
     return $field !== '' ? preg_replace('/_(tid|value)$/', '', $field) : NULL;
   }
 
+  /**
+   *
+   */
   public static function viewDisplayTypes(string $view_delta): array {
     $view_delta = self::viewDelta($view_delta);
     [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
@@ -1319,7 +1453,7 @@ final class D7Context {
   /**
    * The query that reads one course's "Course Type" group, or FALSE.
    *
-   * field_course_type is a list (value) on most D7 sites and a term
+   * Field_course_type is a list (value) on most D7 sites and a term
    * reference (tid) on some; a tid is read as the term's name.
    *
    * @param string[] $columns
@@ -1395,6 +1529,11 @@ final class D7Context {
     }
     foreach ([$display, 'default'] as $id) {
       $options = isset($rows[$id]) ? @unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) : NULL;
+      // Sample-30 (Dec 6): a mini calendar (month grid) has no date filter;
+      // YaleSites has no month grid, so it becomes an upcoming list.
+      if (is_array($options) && (($options['style_plugin'] ?? '') === 'calendar_style' || ($options['pager']['type'] ?? '') === 'date_views_pager')) {
+        return 'future';
+      }
       if (!is_array($options) || !isset($options['filters'])) {
         continue;
       }
@@ -1413,6 +1552,12 @@ final class D7Context {
       }
       $value = $f['value'] ?? [];
       $v = strtolower(trim((string) (is_array($value) ? ($value['value'] ?? $value['min'] ?? '') : $value)));
+      // Sample-30 (Dec 6, yalesite187): the Date module's date_filter keeps
+      // "now" in default_date, not in value, so an Upcoming Events block read
+      // as "all" and listed past events.
+      if ($v === '' && !empty($f['default_date'])) {
+        $v = strtolower(trim((string) $f['default_date']));
+      }
       $relative = ($value['type'] ?? '') === 'offset' || $v === 'now' || str_contains($v, 'now') || str_starts_with($v, '+') || str_starts_with($v, '-');
       $op = (string) ($f['operator'] ?? '>=');
       if ($relative) {
@@ -1662,6 +1807,81 @@ final class D7Context {
    *   ['title' => the block's heading, 'items' => [['q', 'a']]]; no items
    *   when the block isn't a views accordion.
    */
+
+  /**
+   * The rows of a live D7 views block that read as cards, as card HTML.
+   *
+   * Hub feedback (2026-12-03, archaeology): a homepage list of a custom type
+   * (heading, a line of text, one button link per row, no image) is a
+   * Custom Cards block, the same as the mini-panel cards (Title IX). The
+   * heading's own link is dropped when the row has a separate button link.
+   *
+   * @return string
+   *   '<div data-spike-cards="1"><div>...</div>...</div>', or '' when the
+   *   block isn't 2 or more card-shaped rows.
+   */
+  public static function liveBlockCards(string $html, string $css_id): string {
+    if ($html === '' || !str_contains($html, 'views-row')) {
+      return '';
+    }
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?>' . $html);
+    $el = $doc->getElementById($css_id);
+    if (!$el) {
+      return '';
+    }
+    $clean = static fn(string $t): string => HtmlToLayoutBuilder::trimSpace(preg_replace('/\s+/u', ' ', $t));
+    $esc = static fn(string $t): string => htmlspecialchars($t, ENT_NOQUOTES);
+    $cards = [];
+    foreach ($el->getElementsByTagName('div') as $row) {
+      if (!preg_match('/(^|\s)views-row(\s|$)/', (string) $row->getAttribute('class'))) {
+        continue;
+      }
+      $heading = '';
+      $heading_node = NULL;
+      foreach (['h2', 'h3', 'h4'] as $h) {
+        if ($row->getElementsByTagName($h)->length === 1) {
+          $heading_node = $row->getElementsByTagName($h)->item(0);
+          $heading = $clean($heading_node->textContent);
+          break;
+        }
+      }
+      if ($heading === '' || $row->getElementsByTagName('img')->length) {
+        return '';
+      }
+      $button = NULL;
+      $heading_link = NULL;
+      foreach ($row->getElementsByTagName('a') as $a) {
+        if ($heading_node && $heading_node->contains($a)) {
+          $heading_link = $a;
+        }
+        elseif ($button) {
+          return '';
+        }
+        else {
+          $button = $a;
+        }
+      }
+      $a = $button ?? $heading_link;
+      if (!$a) {
+        return '';
+      }
+      $rest = $row->textContent;
+      // The button first: its words can contain the heading's.
+      foreach (array_filter([$button, $heading_node]) as $n) {
+        $rest = str_replace($n->textContent, '', $rest);
+      }
+      $text = $clean(html_entity_decode($rest, ENT_QUOTES | ENT_HTML5));
+      $label = $clean($a->textContent);
+      $cards[] = '<div><h3>' . $esc($heading) . '</h3>' . ($text !== '' ? '<p>' . $esc($text) . '</p>' : '')
+        . '<p><a href="' . htmlspecialchars((string) $a->getAttribute('href'), ENT_QUOTES) . '">' . $esc($button ? $label : 'Learn more') . '</a></p></div>';
+    }
+    return count($cards) >= 2 ? '<div data-spike-cards="1">' . implode('', $cards) . '</div>' : '';
+  }
+
+  /**
+   *
+   */
   public static function liveBlockAccordion(string $html, string $css_id): array {
     $none = ['title' => '', 'items' => []];
     if ($html === '' || !str_contains($html, 'views-accordion-header')) {
@@ -1766,6 +1986,9 @@ final class D7Context {
     return $last && $last['href'] !== '' && $last['text'] !== '' ? $last : NULL;
   }
 
+  /**
+   *
+   */
   public static function blockCssId(string $module, string $delta): string {
     // Fieldblock names its blocks after the field, not the hashed delta.
     if ($module === 'fieldblock') {

@@ -81,6 +81,9 @@ class HoldoutTest extends UnitTestCase {
     $this->assertSame('yale_rotating_feature', D7Context::slideshowFor('yale_rotating_feature-block')['type']);
     $this->assertSame('rotating_feature', D7Context::slideshowFor('Feature-block')['type']);
     $this->assertSame('rotating_feature', D7Context::slideshowFor('rotating_feature-block')['type']);
+    // Hub feedback (2026-12-03, archaeology): the longer view name.
+    $this->assertSame('rotating_feature', D7Context::slideshowFor('home_page_rotating_feature-block')['type']);
+    $this->assertSame('yale_rotating_feature', D7Context::slideshowFor('yale_rotating_feature-block')['type']);
     $this->assertNull(D7Context::slideshowFor('news-block'));
   }
 
@@ -175,8 +178,8 @@ class HoldoutTest extends UnitTestCase {
     $out = $plugin->transform($items, $executable, $row, 'field_event_date');
     $this->assertCount(3, $out);
     $this->assertSame(90, $out[1]['duration']);
-    // No end on D7: a one-hour end, logged (Michael, 2026-10-24 evening).
-    $this->assertSame(60, $out[2]['duration']);
+    // No end on D7: the end equals the start (sample-30 fix, Dec 6).
+    $this->assertSame(0, $out[2]['duration']);
   }
 
   /**
@@ -562,7 +565,7 @@ class HoldoutTest extends UnitTestCase {
   }
 
   /**
-   * iedl: YouTube video thumbnails are videos, not social follow links.
+   * Iedl: YouTube video thumbnails are videos, not social follow links.
    */
   public function testVideoLinksAreNotSocial(): void {
     $body = '<div><a href="https://www.youtube.com/embed/RNgShSSoghc?width=800"><img alt="YouTube video player" src="/t1.jpg"></a></div>'
@@ -659,6 +662,369 @@ class HoldoutTest extends UnitTestCase {
     // A D7 redirect to its own path stays an internal link.
     $this->assertFalse(ExternalRedirect::isExternal('user/2'));
     $this->assertFalse(ExternalRedirect::isExternal('node/15'));
+  }
+
+  /**
+   * Hub feedback (2026-12-03, archaeology): promo rows become cards.
+   */
+  public function testPromoRowsBecomeCards(): void {
+    $row = fn($h, $t, $href, $label) => '<div class="views-row"><div class="views-field"><h2 class="field-content"><a href="/x">' . $h . '</a></h2></div><div class="field-content">' . $t . '</div><div class="field-content button"><a href="' . $href . '">' . $label . '</a></div></div>';
+    $html = '<div id="block-views-threepromos-block"><div class="view-content">'
+      . $row('Doctoral Program', 'A Ph.D. track.', '/doctoral', 'Apply to the Doctoral Program')
+      . $row('Master&#039;s Program', 'The M.A. program.', '/ma', 'Apply to the Master&#039;s Program') . '</div></div>';
+    $cards = D7Context::liveBlockCards($html, 'block-views-threepromos-block');
+    $this->assertStringStartsWith('<div data-spike-cards="1">', $cards);
+    $this->assertStringContainsString('<h3>Doctoral Program</h3><p>A Ph.D. track.</p><p><a href="/doctoral">Apply to the Doctoral Program</a></p>', $cards);
+    $this->assertStringContainsString("<h3>Master's Program</h3>", $cards);
+    // The card text leaves out the button's words, even when they contain
+    // the heading's.
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?><div id="c">' . $cards . '</div>');
+    $card = HtmlToLayoutBuilder::cardPiece($doc->getElementById('c')->firstChild->firstChild);
+    $this->assertSame('Doctoral Program', $card['heading']);
+    $this->assertSame('A Ph.D. track.', $card['text']);
+    // One row, or a row with an image, is not a card grid.
+    $this->assertSame('', D7Context::liveBlockCards('<div id="b"><div class="views-row"><h2>A</h2><a href="/a">Go</a></div></div>', 'b'));
+    $this->assertSame('', D7Context::liveBlockCards('<div id="b"><div class="views-row"><h2>A</h2><img src="a.jpg"><a href="/a">Go</a></div><div class="views-row"><h2>B</h2><a href="/b">Go</a></div></div>', 'b'));
+  }
+
+  /**
+   * Michael (chat 2026-12-03): image beside text, spotlight or 50/50.
+   */
+  public function testImageBesideText(): void {
+    $this->assertSame('right', D7Context::imageSideForClass('feature-profile-right '));
+    $this->assertSame('left', D7Context::imageSideForClass('feature-profile'));
+    $this->assertNull(D7Context::imageSideForClass('sharing'));
+    $this->assertNull(D7Context::imageSideForClass('feature-profiles'));
+    $b = '\\Drupal\\ys_migrate_spike\\Plugin\\migrate\\process\\spike\\HtmlToLayoutBuilder';
+    $load = function (string $html): \DOMElement {
+      $doc = new \DOMDocument();
+      @$doc->loadHTML('<?xml encoding="utf-8"?><body>' . $html . '</body>');
+      return $doc->getElementsByTagName('div')->item(0);
+    };
+    // With a link: a Content Spotlight, the link paragraph out of the text.
+    $spot = $b::sidePieces($load('<div data-spike-side="right"><p><img alt="Students" src="/f/a.jpg"></p><h2>Our Faculty</h2><p>The council is composed of faculty.</p><p><a href="/people">Learn more about our faculty</a></p></div>'), '/tmp');
+    $this->assertSame('spotlight', $spot[0]['type']);
+    $this->assertSame('right', $spot[0]['position']);
+    $this->assertSame('Our Faculty', $spot[0]['heading']);
+    $this->assertSame('/f/a.jpg', $spot[0]['src']);
+    $this->assertSame([['href' => '/people', 'title' => 'Learn more about our faculty']], $spot[0]['links']);
+    $this->assertStringContainsString('The council is composed of faculty.', $spot[0]['html']);
+    $this->assertStringNotContainsString('Learn more', $spot[0]['html']);
+    // No link: a 50/50 section, image on its D7 side.
+    $cols = $b::sidePieces($load('<div data-spike-side="left"><p><img alt="Shelves" src="/f/b.jpg"></p><h2>Our Resources</h2><p>Museums and libraries.</p></div>'), '/tmp');
+    $this->assertSame('columns', $cols[0]['type']);
+    $this->assertSame('image', $cols[0]['cells'][0][0]['type']);
+    $this->assertStringContainsString('Museums and libraries.', json_encode($cols[0]['cells'][1]));
+    // Two images, or no text: not this pattern.
+    $this->assertNull($b::sidePieces($load('<div data-spike-side="left"><img src="/a.jpg"><img src="/b.jpg"><p>x</p></div>'), '/tmp'));
+    $this->assertNull($b::sidePieces($load('<div data-spike-side="left"><img src="/a.jpg"></div>'), '/tmp'));
+  }
+
+  /**
+   * Section rules board (Michael, 2026-12-03, allowed): platform lists.
+   */
+  public function testAllowedFromRestrictions(): void {
+    $b = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder';
+    $r = [
+      'allowlisted_blocks' => [
+        'layout_onecol' => ['all_regions' => ['YaleSites Layouts' => ['ys_taxonomy_display_block']]],
+        'ys_layout_two_column' => [
+          'content' => ['Inline blocks' => ['inline_block:text', 'inline_block:post_card']],
+          'sidebar' => ['Inline blocks' => ['inline_block:text', 'inline_block:image']],
+        ],
+        'ys_layout_two_column_50_50' => ['all_regions' => ['Inline blocks' => ['inline_block:text', 'inline_block:image']]],
+      ],
+      'restricted_categories' => ['ys_layout_banner' => ['all_regions' => ['Inline blocks']]],
+    ];
+    // One column doesn't restrict inline blocks.
+    $this->assertNull($b::allowedFromRestrictions($r, 'layout_onecol', 'content'));
+    $this->assertSame(['text', 'image'], $b::allowedFromRestrictions($r, 'ys_layout_two_column', 'sidebar'));
+    $this->assertSame(['text', 'image'], $b::allowedFromRestrictions($r, 'ys_layout_two_column_50_50', 'content_primary'));
+    $this->assertSame([], $b::allowedFromRestrictions($r, 'ys_layout_banner', 'content'));
+    $this->assertNull($b::allowedFromRestrictions($r, 'unknown_layout', 'content'));
+  }
+
+  /**
+   * Section rules board (Michael, 2026-12-03, allowed and sidebars).
+   */
+  public function testEnforceAllowed(): void {
+    $b = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder';
+    $allowed = fn($layout, $region) => match ([$layout, $region]) {
+      ['ys_layout_two_column', 'content'] => ['text', 'image', 'post_card'],
+      ['ys_layout_two_column', 'sidebar'] => ['text', 'image'],
+      ['ys_layout_two_column_50_50', 'content_primary'], ['ys_layout_two_column_50_50', 'content_secondary'] => ['text', 'image'],
+      default => NULL,
+    };
+    $notes = [];
+    $out = $b::enforceAllowed([
+      ['layout' => 'ys_layout_two_column', 'regions' => ['content' => ['text', 'view'], 'sidebar' => ['image', 'callout', 'post_card']], 'settings' => ['divider' => TRUE]],
+      ['layout' => 'ys_layout_two_column_50_50', 'regions' => ['content_primary' => ['text'], 'content_secondary' => ['custom_cards']], 'settings' => ['theme' => 'two']],
+      ['layout' => 'layout_onecol', 'regions' => ['content' => ['view']]],
+    ], $allowed, fn($x) => $x, function ($m) use (&$notes) {
+      $notes[] = $m;
+    });
+    // The sidebar's post card joins the main column; its callout can't stay
+    // there either, so it goes below with the View.
+    $this->assertSame(['text', 'post_card'], $out[0]['regions']['content']);
+    $this->assertSame(['image'], $out[0]['regions']['sidebar']);
+    $this->assertSame(['divider' => TRUE], $out[0]['settings']);
+    $this->assertSame(['layout' => 'layout_onecol', 'regions' => ['content' => ['view', 'callout']]], $out[1]);
+    $this->assertSame(['text'], $out[2]['regions']['content_primary']);
+    $this->assertSame([], $out[2]['regions']['content_secondary']);
+    // The moved block keeps its section's color.
+    $this->assertSame(['layout' => 'layout_onecol', 'regions' => ['content' => ['custom_cards']], 'settings' => ['theme' => 'two']], $out[3]);
+    $this->assertSame(['view'], $out[4]['regions']['content']);
+    $this->assertCount(5, $out);
+    $this->assertCount(5, $notes);
+  }
+
+  /**
+   * Section rules board (Michael, 2026-12-03, lists, sidebars, colors).
+   */
+  public function testSectionRuleHelpers(): void {
+    $b = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder';
+    $this->assertSame('post_card', $b::columnListBundle('post_list', 'card'));
+    $this->assertSame('event_condensed', $b::columnListBundle('event_list', 'condensed'));
+    $this->assertSame('profile_card', $b::columnListBundle('profiles', 'card'));
+    $this->assertNull($b::columnListBundle('resources', 'card'));
+    $this->assertNull($b::columnListBundle('post_list', ''));
+    $this->assertSame('left', D7Context::sidebarSide('sidebar_first', ['sidebar_first' => 'left']));
+    $this->assertSame('right', D7Context::sidebarSide('sidebar_second', ['sidebar_first' => 'left']));
+    $this->assertSame('rgb(0, 53, 107)', D7Context::bandColor('block-block-7', ['block-block-7' => 'rgb(0, 53, 107)']));
+    $this->assertNull(D7Context::bandColor('block-block-8', ['block-block-7' => 'rgb(0, 53, 107)']));
+    // Nearest Section Theme option; white is no color.
+    $opts = ['one' => '#00356b', 'two' => '#f9f9f9', 'three' => '#bd5319', 'four' => '#286dc0'];
+    $this->assertSame('one', $b::nearestSectionTheme('rgb(10, 50, 110)', $opts));
+    $this->assertSame('three', $b::nearestSectionTheme('#c0571d', $opts));
+    $this->assertNull($b::nearestSectionTheme('rgb(255, 255, 255)', $opts));
+    $this->assertNull($b::nearestSectionTheme('rgb(250, 250, 250)', $opts));
+    // Two colored sections at most, never two in a row in the same color.
+    $this->assertSame(['one', NULL, 'two', NULL, NULL], $b::limitSectionColors(['one', 'one', 'two', 'three', NULL]));
+    $this->assertSame([NULL, 'one', NULL, 'one'], $b::limitSectionColors([NULL, 'one', NULL, 'one']));
+  }
+
+  /**
+   * Section rules board (Michael, 2026-12-03, side-by-side): repeating boxes.
+   */
+  public function testRepeatingCards(): void {
+    $b = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder';
+    $doc = new \DOMDocument();
+    $box = fn($h) => '<div><h3>' . $h . '</h3><p>A short line.</p><a href="/' . strtolower($h) . '">More</a></div>';
+    @$doc->loadHTML('<?xml encoding="utf-8"?><body><div id="row">' . $box('Alpha') . $box('Beta') . $box('Gamma') . '</div><div id="two">' . $box('Alpha') . $box('Beta') . '</div><div id="mixed">' . $box('Alpha') . $box('Beta') . '<div><p>Just text, no heading or link.</p></div></div></body>');
+    $kids = fn($id) => array_values(array_filter(iterator_to_array($doc->getElementById($id)->childNodes), fn($n) => $n instanceof \DOMElement));
+    $cards = $b::repeatingCards($kids('row'));
+    $this->assertSame('cards', $cards['type']);
+    $this->assertSame(['Alpha', 'Beta', 'Gamma'], array_column($cards['cards'], 'heading'));
+    // Two boxes, or one box unlike the rest: stays columns.
+    $this->assertNull($b::repeatingCards($kids('two')));
+    $this->assertNull($b::repeatingCards($kids('mixed')));
+  }
+
+  /**
+   * Rule gaps (Michael, 2026-12-03, list-blocks): per-type list blocks.
+   */
+  public function testListBlockType(): void {
+    $b = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder';
+    $p = fn($type, $mode) => json_decode($b::viewParams($type, '', $mode), TRUE);
+    $this->assertSame('post_list_item', $b::listBlockType($p('post_list', '')));
+    $this->assertSame('post_card', $b::listBlockType($p('post_list', 'card')));
+    $this->assertSame('event_list_item', $b::listBlockType($p('event_list', '')));
+    $this->assertSame('profile_card', $b::listBlockType($p('profiles', '')));
+    $this->assertSame('page_card', $b::listBlockType($p('pages', 'card')));
+    $this->assertSame('event_condensed', $b::listBlockType($p('event_list', ''), FALSE, 'condensed'));
+    $r = json_decode($b::resourceViewParams(), TRUE);
+    $this->assertSame('resource_condensed', $b::listBlockType($r, TRUE));
+    $this->assertSame('resource_portrait_grid', $b::listBlockType(['view_mode' => 'portrait_grid'] + $r, TRUE));
+    // Several types, or a display the per-type blocks don't have: no match.
+    $this->assertNull($b::listBlockType(['view_mode' => 'card', 'filters' => ['types' => ['post', 'event']]]));
+    $this->assertNull($b::listBlockType(['view_mode' => 'calendar', 'filters' => ['types' => ['event']]]));
+    $this->assertNull($b::listBlockType(['view_mode' => 'portrait_grid', 'filters' => ['types' => ['post']]]));
+  }
+
+  /**
+   * Rule gaps (Michael, 2026-12-03, heading-order).
+   */
+  public function testHeadingOrder(): void {
+    $b = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder';
+    // Gaps close, nesting is kept.
+    $stack = [];
+    [$html, $n] = $b::fixHeadings('<h2>A</h2><h4>B</h4><h5>C</h5><h4>D</h4><h2>E</h2>', $stack);
+    $this->assertSame('<h2>A</h2><h3>B</h3><h4>C</h4><h3>D</h3><h2>E</h2>', $html);
+    $this->assertSame(3, $n);
+    // The page title is the H1: body headings start at H2.
+    $stack = [];
+    $this->assertSame('<h2 class="x">Top</h2><h3>Sub</h3>', $b::fixHeadings('<h1 class="x">Top</h1><h3>Sub</h3>', $stack)[0]);
+    // The page's earlier blocks count.
+    $stack = [];
+    $b::fixHeadings('<h2>A</h2>', $stack);
+    $this->assertSame('<h3>Later</h3>', $b::fixHeadings('<h4>Later</h4>', $stack)[0]);
+    // A date or time is never a heading.
+    $stack = [];
+    $this->assertSame('<h2>Talk</h2><p><strong>7:00 PM - 9:00 PM</strong></p>', $b::fixHeadings('<h2>Talk</h2><h3>7:00 PM - 9:00 PM</h3>', $stack)[0]);
+    foreach (['7:00 PM - 9:00 PM', 'March 3, 2026', 'Monday, March 3', '10am-12pm'] as $t) {
+      $this->assertTrue($b::isDateTimeText($t), $t);
+    }
+    foreach (['Room 101', '2026 Fellows', 'Spring 2027', 'Overview'] as $t) {
+      $this->assertFalse($b::isDateTimeText($t), $t);
+    }
+  }
+
+  /**
+   * Rule gaps (Michael, 2026-12-03, table-headers).
+   */
+  public function testTableHeaders(): void {
+    $b = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder';
+    // A bold first row.
+    [$html, $n] = $b::tableHeaders('<table><tbody><tr><td><strong>Name</strong></td><td><b>Role</b></td></tr><tr><td>Ann</td><td>Chair</td></tr></tbody></table>');
+    $this->assertSame(1, $n);
+    $this->assertStringContainsString('<thead><tr><th scope="col"><strong>Name</strong></th><th scope="col"><b>Role</b></th></tr></thead>', $html);
+    $this->assertStringNotContainsString('<td><strong>Name', $html);
+    // Short labels over data rows.
+    [$html, $n] = $b::tableHeaders('<table><tr><td>Course</td><td>Credits</td></tr><tr><td>ARCH 101 Intro</td><td>1.0</td></tr></table>');
+    $this->assertSame(1, $n);
+    $this->assertStringContainsString('<th scope="col">Course</th>', $html);
+    // A first row that reads as data, a single row, or a table with headers.
+    foreach ([
+      '<table><tr><td>ARCH 101</td><td>1.0</td></tr><tr><td>ARCH 102</td><td>0.5</td></tr></table>',
+      '<table><tr><td>Only</td><td>Row</td></tr></table>',
+      '<table><tr><th>Has</th><th>Head</th></tr><tr><td>a</td><td>1</td></tr></table>',
+    ] as $table) {
+      $this->assertSame([$table, 0], $b::tableHeaders($table));
+    }
+  }
+
+  /**
+   * Rule gaps (Michael, 2026-12-03, event-format).
+   */
+  public function testEventFormat(): void {
+    $e = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\EventFormat';
+    $this->assertSame(['formats' => ['online'], 'url' => NULL], $e::eventFormat('Zoom', ''));
+    $this->assertSame(['formats' => ['online'], 'url' => 'https://yale.zoom.us/j/123'], $e::eventFormat('', '<p>Join at <a href="https://yale.zoom.us/j/123">link</a>.</p>'));
+    $this->assertSame(['formats' => ['inperson', 'online'], 'url' => 'https://yale.zoom.us/j/9'], $e::eventFormat('Kline Tower, Room 107', '<p>Or join https://yale.zoom.us/j/9 online.</p>'));
+    $this->assertSame(['formats' => ['inperson'], 'url' => NULL], $e::eventFormat('Sterling Library', '<p>A talk.</p>'));
+    $this->assertSame(['formats' => ['online'], 'url' => NULL], $e::eventFormat('Microsoft Teams', ''));
+    $this->assertSame(['formats' => ['inperson'], 'url' => NULL], $e::eventFormat('', ''));
+  }
+
+  /**
+   * Rule gaps (Michael, 2026-12-03, linked-documents-only).
+   */
+  public function testLinkedDocumentsOnly(): void {
+    $d = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\DocumentUsed';
+    $html = '<p><a href="/sites/default/files/docs/Annual%20Report.pdf">Report</a> <a href="https://archaeology.yale.edu/sites/default/files/syllabus.docx?x=1">S</a> <img src="public://img/a.jpg"></p>';
+    $this->assertSame(['public://docs/Annual Report.pdf', 'public://syllabus.docx', 'public://img/a.jpg'], $d::linkedUris($html, 'sites/default/files'));
+    $this->assertSame(['public://x.pdf'], $d::linkedUris('<a href="/sites/arch/files/x.pdf">x</a>', 'sites/arch/files'));
+    $used = ['fids' => ['7'], 'uris' => ['public://docs/Annual Report.pdf']];
+    // Linked by text, used by a field, an image, and an unused PDF.
+    $this->assertTrue($d::keep('1', 'public://docs/Annual%20Report.pdf', 'application/pdf', $used));
+    $this->assertTrue($d::keep('7', 'public://other.pdf', 'application/pdf', $used));
+    $this->assertTrue($d::keep('9', 'public://photo.jpg', 'image/jpeg', $used));
+    $this->assertFalse($d::keep('9', 'public://old.pdf', 'application/pdf', $used));
+  }
+
+  /**
+   * Rule gaps (Michael, 2026-12-03, vague-links): counted, never reworded.
+   */
+  public function testVagueLinks(): void {
+    $b = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder';
+    $html = '<p><a href="/a">Click here</a>, <a href="/b">here</a>, <a href="/c">Read more &raquo;</a>, <a href="/d">Learn more.</a>, '
+      . '<a href="/e">Apply to the program</a>, <a href="https://x.yale.edu">https://x.yale.edu</a>, <a href="/f"><strong>Details</strong></a></p>';
+    $this->assertSame(5, $b::vagueLinkCount($html));
+    $this->assertSame(0, $b::vagueLinkCount('<p>No links here.</p>'));
+  }
+
+  /**
+   * Rule gaps (Michael, 2026-12-03, gif-still): first frame as a PNG.
+   */
+  public function testGifStill(): void {
+    $g = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\GifStill';
+    if (!function_exists('imagecreatefromgif')) {
+      $this->markTestSkipped('GD without GIF support');
+    }
+    $dir = sys_get_temp_dir() . '/gifstill-' . getmypid();
+    @mkdir($dir);
+    $im = imagecreatetruecolor(4, 3);
+    imagegif($im, "$dir/a.gif");
+    imagedestroy($im);
+    $this->assertTrue($g::toPng("$dir/a.gif", "$dir/a.png"));
+    $this->assertSame('image/png', mime_content_type("$dir/a.png"));
+    $this->assertSame([4, 3], array_slice(getimagesize("$dir/a.png"), 0, 2));
+    $this->assertFalse($g::toPng("$dir/missing.gif", "$dir/b.png"));
+    @unlink("$dir/a.gif");
+    @unlink("$dir/a.png");
+    @rmdir($dir);
+  }
+
+  /**
+   * Rule gaps (Michael, 2026-12-03, office-hours).
+   */
+  public function testOfficeHours(): void {
+    $b = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder';
+    $week = fn($days, $s, $e) => array_map(fn($d) => ['day' => $d, 'starthours' => $s, 'endhours' => $e], $days);
+    $this->assertSame($week([1, 2, 3, 4, 5], 900, 1700), $b::parseOfficeHours('Mon-Fri 9:00 am - 5:00 pm'));
+    $this->assertSame($week([1, 2, 3, 4], 900, 1600), $b::parseOfficeHours('Monday through Thursday, 9 to 4'));
+    $this->assertSame(array_merge($week([1, 2, 3, 4, 5], 900, 1700), $week([6], 1000, 1400)), $b::parseOfficeHours("Office hours: Mon\u{2013}Fri, 9am\u{2013}5pm\nSat 10am\u{2013}2pm"));
+    $this->assertSame($week([1, 2, 3, 4, 5], 830, 1630), $b::parseOfficeHours('Weekdays 8:30 a.m. to 4:30 p.m.'));
+    // Ambiguous: stays text.
+    foreach (['Most weekdays 9-5', 'By appointment', 'Mon-Fri 9-5, closed holidays', 'Fri-Mon 9-5'] as $text) {
+      $this->assertNull($b::parseOfficeHours($text), $text);
+    }
+    $this->assertSame(['text', 'office_hours', 'text'], array_column($b::splitHtml('<h2>Contact</h2><p>Hours: Mon-Fri 9am-5pm</p><p>Call us.</p>', '/tmp'), 'type'));
+  }
+
+  /**
+   * Rule gaps (Michael, 2026-12-03, list-search).
+   */
+  public function testListSearchOptions(): void {
+    $b = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder';
+    $out = $b::listSearchOptions([
+      'filters' => [
+        'type' => ['field' => 'type', 'exposed' => FALSE],
+        'combine' => ['field' => 'combine', 'exposed' => TRUE, 'expose' => ['label' => 'Search']],
+        'field_topic_tid' => ['field' => 'field_topic_tid', 'exposed' => TRUE, 'expose' => ['label' => 'Topic']],
+        'field_date_value' => ['field' => 'field_date_value', 'exposed' => TRUE, 'expose' => ['label' => 'Date']],
+      ],
+      'sorts' => ['created' => ['exposed' => TRUE]],
+    ]);
+    $this->assertSame(['show_search_filter' => 'show_search_filter', 'show_category_filter' => 'show_category_filter'], $out['options']);
+    $this->assertSame('Topic', $out['category_label']);
+    $this->assertSame(['Date', 'sort order'], $out['unmatched']);
+    $this->assertSame(['options' => [], 'unmatched' => [], 'category_label' => NULL], $b::listSearchOptions([]));
+  }
+
+  /**
+   * Rule gaps (Michael, 2026-12-03, terms): Tags or Category.
+   */
+  public function testTermTarget(): void {
+    $e = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExtraFields';
+    $this->assertSame('category', $e::termTarget(1, 40, 'options_select'));
+    $this->assertSame('category', $e::termTarget(-1, 8, 'options_buttons'));
+    $this->assertSame('tags', $e::termTarget(-1, 40, 'options_select'));
+    $this->assertSame('tags', $e::termTarget(1, 5, 'taxonomy_autocomplete'));
+    $this->assertSame('tags', $e::termTarget(1, 0, 'options_select'));
+  }
+
+  /**
+   * Rule gaps (Michael, 2026-12-03, meta-teaser).
+   */
+  public function testMetaTeaser(): void {
+    $t = '\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TeaserText';
+    $long = 'The Council on Archaeological Studies brings together faculty and students from across Yale who study the human past through fieldwork, museum collections and laboratory science around the world.';
+    // Within the limit: as written.
+    $this->assertSame(['text' => 'A short description.', 'shortened' => FALSE, 'from_cache' => FALSE], $t::metaCandidate('<p>A short&nbsp;description.</p>', 5, []));
+    // Over it: the runner's cached text for this node and text.
+    $cache = ["12:" . sha1($long) => 'Yale faculty and students who study the human past.'];
+    $this->assertSame(['text' => 'Yale faculty and students who study the human past.', 'shortened' => TRUE, 'from_cache' => TRUE], $t::metaCandidate($long, 12, $cache));
+    // No cache entry (another node): a word-boundary cut, no ellipsis.
+    $cut = $t::metaCandidate($long, 13, $cache);
+    $this->assertFalse($cut['from_cache']);
+    $this->assertLessThanOrEqual(150, mb_strlen($cut['text']));
+    $this->assertStringStartsWith($cut['text'], $long);
+    $this->assertStringEndsNotWith('…', $cut['text']);
+    // D7 metatag data: hand-written values only, not token defaults.
+    $blob = serialize(['title' => ['value' => 'Archaeology at Yale'], 'description' => ['value' => '[node:summary]']]);
+    $this->assertSame(['title' => 'Archaeology at Yale'], D7Context::metatagValues($blob));
   }
 
 }

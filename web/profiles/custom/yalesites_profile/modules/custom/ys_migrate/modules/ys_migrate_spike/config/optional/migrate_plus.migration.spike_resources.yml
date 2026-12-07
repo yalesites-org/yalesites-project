@@ -25,7 +25,10 @@ process:
   # Aliases come over in spike_aliases; stop pathauto inventing new ones.
   'path/pathauto': constants/zero
   # Round 5: D7's summary, or the start of the body like D7 listings showed.
-  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['body/0/summary', 'body/0/value'] }
+  # Rule gaps (Michael, 2026-12-03, meta-teaser): the D7 search description
+  # after the hand-written teaser fields; a custom page title to metatags.
+  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['body/0/summary', 'body/0/value'], meta_after: 0 }
+  field_metatags: { plugin: spike_meta_title, source: nid }
   'field_teaser_text/format': constants/basic_html
   # Round 3 (forscherlab): Yale D7 publications come in two field sets,
   # field_year_of_publication / field_name_of_the_journal / field_doi_link and
@@ -72,6 +75,25 @@ process:
   'field_citation/format': constants/basic_html
   field_media: { plugin: migration_lookup, migration: spike_documents, source: 'field_upload_pdf/0/fid', no_stub: true }
   field_teaser_media: { plugin: migration_lookup, migration: spike_media, source: 'field_publication_image/0/fid', no_stub: true }
+  # Rule gaps (Michael, 2026-12-03, terms): D7 terms as real terms, each
+  # vocabulary to Tags or Category (ExtraFields::termTarget).
+  _extra: { plugin: spike_extra_fields, source: [nid, type] }
+  field_tags:
+    - { plugin: get, source: '@_extra/tags' }
+    - { plugin: skip_on_empty, method: process }
+    - plugin: entity_generate
+      entity_type: taxonomy_term
+      bundle_key: vid
+      bundle: tags
+      value_key: name
+  field_category:
+    - { plugin: get, source: '@_extra/category' }
+    - { plugin: skip_on_empty, method: process }
+    - plugin: entity_generate
+      entity_type: taxonomy_term
+      bundle_key: vid
+      bundle: resource_category
+      value_key: name
   layout_builder__layout:
     plugin: spike_html_to_layout_builder
     source: 'body/0/value'
