@@ -35,6 +35,17 @@ class CsvValidatorService {
   ];
 
   /**
+   * Accepted alternative spellings for profile columns.
+   *
+   * Values are the canonical normalised header each alias maps to. "Custom
+   * Vocab" is the header ys_content_export writes, and the one the resource,
+   * post and event imports use.
+   */
+  const PROFILE_COLUMN_ALIASES = [
+    'custom vocab' => 'custom vocabulary',
+  ];
+
+  /**
    * Expected CSV columns for resource import.
    *
    * Resource Media and Teaser Media are absent because a media reference
@@ -194,6 +205,11 @@ class CsvValidatorService {
   /**
    * Validates the CSV file structure and content for a profile import.
    *
+   * The apostrophe a content export puts in front of formula-like cells is
+   * removed here (see removeFormulaGuard()), so a Manage Profiles export
+   * imports with its original values: a telephone number such as
+   * "+1 203 432 1234" is not saved with an apostrophe in front of it.
+   *
    * @param string $file_path
    *   The path to the CSV file.
    *
@@ -205,7 +221,9 @@ class CsvValidatorService {
       $file_path,
       'display name',
       $this->t('The CSV file must contain a "Display Name" column.'),
-      [$this, 'validateRow']
+      [$this, 'validateRow'],
+      self::PROFILE_COLUMN_ALIASES,
+      remove_formula_guard: TRUE,
     );
 
     if ($result['valid']) {
@@ -347,8 +365,8 @@ class CsvValidatorService {
    *   canonical header, so consumers only ever see canonical keys.
    * @param bool $remove_formula_guard
    *   Whether to strip the apostrophe a content export adds to formula-like
-   *   cells. Only the resource import reads exported files, so the profile
-   *   import leaves its cells exactly as written.
+   *   cells. The resource and profile imports set it; the others leave their
+   *   cells exactly as written.
    *
    * @return array
    *   Validation result with 'valid', 'message', 'data', and 'headers' keys.
@@ -588,8 +606,9 @@ class CsvValidatorService {
       ]);
     }
 
-    // Validate teaser text length.
-    if (!empty($row_data['teaser text']) && strlen($row_data['teaser text']) > 150) {
+    // Validate teaser text length, in characters as the node form counts them,
+    // so a curly quote or an accented letter does not count as two or three.
+    if (!empty($row_data['teaser text']) && mb_strlen($row_data['teaser text']) > 150) {
       $errors[] = $this->t('Row @row: Teaser Text exceeds 150 characters.', ['@row' => $row_number]);
     }
 

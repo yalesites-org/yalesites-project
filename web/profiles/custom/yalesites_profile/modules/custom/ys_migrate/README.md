@@ -285,9 +285,18 @@ A file from **Export to CSV** on Manage Resources (`ys_content_export`) can be u
 - **URL** and **Published** are recognised but ignored: a new resource gets its URL from its title, and resources are always imported as drafts.
 - **CAS Protected** is read as **CAS Login Required**, and the export's trailing "Export complete" row is skipped.
 
-The profile import does not remove apostrophes, since a profile export can't be imported as profiles.
+## Importing a Manage Profiles export
 
-`CsvValidatorService::removeFormulaGuard()` is the inverse of `ContentExportBuilder::sanitizeCell()` and is duplicated rather than shared, because `ys_content_export` may not be enabled. `ResourceExportRoundTripTest` runs real export output through the importer and fails if the two drift apart.
+A file from **Export to CSV** on Manage Profiles carries every column of the Profile CSV import template, so it passes the importer's checks without editing:
+
+- The export's apostrophe in front of formula-like cells is removed, as for resources, so a telephone number such as `+1 203 432 1234` imports without it.
+- **Custom Vocab**, the header the export writes, is read as **Custom Vocabulary**.
+- **Display Name** repeats **Title**. The importer reads Display Name; Title, URL, Published and CAS Protected are ignored.
+- **Teaser Text** is limited to 150 characters, counted as characters rather than bytes, so curly quotes and accented letters count once.
+
+The importer only creates profiles. **Skip duplicates** skips a row whose Email matches an existing profile, and a row with no Email is never matched. Updating existing profiles from a file is yalesites-org/YaleSites-Internal#2185.
+
+`CsvValidatorService::removeFormulaGuard()` is the inverse of `ContentExportBuilder::sanitizeCell()` and is duplicated rather than shared, because `ys_content_export` may not be enabled. `ResourceExportRoundTripTest` and `ProfileExportRoundTripTest` run real export output through the importers and fail if the two drift apart.
 
 ## General Migration Setup
 
