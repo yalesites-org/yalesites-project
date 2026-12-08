@@ -126,6 +126,181 @@ final class D7Context {
   }
 
   /**
+   * People blocks of one view stacked in the content region of a Views page.
+   *
+   * Demo board (Michael, Dec 8, Archaeological Studies /people): D7 showed
+   * the Faculty page as one block per department, each a display of the same
+   * people view filtered by one people type, under its own heading. Each
+   * becomes a profile View filtered by that type's affiliation term.
+   *
+   * @return array<int, array{heading: string, types: string[]}>
+   *   In D7 block order, with any emeritus or retired group moved last.
+   */
+  public static function peopleGroupBlocks(string $view, string $path): array {
+    $db = self::db();
+    $theme = (string) self::variable('theme_default');
+    $rows = $db->query("SELECT delta, title, pages FROM {block} WHERE module = 'views' AND theme = :t AND status = 1 AND region = 'content' AND visibility = 1 ORDER BY weight",
+      [':t' => $theme])->fetchAll();
+    $groups = [];
+    foreach ($rows as $r) {
+      $delta = self::viewDelta((string) $r->delta);
+      [$v, $display] = explode('-', $delta, 2) + [1 => ''];
+      if ($v !== $view || $display === '' || !self::matchPath([$path], (string) $r->pages, FALSE)) {
+        continue;
+      }
+      $raw = $db->query("SELECT d.display_options FROM {views_display} d JOIN {views_view} vv ON vv.vid = d.vid WHERE vv.name = :v AND d.id = :d",
+        [':v' => $view, ':d' => $display])->fetchField();
+      $opts = @unserialize((string) $raw, ['allowed_classes' => FALSE]) ?: [];
+      $types = [];
+      foreach ((array) ($opts['filters'] ?? []) as $f) {
+        if (preg_match('/people_type|affiliation|position|role/', (string) ($f['field'] ?? '')) && is_array($f['value'] ?? NULL)) {
+          $types = array_merge($types, array_map('strval', array_keys($f['value'])));
+        }
+      }
+      if ($types) {
+        $groups[] = ['heading' => self::groupBlockHeading((string) $r->title, (string) ($opts['title'] ?? ''), $types), 'types' => $types];
+      }
+    }
+    return self::emeritusLast($groups);
+  }
+
+  /**
+   * A simple D7 Panels node's panes as page HTML, in region then pane order.
+   *
+   * Demo board (Michael, Dec 8, faculty.yale.edu): the homepage was a Panels
+   * node, so the converter left an empty homepage. Its panes are read in
+   * order: custom text, a custom block's body, and a views block or views
+   * pane as an insert token (HtmlToLayoutBuilder::inlineBlockTokens() turns
+   * it into the usual list). Pane titles D7 showed are h2 headings.
+   *
+   * @return array{html: string, skipped: string[]}
+   *   skipped: the panes that couldn't be read ("type subtype").
+   */
+  public static function panelsHtml(int $nid): array {
+    $db = self::db();
+    if (!$db->schema()->tableExists('panels_node') || !$db->schema()->tableExists('panels_pane')) {
+      return ['html' => '', 'skipped' => []];
+    }
+    $did = (int) $db->query('SELECT did FROM {panels_node} WHERE nid = :n', [':n' => $nid])->fetchField();
+    if (!$did) {
+      return ['html' => '', 'skipped' => []];
+    }
+    $theme = (string) self::variable('theme_default');
+    $panes = $db->query('SELECT panel, type, subtype, configuration FROM {panels_pane} WHERE did = :d AND shown = 1 ORDER BY position', [':d' => $did])->fetchAll();
+    $rows = [];
+    foreach ($panes as $p) {
+      $rows[] = ['panel' => (string) $p->panel, 'type' => (string) $p->type, 'subtype' => (string) $p->subtype,
+        'conf' => @unserialize((string) $p->configuration, ['allowed_classes' => FALSE]) ?: []];
+    }
+    $html = '';
+    $skipped = [];
+    foreach (self::panelsOrder($rows) as $r) {
+      $conf = $r['conf'];
+      $override = !empty($conf['override_title']) ? trim((string) ($conf['override_title_text'] ?? '')) : NULL;
+      $heading = static fn(string $t): string => $t !== '' && $t !== '<none>' ? '<h2>' . htmlspecialchars(trim(strip_tags(html_entity_decode($t))), ENT_NOQUOTES) . '</h2>' : '';
+      if ($r['type'] === 'custom') {
+        $body = trim((string) ($conf['body'] ?? ''));
+        if ($body !== '') {
+          $html .= $heading($override ?? (string) ($conf['title'] ?? '')) . $body;
+          continue;
+        }
+      }
+      elseif ($r['type'] === 'block' && preg_match('/^block-(\d+)$/', $r['subtype'], $m) && ($custom = self::customBlock($m[1]))) {
+        $title = $override ?? (string) ($db->query("SELECT title FROM {block} WHERE module = 'block' AND delta = :d AND theme = :t", [':d' => $m[1], ':t' => $theme])->fetchField() ?: '');
+        $html .= $heading($title) . (string) $custom->body;
+        continue;
+      }
+      elseif (($r['type'] === 'block' && str_starts_with($r['subtype'], 'views-')) || in_array($r['type'], ['views', 'views_panes'], TRUE)) {
+        $delta = $r['type'] === 'block' ? substr($r['subtype'], 6)
+          : ($r['type'] === 'views_panes' ? $r['subtype'] : $r['subtype'] . '-' . (string) ($conf['display'] ?? 'default'));
+        $title = $override;
+        if ($title === NULL) {
+          try {
+            $title = self::viewDisplayTitle($delta);
+          }
+          catch (\Exception) {
+            $title = '';
+          }
+        }
+        [$view, $display] = explode('-', self::viewDelta($delta), 2) + [1 => 'default'];
+        $html .= $heading((string) $title) . '<p>[view:' . $view . '=' . $display . ']</p>';
+        continue;
+      }
+      $skipped[] = trim($r['type'] . ' ' . $r['subtype']);
+    }
+    return ['html' => $html, 'skipped' => $skipped];
+  }
+
+  /**
+   * Panels panes in reading order: top, then the columns left to right, then
+   * bottom; panes keep their position within a region.
+   *
+   * @param array $rows
+   *   Each: panel (region), type, subtype, conf; already in position order.
+   */
+  public static function panelsOrder(array $rows): array {
+    $rank = ['header' => 0, 'top' => 1, 'left' => 2, 'left_above' => 2, 'first' => 2, 'middle' => 3, 'center' => 3, 'second' => 3, 'right' => 4, 'right_above' => 4, 'third' => 4, 'bottom' => 5, 'footer' => 6];
+    $i = 0;
+    $keyed = array_map(static function ($r) use (&$i, $rank) {
+      return [$rank[$r['panel']] ?? 3, $i++, $r];
+    }, $rows);
+    usort($keyed, static fn($a, $b) => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
+    return array_column($keyed, 2);
+  }
+
+  /**
+   * Custom blocks D7 showed only on one Views page path, in block order.
+   *
+   * Demo board (Michael, Dec 8, CBB /calendar): the sidebar's "Other
+   * Calendars" links were placed on the calendar path only; the page built
+   * for that path had only its lists. Blocks shown site-wide or on a whole
+   * section (a wildcard) are left to the site's own rules.
+   *
+   * @return array<int, array{title: string, html: string}>
+   */
+  public static function pathCustomBlocks(string $path): array {
+    $db = self::db();
+    $theme = (string) self::variable('theme_default');
+    $rows = $db->query("SELECT delta, title, pages FROM {block} WHERE module = 'block' AND theme = :t AND status = 1 AND region <> '-1' AND visibility = 1 ORDER BY weight",
+      [':t' => $theme])->fetchAll();
+    $out = [];
+    foreach ($rows as $r) {
+      $patterns = array_values(array_filter(array_map('trim', preg_split('/\R/', (string) $r->pages))));
+      if (!in_array($path, $patterns, TRUE) || array_filter($patterns, static fn($p) => str_contains($p, '*') || $p === '<front>')) {
+        continue;
+      }
+      $block = self::customBlock((string) $r->delta);
+      if (!$block || trim(strip_tags((string) $block->body, '<img>')) === '') {
+        continue;
+      }
+      $title = trim((string) $r->title);
+      $out[] = ['title' => $title === '<none>' ? '' : ($title !== '' ? $title : trim((string) $block->info)), 'html' => (string) $block->body];
+    }
+    return $out;
+  }
+
+  /**
+   * A D7 block's heading: its block title, else its display's, else its type.
+   */
+  public static function groupBlockHeading(string $block_title, string $display_title, array $types): string {
+    foreach ([$block_title, $display_title] as $t) {
+      $t = trim(strip_tags(html_entity_decode($t)));
+      if ($t !== '' && $t !== '<none>') {
+        return $t;
+      }
+    }
+    return implode(', ', $types);
+  }
+
+  /**
+   * Emeritus and retired groups last, others in their given order.
+   */
+  public static function emeritusLast(array $groups): array {
+    $is = static fn(array $g): bool => (bool) preg_match('/emerit|retired/i', $g['heading'] . ' ' . implode(' ', $g['types']));
+    return array_merge(array_values(array_filter($groups, static fn($g) => !$is($g))), array_values(array_filter($groups, $is)));
+  }
+
+  /**
    * Custom blocks shown above and below the body of node $nid.
    *
    * Board ruling (POC round 2, hebrew Welcome): "Online Placement Process" was
@@ -1087,7 +1262,14 @@ final class D7Context {
       catch (\Exception) {
         return NULL;
       }
-      return self::listsPeople($types, \Drupal::state()->get('ys_migrate_spike.type_map', [])) ? 'profiles' : NULL;
+      $map = (array) \Drupal::state()->get('ys_migrate_spike.type_map', []);
+      if (self::listsPeople($types, $map)) {
+        return 'profiles';
+      }
+      // Demo board (Michael, Dec 8, Chubb "Fall 2026 Chubb Fellow"): a view
+      // of a type that became posts (fellows) is a post list, whatever the
+      // view is called.
+      return self::typesArePosts($types, $map) ? 'post_list' : NULL;
     }
     try {
       $types = self::viewDisplayTypes($view_delta);
@@ -1096,6 +1278,217 @@ final class D7Context {
       return $kind;
     }
     return self::kindMatchesTypes($kind, $types) ? $kind : NULL;
+  }
+
+  /**
+   * How a D7 list display shows its items, beyond its type filter.
+   *
+   * Demo board (Michael, Dec 8, Chubb's Fellows pages): field filters (a
+   * "current fellow" checkbox and its opposite), a name order, year groups
+   * and a fixed item count.
+   *
+   * @param array $opts
+   *   The display's options over the default display's.
+   *
+   * @return array
+   *   field_filters (each field, column, values, not), order_field ('' or
+   *   'title' or a D7 field name), group_field and group_label, limit.
+   */
+  public static function viewListShape(array $opts): array {
+    $filters = [];
+    foreach ((array) ($opts['filters'] ?? []) as $f) {
+      $table = (string) ($f['table'] ?? '');
+      $value = $f['value'] ?? NULL;
+      if (!str_starts_with($table, 'field_data_') || !is_array($value) || !$value || array_key_exists('min', $value) || array_key_exists('max', $value) || !empty($f['exposed'])) {
+        continue;
+      }
+      $field = substr($table, strlen('field_data_'));
+      $column = preg_replace('/^' . preg_quote($field, '/') . '_/', '', (string) ($f['field'] ?? ''));
+      if (!preg_match('/^field_[a-z0-9_]+$/', $field) || !in_array($column, ['value', 'tid'], TRUE)) {
+        continue;
+      }
+      $filters[] = ['field' => $field, 'column' => $column, 'values' => array_map('strval', array_keys($value)), 'not' => in_array(strtolower((string) ($f['operator'] ?? '')), ['not', 'not in', '!='], TRUE)];
+    }
+    $order = '';
+    foreach ((array) ($opts['sorts'] ?? []) as $sort) {
+      $field = (string) ($sort['field'] ?? '');
+      if (strtoupper((string) ($sort['order'] ?? 'ASC')) === 'ASC') {
+        if ($field === 'title') {
+          $order = 'title';
+        }
+        elseif (preg_match('/^(field_[a-z0-9_]*last_?name)_value$/', $field, $m)) {
+          $order = $m[1];
+        }
+      }
+      break;
+    }
+    $group = '';
+    $first = ((array) ($opts['style_options']['grouping'] ?? []))[0] ?? NULL;
+    if (is_array($first) && preg_match('/^field_[a-z0-9_]+$/', (string) ($first['field'] ?? ''))) {
+      $group = (string) $first['field'];
+    }
+    $pager = (array) ($opts['pager'] ?? []);
+    $limit = ($pager['type'] ?? '') === 'some' ? (int) ($pager['options']['items_per_page'] ?? 0) : 0;
+    return [
+      'field_filters' => $filters,
+      'order_field' => $order,
+      'group_field' => $group,
+      'group_label' => $group !== '' ? (preg_match('/year|date/', $group) ? 'year' : str_replace('_', ' ', preg_replace('/^field_/', '', $group))) : '',
+      'limit' => $limit,
+    ];
+  }
+
+  /**
+   * The items that pass a D7 display's field filters.
+   *
+   * @param object[] $items
+   *   D7 node rows (nid, title).
+   */
+  public static function applyViewFieldFilters(array $items, array $filters): array {
+    $db = self::db();
+    foreach ($filters as $f) {
+      $table = "field_data_{$f['field']}";
+      $col = "{$f['field']}_{$f['column']}";
+      if (!$db->schema()->tableExists($table) || !$db->schema()->fieldExists($table, $col)) {
+        continue;
+      }
+      $hit = array_map('intval', $db->query("SELECT DISTINCT entity_id FROM {{$table}} WHERE entity_type = 'node' AND deleted = 0 AND $col IN (:v[])", [':v[]' => $f['values']])->fetchCol());
+      $items = array_values(array_filter($items, static fn($it) => in_array((int) $it->nid, $hit, TRUE) !== $f['not']));
+    }
+    return $items;
+  }
+
+  /**
+   * A D7 list sorted by name or grouped by a field, as linked HTML.
+   *
+   * @param object[] $items
+   *   D7 node rows (nid, title).
+   * @param array $shape
+   *   From viewListShape().
+   * @param callable $url
+   *   D7 nid => the item's YaleSites URL, or NULL when it didn't come over.
+   *
+   * @return array{html: string, count: int}
+   */
+  public static function staticListHtml(array $items, array $shape, callable $url): array {
+    $db = self::db();
+    $value = static function (string $field, int $nid) use ($db): string {
+      if (!preg_match('/^field_[a-z0-9_]+$/', $field) || !$db->schema()->tableExists("field_data_$field") || !$db->schema()->fieldExists("field_data_$field", "{$field}_value")) {
+        return '';
+      }
+      return (string) $db->query("SELECT {$field}_value FROM {field_data_$field} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $nid])->fetchField();
+    };
+    $rows = [];
+    foreach ($items as $it) {
+      $href = $url((int) $it->nid);
+      if ($href === NULL) {
+        continue;
+      }
+      $title = trim(strip_tags(html_entity_decode((string) $it->title)));
+      $key = $shape['order_field'] !== '' && $shape['order_field'] !== 'title' ? $value($shape['order_field'], (int) $it->nid) : '';
+      $group = $shape['group_field'] !== '' ? $value($shape['group_field'], (int) $it->nid) : '';
+      $rows[] = ['title' => $title, 'href' => $href, 'key' => mb_strtolower(trim($key) !== '' ? $key . ' ' . $title : $title), 'group' => $group];
+    }
+    $html = self::groupedLinksHtml($rows, $shape['group_field'] !== '');
+    return ['html' => $html, 'count' => count($rows)];
+  }
+
+  /**
+   * Linked rows under headings: groups (a date's year, newest first) or A to Z.
+   *
+   * @param array $rows
+   *   Each: title, href, key (the sort key), group (the group field value).
+   */
+  public static function groupedLinksHtml(array $rows, bool $by_group): string {
+    $groups = [];
+    foreach ($rows as $r) {
+      if ($by_group) {
+        $g = preg_match('/^(\d{4})-\d\d-\d\d/', (string) $r['group'], $m) ? $m[1] : trim((string) $r['group']);
+      }
+      else {
+        $g = mb_strtoupper(mb_substr(preg_replace('/^[^\p{L}\p{N}]+/u', '', (string) $r['key']), 0, 1));
+      }
+      $groups[$g !== '' ? $g : '-'][] = $r;
+    }
+    $by_group ? krsort($groups, SORT_NATURAL) : ksort($groups, SORT_NATURAL);
+    $html = '';
+    foreach ($groups as $g => $members) {
+      usort($members, static fn($a, $b) => strnatcasecmp((string) $a['key'], (string) $b['key']));
+      $html .= ($g !== '-' ? '<h2>' . htmlspecialchars((string) $g, ENT_NOQUOTES) . '</h2>' : '') . '<ul>';
+      foreach ($members as $r) {
+        $html .= '<li><a href="' . htmlspecialchars($r['href'], ENT_QUOTES) . '">' . htmlspecialchars($r['title'], ENT_NOQUOTES) . '</a></li>';
+      }
+      $html .= '</ul>';
+    }
+    return $html;
+  }
+
+  /**
+   * TRUE when every listed D7 type migrates to posts.
+   */
+  public static function typesArePosts(array $types, array $map): bool {
+    if (!$types) {
+      return FALSE;
+    }
+    foreach ($types as $t) {
+      if (($map[(string) $t] ?? ($t === 'news' ? 'post' : NULL)) !== 'post') {
+        return FALSE;
+      }
+    }
+    return TRUE;
+  }
+
+  /**
+   * The post types a D7 list shows, when the site has other post types too.
+   *
+   * Demo board (Michael, Dec 8, Chubb homepage News): the site's 306 fellows
+   * and 22 news all became posts, so a "News" list showed fellows too. A list
+   * of only some of the post types is filtered by a post category named
+   * after them (postTypeCategories(), tagged in the post phase).
+   *
+   * @return string[]
+   *   The D7 types, or [] when the list shows every post type.
+   */
+  public static function postTypeSubset(array $types, array $map, array $counts): array {
+    if (!self::typesArePosts($types, $map)) {
+      return [];
+    }
+    $all = array_keys(array_filter($map, static fn($b) => $b === 'post'));
+    $all = array_values(array_filter($all, static fn($t) => ($counts[$t] ?? 0) > 0));
+    $rest = array_diff($all, $types);
+    return $rest ? array_values($types) : [];
+  }
+
+  /**
+   * The post category term for a D7 list of some post types, or 0.
+   *
+   * Creates the term (named after the types' D7 names) and records it in the
+   * ys_migrate_spike.post_type_categories state (tid => D7 types) for the
+   * post phase to tag those posts.
+   */
+  public static function postTypeCategory(string $view_delta): int {
+    try {
+      $types = self::viewDisplayTypes(self::viewDelta($view_delta));
+      $db = self::db();
+      $counts = $db->query('SELECT type, COUNT(*) FROM {node} WHERE status = 1 GROUP BY type')->fetchAllKeyed();
+      $subset = self::postTypeSubset($types, (array) \Drupal::state()->get('ys_migrate_spike.type_map', []), array_map('intval', $counts));
+      if (!$subset) {
+        return 0;
+      }
+      $names = $db->query('SELECT type, name FROM {node_type} WHERE type IN (:t[])', [':t[]' => $subset])->fetchAllKeyed();
+      $name = mb_substr(implode(', ', array_map(static fn($t) => trim((string) ($names[$t] ?? ucfirst($t))), $subset)), 0, 255);
+      $storage = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+      $found = $storage->loadByProperties(['vid' => 'post_category', 'name' => $name]);
+      $term = $found ? reset($found) : $storage->create(['vid' => 'post_category', 'name' => $name]);
+      $term->isNew() && $term->save();
+      $state = (array) \Drupal::state()->get('ys_migrate_spike.post_type_categories', []);
+      $state[(int) $term->id()] = $subset;
+      \Drupal::state()->set('ys_migrate_spike.post_type_categories', $state);
+      return (int) $term->id();
+    }
+    catch (\Exception) {
+      return 0;
+    }
   }
 
   /**

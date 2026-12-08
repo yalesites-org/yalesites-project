@@ -1902,6 +1902,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // list in the sidebar is the condensed list block there.
       if ($b->module === 'views' && in_array($kind = D7Context::listKindFor((string) $b->delta), ['post_list', 'event_list'], TRUE)) {
         $filter = $kind === 'event_list' ? '@' . D7Context::eventPeriod((string) $b->delta) : '';
+        // Demo board (Michael, Dec 8, Chubb "Fall 2026 Chubb Fellow"): a
+        // sidebar list of only some of the post types shows only those.
+        if ($kind === 'post_list' && ($type_tid = D7Context::postTypeCategory((string) $b->delta))) {
+          $filter = (string) $type_tid;
+        }
         $more = D7Context::moreLink($nid, D7Context::blockCssId('views', (string) $b->delta));
         // Sample-30 fix (Dec 6, yalesite260, yalesite313): a sidebar news box
         // keeps the heading D7 showed (the view's title when the block has
@@ -2901,10 +2906,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $seen_link = TRUE;
         continue;
       }
+      // Demo board (Michael, Dec 8, CBB "Useful Resources"): a heading that
+      // is only a link (<h5><a>BBS</a></h5>) is one of the links, drawn big,
+      // not a title or a group heading.
+      $inner = $el->getElementsByTagName('a');
+      if ($inner->length === 1 && self::trimSpace(preg_replace('/\s+/u', ' ', $inner->item(0)->textContent)) === self::trimSpace(preg_replace('/\s+/u', ' ', $el->textContent))) {
+        continue;
+      }
       if ($seen_link) {
         return [];
       }
-      $el->parentNode->removeChild($el);
+      if ($el->parentNode) {
+        $el->parentNode->removeChild($el);
+      }
     }
     $links = [];
     $outside = $root->textContent;
@@ -3126,6 +3140,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           // page mostly has no teaser images).
           // Ruling 5 (Michael, Dec 6): an image-left D7 news list is the
           // post List block (":list"); only a D7 grid stays cards.
+            // Demo board (Michael, Dec 8, Chubb): a list of only some of the
+            // site's post types shows only those (a post category per list).
+            . ($kind === 'post_list' && ($type_tid = D7Context::postTypeCategory((string) $b->delta)) ? (string) $type_tid : '')
             . ($kind === 'event_list' ? '@' . D7Context::eventPeriod((string) $b->delta) . '|' : ($is_front && $kind === 'post_list' ? (D7Context::viewIsGrid((string) $b->delta) ? ':card|' : ':list|') : '|'))
             . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES))
             . self::homepageListTail($is_front, $kind, (string) $b->delta, $nid) . ']]</p>',
@@ -7485,13 +7502,92 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * The D7 header's color: its own background, or a dark band covering at
+   * least 40% of it when the header itself is light.
+   *
+   * @return array{0: ?string, 1: string}
+   *   The rgb() color and why.
+   */
+  public static function headerColor(?string $header_bg, $fill): array {
+    $luma = static function (?string $rgb): ?float {
+      if (!$rgb || !preg_match('/(\d+),\s*(\d+),\s*(\d+)/', $rgb, $m)) {
+        return NULL;
+      }
+      return (0.2126 * (int) $m[1] + 0.7152 * (int) $m[2] + 0.0722 * (int) $m[3]) / 255;
+    };
+    $own = $luma($header_bg);
+    $color = is_array($fill) ? (string) ($fill['color'] ?? '') : '';
+    $share = is_array($fill) ? (float) ($fill['share'] ?? 0) : 0.0;
+    if (($own === NULL || $own > 0.6) && $color !== '' && $share >= 0.4 && ($l = $luma($color)) !== NULL && $l <= 0.6) {
+      return [$color, sprintf('D7 header band %s covers %d%% of the header (header background %s)', $color, round($share * 100), $header_bg ?? 'none')];
+    }
+    return [$header_bg, "D7 header background $header_bg"];
+  }
+
+  /**
+   * A regex for absolute links to the site's own domain (http or https, with
+   * or without www.): group 1 the path, group 2 the query and fragment.
+   */
+  public static function ownSitePattern(string $host): string {
+    $bare = preg_quote(preg_replace('/^www\./', '', strtolower($host)), '#');
+    return '#https?://(?:www\.)?' . $bare . '(/[^"\'\s<>?\#]*)?([?\#][^"\'\s<>]*)?#i';
+  }
+
+  /**
+   * What to try against the ys_embed sources for a pasted embed, in order.
+   *
+   * The code as pasted (old Google Maps and Calendar addresses moved to their
+   * current embed addresses), then its iframe's src URL.
+   *
+   * @return string[]
+   */
+  public static function embedCandidates(string $code): array {
+    $code = self::modernCalendarEmbed(self::modernMapEmbed($code));
+    $out = [$code];
+    if (preg_match('/<iframe\b[^>]*\bsrc\s*=\s*(["\'])(.*?)\1/is', $code, $m) || preg_match('/<iframe\b[^>]*\bsrc\s*=\s*([^\s>]+)/is', $code, $m)) {
+      $src = html_entity_decode(trim(end($m)), ENT_QUOTES | ENT_HTML5);
+      if (str_starts_with($src, '//')) {
+        $src = 'https:' . $src;
+      }
+      $src = preg_replace('#^http://#i', 'https://', $src);
+      if ($src !== '' && $src !== $code) {
+        $out[] = $src;
+      }
+    }
+    elseif (preg_match('#^(https?:)?//#i', trim($code))) {
+      $out[] = preg_replace('#^(https?:)?//#i', 'https://', trim($code));
+    }
+    return array_values(array_unique($out));
+  }
+
+  /**
+   * An old www.google.com/calendar/embed address as calendar.google.com's.
+   *
+   * Demo board (Dec 8): the GoogleCalendar source matches only the current
+   * address; Google serves the old one from the new.
+   */
+  public static function modernCalendarEmbed(string $code): string {
+    return preg_replace('#(https?:)?//www\.google\.com/calendar/embed#i', 'https://calendar.google.com/calendar/embed', $code) ?? $code;
+  }
+
+  /**
    * Creates an Embed block, or NULL when no ys_embed source matches the code.
    */
   private function embedBlock(string $code): ?BlockContentInterface {
-    $code = self::modernMapEmbed($code);
     $manager = \Drupal::service('plugin.manager.embed_source');
-    $source = $manager->loadPluginByCode($code);
-    if (!$source || $source->getPluginId() === 'broken') {
+    $source = NULL;
+    // Demo board (Michael, Dec 8, faculty /faculty-demographics): some
+    // ys_embed sources (Power BI, Qualtrics, 25Live) match only the bare
+    // URL, so a pasted <iframe> missed them. The code first, then its src.
+    foreach (self::embedCandidates($code) as $candidate) {
+      $found = $manager->loadPluginByCode($candidate);
+      if ($found && $found->getPluginId() !== 'broken') {
+        $source = $found;
+        $code = $candidate;
+        break;
+      }
+    }
+    if (!$source) {
       return NULL;
     }
     $media = $this->entityTypeManager->getStorage('media')->create([

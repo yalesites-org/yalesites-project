@@ -331,8 +331,12 @@ if ($phase === 'pre') {
   if ($ft = $dark($probe['footerBg'] ?? NULL)) {
     $set('ys_themes.theme_settings', 'footer_theme', $ft, "D7 footer background {$probe['footerBg']}");
   }
-  if ($ht = $dark($probe['headerBg'] ?? NULL)) {
-    $set('ys_themes.theme_settings', 'header_theme', $ht, "D7 header background {$probe['headerBg']}");
+  // Demo board (Michael, Dec 8, archaeology): a light header element with a
+  // dark band filling most of it (the site name and menu on Yale blue) is a
+  // dark header (HtmlToLayoutBuilder::headerColor()).
+  [$header_rgb, $header_why] = HtmlToLayoutBuilder::headerColor($probe['headerBg'] ?? NULL, $probe['headerFill'] ?? NULL);
+  if ($ht = $dark($header_rgb)) {
+    $set('ys_themes.theme_settings', 'header_theme', $ht, $header_why);
   }
   if (($probe['titleAlign'] ?? '') === 'center') {
     $set('ys_core.header_settings', 'nav_position', 'center', 'D7 site title is centered');
@@ -375,7 +379,9 @@ if ($phase === 'pre') {
   // takes (a custom "home_page"). It comes over as the homepage page. Panels
   // nodes keep their content outside the body, so they stay a known gap.
   $taken = array_merge(['page', 'event', 'publications'], array_keys($map));
-  if ($front_alive && !in_array($front_type, $taken, TRUE) && $front_type !== 'panel') {
+  // Demo board (Michael, Dec 8, faculty.yale.edu): a Panels node comes too;
+  // its panes are its body (spike_page_body, D7Context::panelsHtml()).
+  if ($front_alive && !in_array($front_type, $taken, TRUE)) {
     \Drupal::state()->set('ys_migrate_spike.front_extra', $m[1]);
     \Drupal::state()->set('ys_migrate_spike.front_extra_type', $front_type);
     $out['set']['state:front_extra'] = ['value' => "node/{$m[1]} ($front_type)", 'why' => "D7's homepage is a \"$front_type\" node: it comes over as the homepage page"];
@@ -788,6 +794,11 @@ if ($phase === 'post') {
     $home->save();
     $set('system.site', 'page.front', '/node/' . $home->id(), 'No D7 homepage came over: an empty homepage page to build by hand');
     $out['notes'][] = 'No D7 homepage came over: the YaleSites homepage is a new empty page; build it by hand.';
+  }
+
+  // Demo board (Michael, Dec 8): Panels panes the converter couldn't read.
+  foreach ((array) \Drupal::state()->get('ys_migrate_spike.panels_skipped', []) as $pnid => $panes) {
+    $out['notes'][] = sprintf('Panels page node/%s: %d pane(s) not carried over (%s); add them by hand if they matter.', $pnid, count($panes), implode(', ', $panes));
   }
 
   // --- Header: YaleSites' basic nav shows two levels, mega adds a third.
@@ -1533,10 +1544,34 @@ if ($phase === 'post') {
         }
       }
       elseif ($mode === 'post') {
+        // Demo board (Michael, Dec 8, Chubb's three Fellows pages): each D7
+        // page listed the same type differently. Its own field filters
+        // (current fellow or not), name order, year groups and item count
+        // decide what this page shows.
+        $shape = D7Context::viewListShape($lopts);
+        $items = D7Context::applyViewFieldFilters($items, $shape['field_filters']);
+        if ($shape['order_field'] !== '' || $shape['group_field'] !== '') {
+          $lines = D7Context::staticListHtml($items, $shape, static function ($d7_nid) use ($lookup, $nodes) {
+            $post = ($pid = $lookup('migrate_map_spike_posts', $d7_nid)) ? $nodes->load($pid) : NULL;
+            return $post ? $post->toUrl()->toString() : NULL;
+          });
+          if ($lines['count']) {
+            $block = $etm->getStorage('block_content')->create(['type' => 'text', 'info' => $page_title, 'reusable' => FALSE, 'field_text' => ['value' => $lines['html'], 'format' => 'basic_html']]);
+            $plugin = 'inline_block:text';
+            $count = $lines['count'];
+            $out['notes'][] = sprintf('/%s: D7 listed %s %s; a Post View can only sort by date, so it is a list of links in that order (it does not update itself when posts are added).',
+              $path, $count, $shape['group_field'] !== '' ? 'items grouped by ' . $shape['group_label'] : 'items A to Z');
+          }
+        }
+      }
+      if ($mode === 'post' && !$block) {
         $terms = $etm->getStorage('taxonomy_term');
         $found = $terms->loadByProperties(['vid' => 'post_category', 'name' => $page_title]);
         $term = $found ? reset($found) : $terms->create(['vid' => 'post_category', 'name' => mb_substr($page_title, 0, 255)]);
         $term->isNew() && $term->save();
+        if (!empty($shape['limit'])) {
+          $items = array_slice($items, 0, $shape['limit']);
+        }
         foreach ($items as $it) {
           $post = ($pid = $lookup('migrate_map_spike_posts', $it->nid)) ? $nodes->load($pid) : NULL;
           if ($post && $post->bundle() === 'post') {
@@ -1552,7 +1587,7 @@ if ($phase === 'post') {
             'type' => 'view',
             'info' => $page_title,
             'reusable' => FALSE,
-            'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams('post_list', (string) $term->id())],
+            'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams('post_list', (string) $term->id(), '', '', (int) ($shape['limit'] ?? 0))],
           ]);
           $plugin = 'inline_block:view';
         }
@@ -1594,7 +1629,7 @@ if ($phase === 'post') {
           $count = count($galleries);
         }
       }
-      else {
+      elseif (!in_array($mode, ['accordion', 'post'], TRUE)) {
         $cards = [];
         $with_text = 0;
         foreach ($items as $it) {
@@ -1700,7 +1735,7 @@ if ($phase === 'post') {
       }
       $view_pages++;
       $out['notes'][] = sprintf('Menu link "%s" pointed at the D7 Views page /%s (%s): a YaleSites page there now holds %s (menu-linked-views-pages ruling).', $link->label(), $path, $row->name,
-        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'page' => "Custom Cards of $count page(s)" . (!empty($with_text) ? ", $with_text with the text D7 showed under the title (a long text is trimmed to its first paragraph; the full text is on each page)" : '')][$mode]);
+        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => $plugin === 'inline_block:text' ? "a list of links to its $count post(s), in D7's order" : "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'page' => "Custom Cards of $count page(s)" . (!empty($with_text) ? ", $with_text with the text D7 showed under the title (a long text is trimmed to its first paragraph; the full text is on each page)" : '')][$mode]);
       if ($banner || $intro !== '') {
         $out['notes'][] = sprintf('/%s: what D7 showed above the list came too: %s (card-landing-banner-intro).', $path, implode(' and ', array_filter([$banner ? 'its header image as the Image Banner' : '', $intro !== '' ? 'the view\'s header text as a Text block above the list' : ''])));
       }
@@ -1812,6 +1847,12 @@ if ($phase === 'post') {
         $category_note = ', post categories ' . implode(', ', array_map(static fn($n) => "\"$n\"", $names)) . " as on D7 ($tagged post(s) tagged)";
       }
     }
+    // Demo board (Michael, Dec 8, Chubb): a news page of a site whose other
+    // post types (fellows) also became posts lists only its own type.
+    if ($filter === '' && $kind === 'post_list' && ($type_tid = D7Context::postTypeCategory("{$row->name}-{$row->id}"))) {
+      $filter = (string) $type_tid;
+      $category_note = ', only its own post type';
+    }
     $params = HtmlToLayoutBuilder::viewParams($kind, $filter, '', $kind === 'event_list' ? D7Context::eventPeriod("{$row->name}-{$row->id}") : '');
     // Night-calls board (2026-10-25): a listing whose D7 menu item had topic
     // links under it gets the Category filter in their place.
@@ -1860,6 +1901,32 @@ if ($phase === 'post') {
     if ($exposed['unmatched']) {
       $out['notes'][] = "List page /$path: visitors could also filter or sort the old list by " . implode(', ', $exposed['unmatched']) . "; YaleSites lists can't, so those were left off (list-search).";
     }
+    // Demo board (Michael, Dec 8, Archaeological Studies /people): a people
+    // page D7 built as one view block per department (in the content region
+    // on this path) is one profile View per department, under its heading,
+    // filtered by that department's affiliation term (the View block's own
+    // "include terms" filter), as a list with photos, emeritus last. The
+    // page's own list stays first only when it lists anyone.
+    $people_groups = [];
+    if ($kind === 'profiles') {
+      foreach (D7Context::peopleGroupBlocks((string) $row->name, $path) as $g) {
+        $tids = \Drupal::entityQuery('taxonomy_term')->accessCheck(FALSE)->condition('vid', 'affiliation')->condition('name', $g['types'], 'IN')->execute();
+        $listed = $tids ? (int) \Drupal::entityQuery('node')->accessCheck(FALSE)->condition('type', 'profile')->condition('status', 1)->condition('field_affiliation', array_values($tids), 'IN')->count()->execute() : 0;
+        if ($listed) {
+          $gp = json_decode(HtmlToLayoutBuilder::viewParams('profiles', implode(',', $tids), 'list_item'), TRUE);
+          $gp['field_options'] = ['show_thumbnail' => 'show_thumbnail'];
+          $people_groups[$g['heading']] = json_encode($gp);
+        }
+      }
+    }
+    if (count($people_groups) >= 2) {
+      $own_listed = 0;
+      if ($filter !== '') {
+        $own_listed = (int) \Drupal::entityQuery('node')->accessCheck(FALSE)->condition('type', 'profile')->condition('status', 1)->condition('field_affiliation', array_map('intval', preg_split('/[,&]/', $filter)), 'IN')->count()->execute();
+      }
+      $views = ($own_listed ? ['' => $views[''] ?? $params] : []) + $people_groups;
+      $out['notes'][] = sprintf('People page /%s: D7 showed %d department blocks; each is a profile View under its heading (%s), filtered by its affiliation term, as a list with photos, emeritus last.', $path, count($people_groups), implode(', ', array_keys($people_groups)));
+    }
     $components = [];
     foreach ($views as $heading => $view_params) {
       $block = \Drupal::entityTypeManager()->getStorage('block_content')->create($resources ? [
@@ -1874,7 +1941,11 @@ if ($phase === 'post') {
         'field_view_params' => ['params' => $view_params],
       ] + ($heading !== '' ? ['field_heading' => $heading] : []));
       $block->save();
-      if ($heading !== '') {
+      if ($heading !== '' && isset($people_groups[$heading])) {
+        // A department list shows everyone, as D7 did.
+        $d7_page_size[$block->id()] = 50;
+      }
+      elseif ($heading !== '') {
         $d7_page_size[$block->id()] = 5;
       }
       else {
@@ -1893,6 +1964,27 @@ if ($phase === 'post') {
         'block_revision_id' => $block->getRevisionId(),
         'context_mapping' => [],
       ]);
+    }
+    // Demo board (Michael, Dec 8, CBB /calendar): custom blocks D7 showed
+    // only on this path ("Other Calendars") follow the lists.
+    foreach (D7Context::pathCustomBlocks($path) as $extra) {
+      $extra_html = str_replace(['&#13;', "\r"], '', (string) $extra['html']);
+      if (trim(strip_tags($extra_html)) === '') {
+        continue;
+      }
+      $text = \Drupal::entityTypeManager()->getStorage('block_content')->create(['type' => 'text', 'info' => $extra['title'] ?: 'Text', 'reusable' => FALSE,
+        'field_text' => ['value' => ($extra['title'] !== '' ? '<h2>' . htmlspecialchars($extra['title'], ENT_NOQUOTES) . '</h2>' : '') . $extra_html, 'format' => 'basic_html']]);
+      $text->save();
+      $components[] = new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+        'id' => 'inline_block:text',
+        'label' => $extra['title'] ?: 'Text',
+        'provider' => 'layout_builder',
+        'label_display' => FALSE,
+        'view_mode' => 'full',
+        'block_revision_id' => $text->getRevisionId(),
+        'context_mapping' => [],
+      ]);
+      $out['notes'][] = sprintf('/%s: the D7 block "%s" shown only on this page came too, as a Text block under the list.', $path, $extra['title'] ?: 'untitled');
     }
     $page = $nodes->create(['type' => 'page', 'title' => $page_title, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
     $page->set('layout_builder__layout', array_merge($default_sections, [
@@ -2251,7 +2343,7 @@ if ($phase === 'post') {
     $validator = \Drupal::service('path.validator');
     $redirects = \Drupal::entityTypeManager()->getStorage('redirect');
     $bare = preg_quote(preg_replace('/^www\./', '', $own), '#');
-    $pattern = '#https?://(?:www\.)?' . $bare . '(/[^"\'\s<>?\#]*)?([?\#][^"\'\s<>]*)?#i';
+    $pattern = \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::ownSitePattern($own);
     $moved = 0;
     $stale = [];
     $unlinked_total = 0;
@@ -2308,6 +2400,28 @@ if ($phase === 'post') {
             ->condition('entity_id', $r->entity_id)->condition('revision_id', $r->revision_id)->condition('delta', $r->delta)->execute();
         }
       }
+    }
+    // Demo board (Michael, Dec 8, Archaeology homepage): link fields too
+    // (card, button and spotlight links), not only text. A link to the site's
+    // own domain whose page migrated is a site link, query and fragment kept.
+    $link_fields = 0;
+    $schema_rows = $db->query("SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+      AND COLUMN_NAME LIKE '%\\_uri' AND (TABLE_NAME LIKE 'block\\_content%' OR TABLE_NAME LIKE 'paragraph%' OR TABLE_NAME LIKE 'node\\_\\_%' OR TABLE_NAME LIKE 'node\\_revision\\_\\_%')")->fetchAll();
+    foreach ($schema_rows as $sr) {
+      $table = (string) $sr->TABLE_NAME;
+      $col = (string) $sr->COLUMN_NAME;
+      if (!preg_match('/^[a-z0-9_]+$/', $table . $col)) {
+        continue;
+      }
+      foreach ($db->query("SELECT DISTINCT $col AS uri FROM {{$table}} WHERE $col LIKE :h", [':h' => '%' . $db->escapeLike(preg_replace('/^www\./', '', $own)) . '%'])->fetchCol() as $uri) {
+        if (preg_match($pattern, (string) $uri, $m) && $m[0] === $uri && ($l = $local($m)) !== NULL) {
+          $n = $db->update($table)->fields([$col => 'internal:' . $l])->condition($col, $uri)->execute();
+          $link_fields += str_contains($table, 'revision') ? 0 : (int) $n;
+        }
+      }
+    }
+    if ($link_fields) {
+      $out['notes'][] = "Links to the live D7 site ($own) in link fields (cards, buttons): $link_fields now point at the migrated page.";
     }
     foreach (\Drupal::entityTypeManager()->getStorage('menu_link_content')->loadMultiple() as $link) {
       $uri = (string) $link->get('link')->uri;
@@ -2428,6 +2542,27 @@ if ($phase === 'post') {
   }
   if ($tagged) {
     $out['notes'][] = "Landing pages: tagged $tagged hand-picked pages so each landing page's pages View lists them (A to Z, not D7's order).";
+  }
+
+  // --- Demo board (Michael, Dec 8, Chubb homepage News): a list of only some
+  // of the site's post types (news, not fellows) is filtered by a post
+  // category named after them; tag those posts with it here.
+  foreach ((array) \Drupal::state()->get('ys_migrate_spike.post_type_categories', []) as $tid => $types) {
+    $count = 0;
+    foreach ($d7->query('SELECT nid FROM {node} WHERE type IN (:t[]) AND status = 1', [':t[]' => array_values((array) $types)])->fetchCol() as $d7_nid) {
+      $post = ($nid = $node_for($d7_nid)) ? \Drupal::entityTypeManager()->getStorage('node')->load($nid) : NULL;
+      if (!$post || $post->bundle() !== 'post' || !$post->hasField('field_category')) {
+        continue;
+      }
+      $have = array_map('intval', array_column($post->get('field_category')->getValue(), 'target_id'));
+      if (!in_array((int) $tid, $have, TRUE)) {
+        $post->get('field_category')->appendItem(['target_id' => (int) $tid]);
+        $post->save();
+        $count++;
+      }
+    }
+    $term = \Drupal::entityTypeManager()->getStorage('taxonomy_term')->load($tid);
+    $out['notes'][] = sprintf('Post lists of only %s: %d post(s) tagged with the category "%s", and those lists show only it (the site has other post types).', implode(', ', (array) $types), $count, $term ? $term->label() : $tid);
   }
 
   // --- Rule gaps (Michael, 2026-12-03, empty-upcoming-events): a site with

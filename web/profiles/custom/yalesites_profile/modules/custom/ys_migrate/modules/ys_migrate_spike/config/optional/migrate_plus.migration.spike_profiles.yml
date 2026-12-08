@@ -48,9 +48,16 @@ process:
     - { plugin: null_coalesce, source: ['field_people_image/0/fid', picture] }
     - { plugin: skip_on_empty, method: process }
   field_media: { plugin: migration_lookup, migration: spike_media, source: '@_photo', no_stub: true }
+  # Demo board (Dec 8, Environmental Humanities Steering Committee 2 of 20):
+  # every people type an account has, not only the first. D7 lists filter on
+  # any of them (19 of 21 committee members had it as their second value).
   field_affiliation:
-    - { plugin: callback, callable: ucfirst, source: 'field_people_type/0/value' }
-    - { plugin: entity_generate, entity_type: taxonomy_term, bundle_key: vid, bundle: affiliation, value_key: name }
+    plugin: sub_process
+    source: field_people_type
+    process:
+      target_id:
+        - { plugin: callback, callable: ucfirst, source: value }
+        - { plugin: entity_generate, entity_type: taxonomy_term, bundle_key: vid, bundle: affiliation, value_key: name }
   # Michael (2026-10-24 evening): D7 profile fields with no YaleSites field
   # (office, lab, year, specialization, research areas, ORCID and lab links)
   # are labeled lines above the bio: D7's own labels, only fields D7 showed.

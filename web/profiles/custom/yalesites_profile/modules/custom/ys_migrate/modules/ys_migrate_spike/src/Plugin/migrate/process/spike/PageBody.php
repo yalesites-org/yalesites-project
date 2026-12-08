@@ -26,6 +26,22 @@ class PageBody extends ProcessPluginBase {
    */
   public function transform($value, MigrateExecutableInterface $migrate_executable, Row $row, $destination_property) {
     [$nid, $type, $body] = array_pad((array) $value, 3, '');
+    // Demo board (Michael, Dec 8, faculty.yale.edu): a Panels node (the D7
+    // homepage) keeps its content in panes, not the body.
+    if (in_array((string) $type, ['panel', 'panels', 'panel_node'], TRUE)) {
+      try {
+        $panels = D7Context::panelsHtml((int) $nid);
+        if ($panels['skipped']) {
+          $skipped = (array) \Drupal::state()->get('ys_migrate_spike.panels_skipped', []);
+          $skipped[(string) $nid] = $panels['skipped'];
+          \Drupal::state()->set('ys_migrate_spike.panels_skipped', $skipped);
+        }
+        return $panels['html'] !== '' ? $panels['html'] : $body;
+      }
+      catch (\Exception) {
+        return $body;
+      }
+    }
     $field = static::field((string) $type, (array) \Drupal::state()->get('ys_migrate_spike.page_body', []));
     if ($field === NULL) {
       return $body;

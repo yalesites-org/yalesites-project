@@ -217,6 +217,25 @@ class ExtraFields extends ProcessPluginBase {
   }
 
   /**
+   * One image-and-link tile as card HTML (cardPiece() reads it).
+   *
+   * The link's words are the card (its heading and link); the image is a
+   * public D7 file.
+   */
+  public static function tileHtml(string $url, string $title, string $uri, string $alt): string {
+    $title = trim(strip_tags(html_entity_decode($title)));
+    if ($title === '') {
+      $title = trim(preg_replace('#^https?://(www\.)?#', '', rtrim($url, '/')));
+    }
+    $img = '';
+    if (str_starts_with($uri, 'public://')) {
+      $rel = substr($uri, strlen('public://'));
+      $img = '<img src="/sites/default/files/' . htmlspecialchars(implode('/', array_map('rawurlencode', explode('/', $rel))), ENT_QUOTES) . '" alt="' . htmlspecialchars(trim($alt) !== '' ? trim($alt) : $title, ENT_QUOTES) . '">';
+    }
+    return '<div>' . $img . '<p><a href="' . htmlspecialchars($url, ENT_QUOTES) . '">' . htmlspecialchars($title, ENT_NOQUOTES) . '</a></p></div>';
+  }
+
+  /**
    * A node's D7 paragraphs items, in order, as HTML.
    *
    * Each item's short text subfield is its heading (h2); its field collection
@@ -225,11 +244,41 @@ class ExtraFields extends ProcessPluginBase {
   public static function paragraphsHtml(string $field, int $nid): string {
     $db = D7Context::db();
     $html = '';
+    // Demo board (Michael, Dec 8, Environmental Humanities /about/programs):
+    // items that are only an image and a link (D7's tiles) were dropped. In
+    // a run they are Custom Cards: the image, the link's words as the card.
+    $tiles = [];
+    $flush = static function () use (&$tiles, &$html): void {
+      if ($tiles) {
+        $html .= '<div data-spike-cards="">' . implode('', $tiles) . '</div>';
+        $tiles = [];
+      }
+    };
     foreach ($db->query("SELECT {$field}_value FROM {field_data_{$field}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol() as $item) {
       $bundle = (string) $db->query('SELECT bundle FROM {paragraphs_item} WHERE item_id = :i', [':i' => (int) $item])->fetchField();
       $subs = $db->query("SELECT i.field_name, c.type, i.data FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
         WHERE i.entity_type = 'paragraphs_item' AND i.bundle = :b AND i.deleted = 0", [':b' => $bundle])->fetchAll();
       usort($subs, static fn($a, $b) => ((@unserialize((string) $a->data, ['allowed_classes' => FALSE]) ?: [])['display']['default']['weight'] ?? 0) <=> ((@unserialize((string) $b->data, ['allowed_classes' => FALSE]) ?: [])['display']['default']['weight'] ?? 0));
+      $types = array_column($subs, 'type');
+      if (in_array('image', $types, TRUE) && in_array('link_field', $types, TRUE) && !array_intersect($types, ['text', 'text_long', 'text_with_summary', 'field_collection'])) {
+        $img = NULL;
+        $link = NULL;
+        foreach ($subs as $sub) {
+          $f = $sub->field_name;
+          if ($sub->type === 'image' && !$img) {
+            $img = $db->query("SELECT fm.uri, a.{$f}_alt AS alt FROM {field_data_$f} a JOIN {file_managed} fm ON fm.fid = a.{$f}_fid
+              WHERE a.entity_type = 'paragraphs_item' AND a.entity_id = :i AND a.deleted = 0 ORDER BY a.delta LIMIT 1", [':i' => (int) $item])->fetchObject() ?: NULL;
+          }
+          if ($sub->type === 'link_field' && !$link) {
+            $link = $db->query("SELECT {$f}_url AS url, {$f}_title AS title FROM {field_data_$f} WHERE entity_type = 'paragraphs_item' AND entity_id = :i AND deleted = 0 ORDER BY delta LIMIT 1", [':i' => (int) $item])->fetchObject() ?: NULL;
+          }
+        }
+        if ($link && trim((string) $link->url) !== '') {
+          $tiles[] = self::tileHtml((string) $link->url, (string) $link->title, $img ? (string) $img->uri : '', $img ? (string) $img->alt : '');
+          continue;
+        }
+      }
+      $flush();
       foreach ($subs as $sub) {
         $where = "WHERE entity_type = 'paragraphs_item' AND entity_id = :i AND deleted = 0 ORDER BY delta";
         if (in_array($sub->type, ['text', 'text_long'], TRUE)) {
@@ -245,6 +294,7 @@ class ExtraFields extends ProcessPluginBase {
         }
       }
     }
+    $flush();
     return $html;
   }
 
