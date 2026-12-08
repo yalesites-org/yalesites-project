@@ -611,7 +611,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $cluster_tids = [];
       foreach (array_keys($clusters) as $cluster) {
-        $cluster_tids[$cluster] = $this->term('affiliation', mb_substr($cluster, 0, 255));
+        $cluster_tids[$cluster] = $this->term('affiliation', mb_substr((string) $cluster, 0, 255));
       }
       foreach ($plan['entries'] as $n => $e) {
         $aff = $e['affiliation'] ?? 'Current';
@@ -664,7 +664,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         foreach ($clusters as $cluster => $members) {
           $photos = count(array_filter($members, static fn($n) => !empty($plan['entries'][$n]['photo'])));
           $mode = $photos >= 0.5 * count($members) ? 'card' : 'list_item';
-          $out .= '<p>[[spike:profiles:' . $cluster_tids[$cluster] . ':' . $mode . '|' . htmlspecialchars($cluster, ENT_NOQUOTES) . ']]</p>';
+          $out .= '<p>[[spike:profiles:' . $cluster_tids[$cluster] . ':' . $mode . '|' . htmlspecialchars((string) $cluster, ENT_NOQUOTES) . ']]</p>';
         }
         $this->report(sprintf('People list page with group headings: %d profiles, one profile View per group (%d), each filtered by its group\'s affiliation term', count($plan['entries']), count($clusters)));
         return $out . ($plan['rest_html'] ?? '');

@@ -1148,6 +1148,13 @@ final class D7Context {
       if (!str_starts_with($field, 'field_') || !is_array($f['value'] ?? NULL) || !$f['value']) {
         continue;
       }
+      // Crash guard (rerun Dec 8, ycej): a filter on another column (such
+      // as an entity reference _target_id) has no field_data_ table under
+      // this name; skip it instead of failing the page migration.
+      if (!$db->schema()->tableExists("field_data_$field")
+        || (!$db->schema()->fieldExists("field_data_$field", "{$field}_tid") && !$db->schema()->fieldExists("field_data_$field", "{$field}_value"))) {
+        continue;
+      }
       $values = array_keys($f['value']);
       $group = [];
       foreach ($values as $v) {
