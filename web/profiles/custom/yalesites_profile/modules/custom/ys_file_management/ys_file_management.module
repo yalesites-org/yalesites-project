@@ -5,6 +5,7 @@
  * YaleSites File Management module.
  */
 
+use Drupal\file\FileInterface;
 use Drupal\ys_file_management\Plugin\Validation\Constraint\ImageGuidanceFileSizeLimitConstraint;
 
 /**
@@ -47,5 +48,23 @@ function ys_file_management_help($route_name, $route_match) {
 function ys_file_management_validation_constraint_alter(array &$definitions): void {
   if (isset($definitions['FileSizeLimit'])) {
     $definitions['FileSizeLimit']['class'] = ImageGuidanceFileSizeLimitConstraint::class;
+  }
+}
+
+/**
+ * Implements hook_file_presave().
+ *
+ * Drupal 11 only logs a security rename of an upload. Tell the editor, as
+ * Drupal 10 did, so they know why the file name changed.
+ */
+function ys_file_management_file_presave(FileInterface $file): void {
+  if (!$file->isNew()) {
+    return;
+  }
+  $subscriber = \Drupal::service('ys_file_management.security_rename_notice');
+  if ($subscriber->consume((string) $file->getFilename())) {
+    \Drupal::messenger()->addStatus(t('For security reasons, your upload has been renamed to %filename.', [
+      '%filename' => $file->getFilename(),
+    ]));
   }
 }
