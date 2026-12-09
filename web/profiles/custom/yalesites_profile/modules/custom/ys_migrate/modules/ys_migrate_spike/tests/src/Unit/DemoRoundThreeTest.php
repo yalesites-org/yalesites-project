@@ -317,4 +317,25 @@ class DemoRoundThreeTest extends UnitTestCase {
     $this->assertNull(D7Context::paneTile('<p><img src="/a.jpg"></p>', 'Faculty Data'));
   }
 
+  /**
+   * Round 4 (Archaeology /people): a page-only block's title and place.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::shownBlockTitle
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::blockAboveMain
+   */
+  public function testPathBlockTitleAndPlace(): void {
+    // D7 shows no title when the block title is empty or <none>; the admin
+    // description ("Faculty intro") is never shown.
+    $this->assertSame('', D7Context::shownBlockTitle(''));
+    $this->assertSame('', D7Context::shownBlockTitle('<none>'));
+    $this->assertSame('Other Calendars', D7Context::shownBlockTitle(' Other Calendars '));
+    // Content region above the main block (weight -65 < -64): above the list.
+    $this->assertTrue(D7Context::blockAboveMain('content', -65, -64));
+    $this->assertFalse(D7Context::blockAboveMain('content', -10, -64));
+    $this->assertTrue(D7Context::blockAboveMain('preface_first', 5, -64));
+    $this->assertFalse(D7Context::blockAboveMain('sidebar_second', 1, -64));
+    $this->assertFalse(D7Context::blockAboveMain('postscript_first', -99, -64));
+    $this->assertFalse(D7Context::blockAboveMain('content', -65, NULL));
+  }
+
 }

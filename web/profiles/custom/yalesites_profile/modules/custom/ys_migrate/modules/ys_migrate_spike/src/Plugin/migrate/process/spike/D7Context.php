@@ -311,7 +311,11 @@ final class D7Context {
   public static function pathCustomBlocks(string $path): array {
     $db = self::db();
     $theme = (string) self::variable('theme_default');
-    $rows = $db->query("SELECT delta, title, pages FROM {block} WHERE module = 'block' AND theme = :t AND status = 1 AND region <> '-1' AND visibility = 1 ORDER BY weight",
+    // Round 4 (Michael, Dec 9, Archaeology /people): where D7 drew the block.
+    // Above the main content (the page's list) in a region above it, or in
+    // the content region at a lower weight than the main block; else below.
+    $main = $db->query("SELECT weight FROM {block} WHERE theme = :t AND module = 'system' AND delta = 'main'", [':t' => $theme])->fetchField();
+    $rows = $db->query("SELECT delta, title, pages, region, weight FROM {block} WHERE module = 'block' AND theme = :t AND status = 1 AND region <> '-1' AND visibility = 1 ORDER BY weight",
       [':t' => $theme])->fetchAll();
     $out = [];
     foreach ($rows as $r) {
@@ -323,10 +327,33 @@ final class D7Context {
       if (!$block || trim(strip_tags((string) $block->body, '<img>')) === '') {
         continue;
       }
-      $title = trim((string) $r->title);
-      $out[] = ['title' => $title === '<none>' ? '' : ($title !== '' ? $title : trim((string) $block->info)), 'html' => (string) $block->body];
+      $out[] = [
+        'title' => self::shownBlockTitle((string) $r->title),
+        'html' => (string) $block->body,
+        'above' => self::blockAboveMain((string) $r->region, (int) $r->weight, $main === FALSE ? NULL : (int) $main),
+      ];
     }
     return $out;
+  }
+
+  /**
+   * The title D7 shows on a custom block: its block title, unless empty or
+   * <none>. Never the block's admin description (block_custom.info): D7
+   * shows no title for a custom block without one.
+   */
+  public static function shownBlockTitle(string $title): string {
+    $title = trim($title);
+    return $title === '<none>' ? '' : $title;
+  }
+
+  /**
+   * Whether D7 draws a block above the page's main content.
+   */
+  public static function blockAboveMain(string $region, int $weight, ?int $main_weight): bool {
+    if (in_array($region, self::ABOVE_REGIONS, TRUE)) {
+      return TRUE;
+    }
+    return $region === 'content' && $main_weight !== NULL && $weight < $main_weight;
   }
 
   /**

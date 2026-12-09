@@ -2035,6 +2035,7 @@ if ($phase === 'post') {
     }
     // Demo board (Michael, Dec 8, CBB /calendar): custom blocks D7 showed
     // only on this path ("Other Calendars") follow the lists.
+    $above_components = [];
     foreach (D7Context::pathCustomBlocks($path) as $extra) {
       $extra_html = str_replace(['&#13;', "\r"], '', (string) $extra['html']);
       if (trim(strip_tags($extra_html)) === '') {
@@ -2043,7 +2044,7 @@ if ($phase === 'post') {
       $text = \Drupal::entityTypeManager()->getStorage('block_content')->create(['type' => 'text', 'info' => $extra['title'] ?: 'Text', 'reusable' => FALSE,
         'field_text' => ['value' => ($extra['title'] !== '' ? '<h2>' . htmlspecialchars($extra['title'], ENT_NOQUOTES) . '</h2>' : '') . $extra_html, 'format' => 'basic_html']]);
       $text->save();
-      $components[] = new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+      $extra_component = new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
         'id' => 'inline_block:text',
         'label' => $extra['title'] ?: 'Text',
         'provider' => 'layout_builder',
@@ -2052,11 +2053,18 @@ if ($phase === 'post') {
         'block_revision_id' => $text->getRevisionId(),
         'context_mapping' => [],
       ]);
-      $out['notes'][] = sprintf('/%s: the D7 block "%s" shown only on this page came too, as a Text block under the list.', $path, $extra['title'] ?: 'untitled');
+      // Round 4 (Michael, Dec 9): where D7 drew it, above or below the list.
+      if (!empty($extra['above'])) {
+        $above_components[] = $extra_component;
+      }
+      else {
+        $components[] = $extra_component;
+      }
+      $out['notes'][] = sprintf('/%s: the D7 block%s shown only on this page came too, as a Text block %s the list.', $path, $extra['title'] !== '' ? ' "' . $extra['title'] . '"' : '', !empty($extra['above']) ? 'above' : 'under');
     }
     $page = $nodes->create(['type' => 'page', 'title' => $page_title, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
     $page->set('layout_builder__layout', array_merge($default_sections, [
-      new Section('layout_onecol', ['label' => 'Content Section'], $components, ['layout_builder_lock' => ['lock' => []]]),
+      new Section('layout_onecol', ['label' => 'Content Section'], array_merge($above_components, $components), ['layout_builder_lock' => ['lock' => []]]),
     ]));
     $page->set('path', ['alias' => "/$path", 'pathauto' => 0]);
     $page->save();
