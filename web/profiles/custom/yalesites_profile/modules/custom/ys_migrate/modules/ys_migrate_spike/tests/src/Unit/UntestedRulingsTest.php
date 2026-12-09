@@ -203,14 +203,16 @@ class UntestedRulingsTest extends UnitTestCase {
     $this->assertNull($match('https://news.forscherlab.yale.edu/x'));
     $this->assertNull($match('mailto:info@forscherlab.yale.edu'));
 
-    // The unlink step: a link left pointing at the D7 domain keeps its words.
-    $unlink = static fn(string $html): string => preg_replace('#<a\b[^>]*\bhref=["\']https?://(?:www\.)?' . $bare . '(?:[/?\#][^"\']*)?["\'][^>]*>(.*?)</a>#is', '$1', $html);
+    // Demo board round 3 (Michael, Dec 8) replaces the unlink step: a link
+    // still pointing at the D7 domain (a page that didn't migrate) keeps its
+    // link on the site's own address for that page; the old domain goes.
     $src = file_get_contents(dirname(__DIR__, 3) . '/scripts/site_settings.php');
-    $this->assertStringContainsString("preg_replace('#<a\\b[^>]*\\bhref=[\"\\']https?://(?:www\\.)?' . \$bare . '(?:[/?\\#][^\"\\']*)?[\"\\'][^>]*>(.*?)</a>#is', '\$1', \$new, -1, \$unlinked)", $src);
-    $this->assertSame('<p>See the <em>archive</em> for more.</p>', $unlink('<p>See the <a href="https://forscherlab.yale.edu/gallery/old" target="_blank"><em>archive</em></a> for more.</p>'));
-    $this->assertSame('<p>Old site</p>', $unlink("<p><a href='http://www.forscherlab.yale.edu'>Old site</a></p>"));
+    $this->assertStringContainsString('HtmlToLayoutBuilder::ownDomainLinksRelative($new, $own, $unlinked, $webform_paths)', $src);
+    $rel = static fn(string $html): string => HtmlToLayoutBuilder::ownDomainLinksRelative($html, 'forscherlab.yale.edu');
+    $this->assertSame('<p>See the <a href="/gallery/old" target="_blank"><em>archive</em></a> for more.</p>', $rel('<p>See the <a href="https://forscherlab.yale.edu/gallery/old" target="_blank"><em>archive</em></a> for more.</p>'));
+    $this->assertSame("<p><a href='/'>Old site</a></p>", $rel("<p><a href='http://www.forscherlab.yale.edu'>Old site</a></p>"));
     $kept = '<p><a href="https://medicine.yale.edu/forscherlab">Lab page</a></p>';
-    $this->assertSame($kept, $unlink($kept));
+    $this->assertSame($kept, $rel($kept));
   }
 
   /**

@@ -207,6 +207,13 @@ final class D7Context {
       }
       elseif ($r['type'] === 'block' && preg_match('/^block-(\d+)$/', $r['subtype'], $m) && ($custom = self::customBlock($m[1]))) {
         $title = $override ?? (string) ($db->query("SELECT title FROM {block} WHERE module = 'block' AND delta = :d AND theme = :t", [':d' => $m[1], ':t' => $theme])->fetchField() ?: '');
+        // Demo board round 3 (Michael, Dec 8, faculty "Faculty Data"): a pane
+        // that is its title over one linked image is a tile: a card with the
+        // image, the title as its heading, linking where the image did.
+        if (($tile = self::paneTile((string) $custom->body, (string) $title)) !== NULL) {
+          $html .= $tile;
+          continue;
+        }
         $html .= $heading($title) . (string) $custom->body;
         continue;
       }
@@ -229,6 +236,49 @@ final class D7Context {
       $skipped[] = trim($r['type'] . ' ' . $r['subtype']);
     }
     return ['html' => $html, 'skipped' => $skipped];
+  }
+
+  /**
+   * A pane's title over a single linked image as card HTML, or NULL.
+   *
+   * The card markup is the one cardPiece() reads (a data-spike-cards box of
+   * one card): the image, then a paragraph with the link, whose words are
+   * the pane title.
+   */
+  public static function paneTile(string $body, string $title): ?string {
+    $title = trim(strip_tags(html_entity_decode($title)));
+    if ($title === '' || $title === '<none>' || trim($body) === '') {
+      return NULL;
+    }
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?><div id="r">' . $body . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    $root = $doc->getElementById('r');
+    if (!$root || $root->getElementsByTagName('img')->length !== 1 || $root->getElementsByTagName('a')->length !== 1
+      || trim(str_replace("\u{a0}", ' ', $root->textContent)) !== '') {
+      return NULL;
+    }
+    $img = $root->getElementsByTagName('img')->item(0);
+    $a = $root->getElementsByTagName('a')->item(0);
+    $inside = FALSE;
+    for ($n = $img->parentNode; $n && $n !== $root; $n = $n->parentNode) {
+      $inside = $inside || $n === $a;
+    }
+    $href = trim((string) $a->getAttribute('href'));
+    if (!$inside || $href === '') {
+      return NULL;
+    }
+    // A link by D7 node number goes by the page's address (node numbers
+    // change in the migration; aliases come over).
+    if (preg_match('#^/?node/(\d+)$#', $href, $nm)) {
+      try {
+        $alias = (string) self::db()->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/{$nm[1]}"])->fetchField();
+        $href = $alias !== '' ? '/' . ltrim($alias, '/') : $href;
+      }
+      catch (\Exception) {
+      }
+    }
+    return '<div data-spike-cards=""><div><img src="' . htmlspecialchars((string) $img->getAttribute('src'), ENT_QUOTES) . '" alt="' . htmlspecialchars((string) $img->getAttribute('alt'), ENT_QUOTES) . '">'
+      . '<p><a href="' . htmlspecialchars($href, ENT_QUOTES) . '">' . htmlspecialchars($title, ENT_NOQUOTES) . '</a></p></div></div>';
   }
 
   /**
@@ -1424,6 +1474,84 @@ final class D7Context {
   }
 
   /**
+   * What a D7 views display shows and offers, for the View block mapping.
+   *
+   * Demo board round 3 (Michael, Dec 8, findings 6 and 10): the display's
+   * own options over the default display's: its style (grid, table, list),
+   * whether a row shows an image, its pager and item count, its exposed
+   * filters and its first sort. The live layout measured on the D7 page
+   * (poc/d7probe.cjs viewsLayout, side-by-side rows) wins over the style.
+   *
+   * @return array
+   *   style, image (bool), layout (grid, stack or ''), pager (none, some,
+   *   full), per_page, exposed (each: field, column, label, search), sort
+   *   (field, order) or NULL.
+   */
+  public static function viewDisplayShape(string $view_delta): array {
+    $view_delta = self::viewDelta($view_delta);
+    [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
+    $rows = self::db()->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
+      [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    $default = isset($rows['default']) ? (@unserialize((string) $rows['default'], ['allowed_classes' => FALSE]) ?: []) : [];
+    $own = $display !== 'default' && isset($rows[$display]) ? (@unserialize((string) $rows[$display], ['allowed_classes' => FALSE]) ?: []) : [];
+    $layouts = (array) \Drupal::state()->get('ys_migrate_spike.views_layout', []);
+    $live = (array) ($layouts[$view_delta] ?? []);
+    return self::shapeFromOptions($own + $default, $live);
+  }
+
+  /**
+   * ViewDisplayShape() from merged display options and a live measurement.
+   */
+  public static function shapeFromOptions(array $o, array $live = []): array {
+    $image = FALSE;
+    foreach ((array) ($o['fields'] ?? []) as $name => $f) {
+      if (!empty($f['exclude'])) {
+        continue;
+      }
+      if (preg_match('/image/', (string) ($f['type'] ?? '')) || preg_match('/(^|_)(image|photo|picture|thumbnail)(_|$)/', (string) $name) || $name === 'picture') {
+        $image = TRUE;
+      }
+    }
+    if (($o['row_plugin'] ?? '') === 'node') {
+      // A rendered teaser: the Yale D7 teaser shows the node's image.
+      $image = TRUE;
+    }
+    if (isset($live['image'])) {
+      $image = (bool) $live['image'];
+    }
+    $pager = (string) ($o['pager']['type'] ?? 'some');
+    $per = (int) ($o['pager']['options']['items_per_page'] ?? 0);
+    $exposed = [];
+    foreach ((array) ($o['filters'] ?? []) as $f) {
+      if (empty($f['exposed'])) {
+        continue;
+      }
+      $field = (string) ($f['field'] ?? '');
+      $exposed[] = [
+        'field' => preg_replace('/_(value|tid|target_id)$/', '', $field),
+        'column' => preg_match('/_(value|tid|target_id)$/', $field, $m) ? $m[1] : '',
+        'table' => (string) ($f['table'] ?? ''),
+        'label' => trim((string) ($f['expose']['label'] ?? '')),
+        'search' => in_array($field, ['keys', 'combine', 'title', 'search_api_views_fulltext'], TRUE),
+      ];
+    }
+    $sort = NULL;
+    foreach ((array) ($o['sorts'] ?? []) as $sf) {
+      $sort = ['field' => (string) ($sf['field'] ?? ''), 'order' => strtoupper((string) ($sf['order'] ?? 'ASC'))];
+      break;
+    }
+    return [
+      'style' => (string) ($o['style_plugin'] ?? 'default'),
+      'image' => $image,
+      'layout' => (string) ($live['layout'] ?? ''),
+      'pager' => $pager,
+      'per_page' => $per,
+      'exposed' => $exposed,
+      'sort' => $sort,
+    ];
+  }
+
+  /**
    * TRUE when every listed D7 type migrates to posts.
    */
   public static function typesArePosts(array $types, array $map): bool {
@@ -1610,6 +1738,15 @@ final class D7Context {
       }
     }
     return FALSE;
+  }
+
+  /**
+   * A grid on the live D7 page (side-by-side rows), else by its style.
+   */
+  public static function viewLooksGrid(string $view_delta): bool {
+    $layouts = (array) \Drupal::state()->get('ys_migrate_spike.views_layout', []);
+    $live = (array) ($layouts[self::viewDelta($view_delta)] ?? []);
+    return isset($live['layout']) ? $live['layout'] === 'grid' : self::viewIsGrid($view_delta);
   }
 
   /**

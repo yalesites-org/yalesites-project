@@ -57,8 +57,11 @@ class HtmlToLayoutBuilderTest extends UnitTestCase {
    * @covers ::splitHtml
    */
   public function testLinksKeptEmptyParagraphsDropped(): void {
-    $parts = HtmlToLayoutBuilder::splitHtml('<p>&nbsp;</p><p><a href="/about" target="_blank" class="btn">About</a></p><p></p>');
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>&nbsp;</p><p><a href="/about" target="_blank">About</a></p><p></p>');
     $this->assertSame([['type' => 'text', 'html' => '<p><a href="/about">About</a></p>']], $parts);
+    // Demo board round 3 (Michael, Dec 8): a link styled as a button is a Button.
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>&nbsp;</p><p><a href="/about" target="_blank" class="btn">About</a></p><p></p>');
+    $this->assertSame([['type' => 'button', 'href' => '/about', 'title' => 'About']], $parts);
   }
 
   /**
@@ -112,9 +115,10 @@ class HtmlToLayoutBuilderTest extends UnitTestCase {
    * @covers ::splitHtml
    */
   public function testBoldParagraphsStayBold(): void {
-    // Sample-30 fix (Dec 6): bold-only labels are no longer promoted.
+    // Demo board round 3 (Michael, Dec 8) replaces the Dec 6 fix: bold-only
+    // lines Editoria11y flags are headings again, one below the last heading.
     $parts = HtmlToLayoutBuilder::splitHtml('<p><strong>Overview</strong></p><p>Intro.</p><h2>Programs</h2><p><b>Summer</b></p><p>Details.</p>');
-    $this->assertSame('<p><strong>Overview</strong></p><p>Intro.</p><h2>Programs</h2><p><b>Summer</b></p><p>Details.</p>', $parts[0]['html']);
+    $this->assertSame('<h2>Overview</h2><p>Intro.</p><h2>Programs</h2><h3>Summer</h3><p>Details.</p>', $parts[0]['html']);
   }
 
   /**

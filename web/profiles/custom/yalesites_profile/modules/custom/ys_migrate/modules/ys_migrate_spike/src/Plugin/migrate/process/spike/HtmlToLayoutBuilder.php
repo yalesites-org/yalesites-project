@@ -213,6 +213,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     // Day round 16 (legacy.yalesites): insert_block / insert_view tokens.
     $html = $this->inlineBlockTokens($html);
+    // Demo board round 3 (Michael, Dec 8): per-page decisions made before
+    // the run (poc/overrides.json "styled_lines") on which styled lines are
+    // headings and which are emphasized text.
+    if ($nid !== '' && ($decisions = self::styledLineDecisionsFor((int) $nid))) {
+      $html = self::applyStyledLines($html, $decisions);
+    }
     // Batch-2 calls board (Michael, 2026-10-29, homepage-items-as-events):
     // dated homepage items that read as events become Events plus an Event
     // View in their place.
@@ -1918,18 +1924,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           catch (\Exception) {
           }
         }
-        $marker = '<p>[[spike:' . $kind . ':' . $filter . '|' . htmlspecialchars($label, ENT_NOQUOTES) . '|' . self::d7Count((string) $b->delta) . '|'
-          . ($more ? str_replace('|', '', $more['href']) . '|' . str_replace('|', '', htmlspecialchars($more['text'], ENT_NOQUOTES)) : '|') . ']]</p>';
-        // Dec 7 second pass (Michael's hub note, yalesite956): on the homepage
-        // a sidebar events list (D7's calendar block) goes in the main
-        // section, as a full events View under the main content.
-        if ($is_front && $kind === 'event_list') {
-          foreach (self::splitHtml($marker, $this->destDir()) as $part) {
-            array_push($this->sidebarOverflow, ...$this->blocksFor($part, FALSE));
-          }
-          $this->report('Homepage sidebar events list (D7 calendar block) moved to the main section: ' . ($label ?: $b->delta));
-          continue;
-        }
+        $marker = self::markerWithDelta('<p>[[spike:' . $kind . ':' . $filter . '|' . htmlspecialchars($label, ENT_NOQUOTES) . '|' . self::d7Count((string) $b->delta) . '|'
+          . ($more ? str_replace('|', '', $more['href']) . '|' . str_replace('|', '', htmlspecialchars($more['text'], ENT_NOQUOTES)) : '|') . ']]</p>', (string) $b->delta);
+        // Dec 7 second pass (Michael's hub note, yalesite956) moved a homepage
+        // sidebar events list into the main section. Demo board round 3
+        // (Michael, Dec 8, Environmental Humanities): it stays where D7 had
+        // it, the condensed Event list in the side column, like any other
+        // sidebar list (below).
         $this->listSlot = 'condensed';
         foreach (self::splitHtml($marker, $this->destDir()) as $part) {
           foreach ($this->blocksFor($part, TRUE) as $block) {
@@ -3132,7 +3133,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $title = self::listHeading($title, $view_title);
         }
         $markers[$b->side ?? ($b->region === 'content' || in_array($b->region, D7Context::BELOW_REGIONS, TRUE) ? 'below' : 'above')][]
-          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:' . $kind . ':'
+          = [$b->pos ?? PHP_INT_MAX, self::markerWithDelta('<p>[[spike:' . $kind . ':'
           // Day round 13 (directedstudies): the D7 list's own date filter
           // says upcoming, past or all events.
           // Michael (chat 2026-11-13, andovernewton): homepage news is a card
@@ -3143,9 +3144,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             // Demo board (Michael, Dec 8, Chubb): a list of only some of the
             // site's post types shows only those (a post category per list).
             . ($kind === 'post_list' && ($type_tid = D7Context::postTypeCategory((string) $b->delta)) ? (string) $type_tid : '')
-            . ($kind === 'event_list' ? '@' . D7Context::eventPeriod((string) $b->delta) . '|' : ($is_front && $kind === 'post_list' ? (D7Context::viewIsGrid((string) $b->delta) ? ':card|' : ':list|') : '|'))
+            . ($kind === 'event_list' ? '@' . D7Context::eventPeriod((string) $b->delta) . '|' : ($is_front && $kind === 'post_list' ? (D7Context::viewLooksGrid((string) $b->delta) ? ':card|' : ':list|') : '|'))
             . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES))
-            . self::homepageListTail($is_front, $kind, (string) $b->delta, $nid) . ']]</p>',
+            . self::homepageListTail($is_front, $kind, (string) $b->delta, $nid) . ']]</p>', (string) $b->delta),
           ];
         continue;
       }
@@ -3379,7 +3380,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $this->report('Quick Tabs tab shows a D7 list with no YaleSites list to match, not carried over: ' . ($t['label'] ?: $t['view']));
         continue;
       }
-      $markers[$i] = '<p>[[spike:' . $kind . ':' . $filter . '|{{tab-heading}}' . ($kind === 'resources' || $is_front ? self::homepageListTail($is_front, $kind, $t['view'], $nid) : '') . ']]</p>';
+      $markers[$i] = self::markerWithDelta('<p>[[spike:' . $kind . ':' . $filter . '|{{tab-heading}}' . ($kind === 'resources' || $is_front ? self::homepageListTail($is_front, $kind, $t['view'], $nid) : '') . ']]</p>', (string) $t['view']);
     }
     $out = self::quicktabsStack($tabs, $markers);
     // Michael (chat 2026-10-31): "Keep split, flag it.".
@@ -3491,7 +3492,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $delta = strtolower($kind) === 'view' ? $a . '-' . ($b ?: 'default') : $b;
           $list = D7Context::listKindFor($delta);
           if ($list) {
-            return '<p>[[spike:' . $list . ':' . ($list === 'event_list' ? '@' . D7Context::eventPeriod($delta) . '|' : '|') . ']]</p>';
+            return self::markerWithDelta('<p>[[spike:' . $list . ':' . ($list === 'event_list' ? '@' . D7Context::eventPeriod($delta) . '|' : '|') . ']]</p>', $delta);
           }
         }
         elseif (strtolower($a) === 'block' && $b !== '' && ($custom = D7Context::customBlock($b))) {
@@ -4161,9 +4162,26 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $type = $part['type'];
     }
     $blocks = [];
+    $this->pendingShape = NULL;
     switch ($type) {
       case 'text':
         $blocks[] = $this->textBlock($this->ensureDocuments($part['html']));
+        break;
+
+      case 'button':
+        $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['href']), 'title' => $part['title']]]]);
+        $this->report('D7 button became a Button Link: ' . $part['title']);
+        break;
+
+      case 'emphasized':
+        // Demo board round 3 (Michael, Dec 8, Archaeology intros): a lead
+        // line D7 styled for emphasis is a Text block in the Emphasized style.
+        $block = $this->textBlock($this->ensureDocuments($part['html']));
+        if ($block->hasField('field_style_variation')) {
+          $block->set('field_style_variation', 'emphasized');
+          $block->save();
+        }
+        $blocks[] = $block;
         break;
 
       case 'image':
@@ -4288,6 +4306,14 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
 
       case 'list':
         $heading = $part['heading'] !== '' ? ['field_heading' => $part['heading']] : [];
+        $this->pendingShape = NULL;
+        if (($part['delta'] ?? '') !== '' && $part['bundle'] !== 'resources') {
+          try {
+            $this->pendingShape = D7Context::viewDisplayShape((string) $part['delta']);
+          }
+          catch (\Exception) {
+          }
+        }
         if ($part['bundle'] === 'resources') {
           // Round 6: citations are Resources; Resource View, condensed (Michael:
           // Resource View is the exception to "prefer the View block").
@@ -4559,6 +4585,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // Sample-30 fix (Dec 6): bold-only labels (dates, greetings, "Dear
     // Colleagues") stay bold text; only real headings are re-leveled.
     // boldParagraphsToHeadings() is no longer called.
+    // Demo board round 3 (Michael, Dec 8): lines Editoria11y flags as
+    // possible headings become headings (fakeHeadings()); dates, greetings,
+    // lead-ins and name lists still stay bold.
+    self::emphasisLines($doc, $root);
+    self::fakeHeadings($doc, $root);
+    self::anchorTargets($doc, $root);
     self::definitionLists($doc, $root);
 
     $pieces = [];
@@ -4767,6 +4799,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // Gap board (Michael, 2026-10-30, newsletter-embedded-forms): a signup
     // form pasted into the page leaves a placeholder; the owner rebuilds it
     // as a Microsoft Form.
+    // Demo board round 3 (Michael, Dec 8, CBB "Apply through GSAS"): a
+    // button D7 drew (a one-button form going to a page, or a paragraph that
+    // is only a link styled as a button) is a Button Link where it was.
+    if (in_array($tag, ['form', 'p', 'div'], TRUE) && ($button = self::buttonPiece($node))) {
+      return [$button];
+    }
     if ($tag === 'form' && ($service = self::newsletterService($node))) {
       return [['type' => 'newsletter_form', 'service' => $service, 'action' => trim((string) $node->getAttribute('action'))]];
     }
@@ -4793,6 +4831,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     if ($tag === 'div' && $node->hasAttribute('data-spike-side') && ($side = self::sidePieces($node, $dest_dir)) !== NULL) {
       return $side;
+    }
+    if ($tag === 'div' && $node->hasAttribute('data-spike-emphasis')) {
+      $inner = '';
+      foreach ($node->childNodes as $c) {
+        $inner .= $node->ownerDocument->saveHTML($c);
+      }
+      return trim(strip_tags($inner)) !== '' ? [['type' => 'emphasized', 'html' => trim($inner)]] : [];
     }
     if ($tag === 'div' && $node->hasAttribute('data-spike-notice')) {
       $kids = self::mergeText(self::walkChildren($node, $dest_dir));
@@ -4853,11 +4898,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // Round 6: profiles|<affiliation tid>|<heading>, resources||<heading>.
       // Homepage board: ...|<heading>|<limit>|<more link url>|<more link text>.
       [$filter, $heading, $limit, $href, $text] = str_contains($m[2], '|') ? array_pad(explode('|', $m[2], 5), 5, '') : ['', $m[2], '', '', ''];
+      // Demo board round 3: "!view-display" after the filter names the D7
+      // view the list came from (markerWithDelta()).
+      $delta = '';
+      if (preg_match('/^(.*)!([A-Za-z0-9_\-]+)$/s', trim($filter), $dm)) {
+        [$filter, $delta] = [$dm[1], $dm[2]];
+      }
       return [[
         'type' => 'list',
         'bundle' => $m[1],
         'heading' => trim($heading),
         'filter' => trim($filter),
+        'delta' => $delta,
         'limit' => (int) $limit,
         'more' => trim($href) !== '' ? ['href' => html_entity_decode(trim($href)), 'text' => html_entity_decode(trim($text))] : NULL,
       ],
@@ -5427,8 +5479,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // heading above it to nest under is a small label, not a section
       // heading; it becomes bold text instead of being promoted to an H2 or
       // H3, and doesn't count toward the order.
-      $open = array_filter($stack, static fn ($s) => $s[0] < $level);
-      if (($level >= 5 && (!$open || end($open)[1] + 1 <= 3)) || self::isDateTimeText(strip_tags($m[3]))) {
+      // Demo board round 3 (Michael, Dec 8, CBB Master's tracks): an h5 or
+      // h6 is a heading at the next level down like any other (a bold line
+      // is what Editoria11y flags). Only a full date or time stays bold.
+      if (self::isDateTimeText(strip_tags($m[3]))) {
         $changed++;
         return '<p><strong>' . $m[3] . '</strong></p>';
       }
@@ -5437,11 +5491,14 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $new = $stack ? min(6, end($stack)[1] + 1) : 2;
       $stack[] = [$level, $new];
-      if ($new === $level) {
+      // D7 showed a lowercase heading capitalized (theme text-transform): the
+      // heading keeps the case visitors saw, as Title Case.
+      $inner = self::headingCase($m[3], $m[2]);
+      if ($new === $level && $inner === $m[3]) {
         return $m[0];
       }
       $changed++;
-      return "<h$new{$m[2]}>{$m[3]}</h$new>";
+      return "<h$new{$m[2]}>{$inner}</h$new>";
     }, $html);
     return [$out ?? $html, $changed];
   }
@@ -6144,6 +6201,121 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * A list marker naming the D7 view it came from: "!view-display" after
+   * its filter (before the first "|"), read back by walk().
+   */
+  public static function markerWithDelta(string $marker, string $delta): string {
+    $delta = D7Context::viewDelta($delta);
+    if (!preg_match('/^[A-Za-z0-9_\-]+$/', $delta) || !preg_match('/^(<p>\[\[spike:[a-z_]+:)([^|\]]*)(.*)$/s', $marker, $m)) {
+      return $marker;
+    }
+    return $m[1] . $m[2] . '!' . $delta . $m[3];
+  }
+
+  /**
+   * View block params set the way the D7 view showed its list.
+   *
+   * Demo board round 3 (Michael, Dec 8, findings 6 and 10): every View uses
+   * what the View block offers to match D7, not a default.
+   * - Display: a grid (measured side by side, or a grid style) is the Card
+   *   Grid; a list or table with images is the List; without images, the
+   *   Condensed list. A block type with a fixed display keeps it.
+   * - Images: the List shows teaser images only when D7's rows had them.
+   * - Pager: D7's full or mini pager is a pager with D7's count; a fixed
+   *   count is a limited list; no pager is all items.
+   * - Exposed filters: a filter visitors could set on a term or list field
+   *   is the Category filter (the caller fills in its terms); any exposed
+   *   filter also turns on the search box (Michael's ruling, Dec 8).
+   * - Sort: D7's first sort, when the View block offers it for the type.
+   *
+   * @param array $p
+   *   View block params (decoded).
+   * @param array $shape
+   *   D7Context::viewDisplayShape().
+   */
+  public static function applyD7Shape(array $p, array $shape, bool $fixed_mode = FALSE): array {
+    $type = (string) (($p['filters']['types'] ?? ['post'])[0] ?? 'post');
+    if (!$fixed_mode) {
+      $grid = $shape['layout'] === 'grid' || ($shape['layout'] === '' && D7Context::isGridStyle((string) $shape['style']));
+      $p['view_mode'] = $grid ? 'card' : ($shape['image'] ? 'list_item' : 'condensed');
+    }
+    if (in_array($p['view_mode'] ?? '', ['card', 'list_item'], TRUE)) {
+      $p['field_options'] = $shape['image'] || ($p['view_mode'] ?? '') === 'card' ? ['show_thumbnail' => 'show_thumbnail'] + (array) ($p['field_options'] ?? []) : array_diff_key((array) ($p['field_options'] ?? []), ['show_thumbnail' => 1]);
+    }
+    $per = (int) $shape['per_page'];
+    if (in_array($shape['pager'], ['full', 'mini'], TRUE) && $per > 0) {
+      $p['display'] = 'pager';
+      $p['limit'] = $per;
+    }
+    elseif (in_array($shape['pager'], ['full', 'mini'], TRUE)) {
+      // A pager over 0 items a page: D7 showed them all.
+      $p['display'] = 'all';
+    }
+    elseif ($shape['pager'] === 'some' && $per > 0) {
+      $p['display'] = 'limit';
+      $p['limit'] = $per;
+    }
+    elseif ($shape['pager'] === 'none' || ($shape['pager'] === 'some' && $per === 0)) {
+      $p['display'] = 'all';
+    }
+    // A card or condensed block in a column or sidebar has no room for
+    // filters; only a full View offers them.
+    if ($shape['exposed'] && !$fixed_mode) {
+      $opts = (array) ($p['exposed_filter_options'] ?? []);
+      $opts['show_search_filter'] = 'show_search_filter';
+      foreach ($shape['exposed'] as $e) {
+        if (!$e['search'] && in_array($e['column'], ['value', 'tid', 'target_id'], TRUE)) {
+          $opts['show_category_filter'] = 'show_category_filter';
+          if ($e['label'] !== '' && empty($p['category_filter_label'])) {
+            $p['category_filter_label'] = preg_replace('/^(search|filter)\s+by\s+/i', '', $e['label']);
+          }
+        }
+        if ($type === 'post' && preg_match('/year|date/i', $e['field'] . ' ' . $e['label'])) {
+          $opts['show_year_filter'] = 'show_year_filter';
+        }
+      }
+      $p['exposed_filter_options'] = $opts;
+    }
+    if ($shape['sort']) {
+      $f = $shape['sort']['field'];
+      $dir = $shape['sort']['order'] === 'DESC' ? 'DESC' : 'ASC';
+      $want = match (TRUE) {
+        $f === 'title' => $type === 'page' ? "title:$dir" : NULL,
+        (bool) preg_match('/last_?name/', $f) => $type === 'profile' ? "field_last_name:$dir" : NULL,
+        (bool) preg_match('/created|changed|date|year/', $f) => match ($type) {
+          'post', 'resource' => "field_publish_date:$dir",
+          'event' => "field_event_date:$dir",
+          default => NULL,
+        },
+        default => NULL,
+      };
+      if ($want !== NULL) {
+        $p['sort_by'] = $want;
+      }
+    }
+    return $p;
+  }
+
+  /**
+   * View block params for a D7 list page of posts in one category.
+   *
+   * Demo board round 3 (Michael, Dec 8, Chubb /past-fellows-date): newest
+   * first, with teaser image and text, and on a long list (20 or more) the
+   * Year filter and search box the post View offers. A fixed count (D7's
+   * "current fellow" page showed one) is a limited list with no filters.
+   */
+  public static function postListPageParams(string $tid, int $limit, int $count): string {
+    $p = json_decode(self::viewParams('post_list', $tid, 'list_item', '', $limit), TRUE);
+    $p['sort_by'] = 'field_publish_date:DESC';
+    if (!$limit && $count >= 20) {
+      $p['display'] = 'pager';
+      $p['limit'] = 20;
+      $p['exposed_filter_options'] = ['show_year_filter' => 'show_year_filter', 'show_search_filter' => 'show_search_filter'];
+    }
+    return json_encode($p);
+  }
+
+  /**
    * View block (views_basic) params for a D7 list: post_list or event_list.
    */
   public static function viewParams(string $kind, string $filter = '', string $mode = '', string $period = '', int $limit = 0): string {
@@ -6377,6 +6549,595 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     foreach (['h5', 'h4', 'h3', 'h2', 'h1'] as $h) {
       foreach (iterator_to_array($root->getElementsByTagName($h)) as $el) {
         self::rename($doc, $el, 'h' . ((int) $h[1] + 1));
+      }
+    }
+  }
+
+  /**
+   * Heading HTML in the case D7 showed it: Title Case when every letter is
+   * lowercase (a theme's text-transform made it read capitalized) or the
+   * heading's own style transforms it. Markup is kept; only text changes.
+   */
+  public static function headingCase(string $inner, string $attrs = ''): string {
+    $text = html_entity_decode(strip_tags($inner), ENT_QUOTES | ENT_HTML5);
+    $styled = (bool) preg_match('/text-transform\s*:\s*(uppercase|capitalize)/i', $attrs . ' ' . $inner);
+    $lower = preg_match('/\p{Ll}/u', $text) && !preg_match('/\p{Lu}/u', $text);
+    if (!$lower && !$styled) {
+      return $inner;
+    }
+    $first = TRUE;
+    $out = preg_replace_callback('/>([^<]*)</u', static function ($m) use (&$first) {
+      return '>' . self::titleCase($m[1], $first) . '<';
+    }, '>' . $inner . '<');
+    return $out === NULL ? $inner : substr($out, 1, -1);
+  }
+
+  /**
+   * Title Case for plain text: small words lowercase except first.
+   */
+  public static function titleCase(string $text, bool &$first = TRUE): string {
+    $small = ['a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'in', 'nor', 'of', 'on', 'or', 'the', 'to', 'with', 'vs'];
+    return preg_replace_callback('/[\p{L}][\p{L}\p{N}\'’]*/u', static function ($m) use (&$first, $small) {
+      $w = $m[0];
+      $lw = mb_strtolower($w);
+      $out = (!$first && in_array($lw, $small, TRUE)) ? $lw : (preg_match('/\p{Lu}/u', mb_substr($w, 1)) ? mb_strtoupper(mb_substr($w, 0, 1)) . mb_substr($w, 1) : mb_strtoupper(mb_substr($lw, 0, 1)) . mb_substr($lw, 1));
+      $first = FALSE;
+      return $out;
+    }, $text) ?? $text;
+  }
+
+  /**
+   * A D7 button as a button piece (href, title), or NULL.
+   *
+   * A form whose only visible control is one submit button (hidden fields
+   * aside) is a link to its action, the hidden fields as the query when it
+   * sends by GET. A paragraph or div whose only content is one link with a
+   * button class (btn, button) is that link.
+   */
+  public static function buttonPiece(\DOMElement $el): ?array {
+    $tag = strtolower($el->tagName);
+    if ($tag === 'form') {
+      $action = trim((string) $el->getAttribute('action'));
+      if ($action === '' || preg_match('#^(javascript:|mailto:)#i', $action)) {
+        return NULL;
+      }
+      $submit = NULL;
+      $query = [];
+      foreach ((new \DOMXPath($el->ownerDocument))->query('.//input | .//button | .//select | .//textarea', $el) as $c) {
+        $ctag = strtolower($c->tagName);
+        $type = strtolower((string) ($c->getAttribute('type') ?: ($ctag === 'button' ? 'submit' : 'text')));
+        if ($ctag === 'input' && $type === 'hidden') {
+          if ($c->getAttribute('name') !== '') {
+            $query[(string) $c->getAttribute('name')] = (string) $c->getAttribute('value');
+          }
+          continue;
+        }
+        if (($ctag === 'input' && in_array($type, ['submit', 'button'], TRUE)) || ($ctag === 'button' && $type !== 'reset')) {
+          if ($submit !== NULL) {
+            return NULL;
+          }
+          $submit = $c;
+          continue;
+        }
+        // A field to fill in: a real form, not a button.
+        return NULL;
+      }
+      if (!$submit) {
+        return NULL;
+      }
+      $title = self::trimSpace(preg_replace('/\s+/u', ' ', strtolower($submit->tagName) === 'button' ? $submit->textContent : (string) $submit->getAttribute('value')));
+      if ($title === '') {
+        return NULL;
+      }
+      $get = strtolower((string) ($el->getAttribute('method') ?: 'get')) === 'get';
+      $href = $action . ($get && $query ? (str_contains($action, '?') ? '&' : '?') . http_build_query($query) : '');
+      return ['type' => 'button', 'href' => $href, 'title' => $title];
+    }
+    $as = $el->getElementsByTagName('a');
+    if ($as->length !== 1 || $el->getElementsByTagName('img')->length) {
+      return NULL;
+    }
+    $a = $as->item(0);
+    $text = self::trimSpace(preg_replace('/\s+/u', ' ', $a->textContent));
+    if ($text === '' || self::trimSpace(preg_replace('/\s+/u', ' ', $el->textContent)) !== $text || !preg_match('/(^|\s)(btn|button)([-_\s]|$)/i', (string) $a->getAttribute('class'))) {
+      return NULL;
+    }
+    $href = trim((string) $a->getAttribute('href'));
+    return $href !== '' ? ['type' => 'button', 'href' => $href, 'title' => $text] : NULL;
+  }
+
+  /**
+   * Lead lines D7 styled for emphasis become emphasized text, not headings.
+   *
+   * Demo board round 3 (Michael, Dec 8, Archaeology /resources and
+   * /opportunities): a paragraph with D7's "intro" (or "lead") class; a
+   * paragraph set in large type that reads as a sentence; and a heading at
+   * the top of the page that is really a sentence (8 or more words ending in
+   * . ! or ?, or over 120 characters). Each is wrapped for an Emphasized
+   * Text block (walk() reads data-spike-emphasis), its inline font size
+   * dropped. Sentence-like lines are never headings (fakeHeadings()).
+   */
+  private static function emphasisLines(\DOMDocument $doc, \DOMElement $root): void {
+    $first = TRUE;
+    foreach (iterator_to_array($root->childNodes) as $el) {
+      if (!$el instanceof \DOMElement) {
+        continue;
+      }
+      $text = self::trimSpace(preg_replace('/\s+/u', ' ', str_replace("\u{a0}", ' ', $el->textContent)));
+      if ($text === '' && !$el->getElementsByTagName('img')->length) {
+        continue;
+      }
+      $tag = strtolower($el->tagName);
+      $class = ' ' . strtolower((string) $el->getAttribute('class')) . ' ';
+      $hit = FALSE;
+      if ($tag === 'p' && preg_match('/ (intro|lead|lede) /', $class)) {
+        $hit = TRUE;
+      }
+      elseif ($tag === 'p' && self::isSentence($text) && self::largeStyled($el)) {
+        $hit = TRUE;
+      }
+      // A question is a heading (an FAQ), never a lead line.
+      elseif ($first && preg_match('/^h[2-6]$/', $tag) && self::isSentence($text) && !preg_match('/\?["\x{201D}\')]?$/u', $text)) {
+        $hit = TRUE;
+      }
+      $first = FALSE;
+      if (!$hit) {
+        continue;
+      }
+      $p = $doc->createElement('p');
+      foreach (iterator_to_array($el->childNodes) as $n) {
+        $p->appendChild($n);
+      }
+      // The platform style sets the size; D7's inline sizes and stray breaks go.
+      foreach (iterator_to_array((new \DOMXPath($doc))->query('.//*[@style]', $p)) as $styled) {
+        $styled->setAttribute('style', trim(preg_replace('/font-size\s*:[^;]*;?/i', '', (string) $styled->getAttribute('style'))));
+        if ($styled->getAttribute('style') === '') {
+          $styled->removeAttribute('style');
+        }
+      }
+      while ($p->lastChild && ($p->lastChild instanceof \DOMText ? trim(str_replace("\u{a0}", ' ', $p->lastChild->nodeValue)) === '' : strtolower($p->lastChild->nodeName) === 'br')) {
+        $p->removeChild($p->lastChild);
+      }
+      $wrap = $doc->createElement('div');
+      $wrap->setAttribute('data-spike-emphasis', '1');
+      $wrap->appendChild($p);
+      $root->replaceChild($wrap, $el);
+    }
+  }
+
+  /**
+   * A line that reads as a sentence: 8+ words ending in . ! ?, or long.
+   */
+  public static function isSentence(string $text): bool {
+    $text = self::trimSpace($text);
+    $words = count(preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY));
+    return mb_strlen($text) > 120 || ($words >= 8 && (bool) preg_match('/[.!?]["\x{201D}\')]?$/u', $text));
+  }
+
+  /**
+   * An element (or the one element it wraps) set in 20px type or more.
+   */
+  private static function largeStyled(\DOMElement $el): bool {
+    $els = [$el];
+    foreach ($el->getElementsByTagName('*') as $c) {
+      $els[] = $c;
+    }
+    foreach ($els as $e) {
+      if (preg_match('/font-size\s*:\s*([\d.]+)\s*(px|pt|em|rem|%)/i', (string) $e->getAttribute('style'), $m)) {
+        $px = match (strtolower($m[2])) {
+          'pt' => (float) $m[1] * 4 / 3,
+          'em', 'rem' => (float) $m[1] * 16,
+          '%' => (float) $m[1] * 0.16,
+          default => (float) $m[1],
+        };
+        if ($px >= 20 && self::trimSpace($e->textContent) === self::trimSpace($el->textContent)) {
+          return TRUE;
+        }
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * This node's styled-line decisions from the run's overrides, by D7 path.
+   *
+   * @return array[]
+   *   Each: match (the line's first words) and as (heading, emphasized or
+   *   text).
+   */
+  public static function styledLineDecisionsFor(int $nid): array {
+    $all = (array) \Drupal::state()->get('ys_migrate_spike.styled_lines', []);
+    if (!$all) {
+      return [];
+    }
+    try {
+      $paths = D7Context::db()->query('SELECT alias FROM {url_alias} WHERE source = :s', [':s' => "node/$nid"])->fetchCol();
+    }
+    catch (\Exception) {
+      $paths = [];
+    }
+    $out = [];
+    foreach (array_merge(["node/$nid"], $paths) as $path) {
+      foreach ((array) ($all['/' . ltrim((string) $path, '/')] ?? []) as $d) {
+        $out[] = $d;
+      }
+    }
+    return $out;
+  }
+
+  /**
+   * Applies styled-line decisions: the top-level element whose text starts
+   * with a decision's words becomes an h2 (heading), an emphasized line or a
+   * plain paragraph. Lines with no decision are left to the rules.
+   */
+  public static function applyStyledLines(string $html, array $decisions): string {
+    if (!$decisions || trim($html) === '') {
+      return $html;
+    }
+    $doc = new \DOMDocument();
+    libxml_use_internal_errors(TRUE);
+    $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    $root = $doc->getElementById('spike-root');
+    if (!$root) {
+      return $html;
+    }
+    $norm = static fn(string $t): string => mb_strtolower(self::trimSpace(preg_replace('/\s+/u', ' ', str_replace("\u{a0}", ' ', html_entity_decode($t, ENT_QUOTES | ENT_HTML5)))));
+    $changed = FALSE;
+    foreach (iterator_to_array((new \DOMXPath($doc))->query('.//p | .//h1 | .//h2 | .//h3 | .//h4 | .//h5 | .//h6', $root)) as $el) {
+      $text = $norm($el->textContent);
+      foreach ($decisions as $d) {
+        $match = $norm((string) ($d['match'] ?? ''));
+        if ($match === '' || !str_starts_with($text, $match)) {
+          continue;
+        }
+        $as = (string) ($d['as'] ?? '');
+        $new = $as === 'heading' ? $doc->createElement('h2') : $doc->createElement('p');
+        foreach (iterator_to_array($el->childNodes) as $n) {
+          $new->appendChild($n);
+        }
+        // Plain text is plain: no bold or size left for the heading rules.
+        if ($as !== 'emphasized') {
+          foreach (iterator_to_array((new \DOMXPath($doc))->query('.//*[@style]', $new)) as $styled) {
+            $styled->removeAttribute('style');
+          }
+        }
+        if ($as === 'heading' || $as === 'text') {
+          foreach (['strong', 'b'] as $tag) {
+            foreach (iterator_to_array($new->getElementsByTagName($tag)) as $b) {
+              while ($b->firstChild) {
+                $b->parentNode->insertBefore($b->firstChild, $b);
+              }
+              $b->parentNode->removeChild($b);
+            }
+          }
+          $el->parentNode->replaceChild($new, $el);
+        }
+        elseif ($as === 'emphasized') {
+          $wrap = $doc->createElement('div');
+          $wrap->setAttribute('data-spike-emphasis', '1');
+          $wrap->appendChild($new);
+          $el->parentNode->replaceChild($wrap, $el);
+        }
+        else {
+          $el->parentNode->replaceChild($new, $el);
+        }
+        $changed = TRUE;
+        break;
+      }
+    }
+    if (!$changed) {
+      return $html;
+    }
+    $out = '';
+    foreach ($root->childNodes as $c) {
+      $out .= $doc->saveHTML($c);
+    }
+    return $out;
+  }
+
+  /**
+   * A jump-link target id the platform keeps and browsers jump to.
+   *
+   * Demo board round 3 (Michael, Dec 8, CBB /students-alumni): D7 targets
+   * like name="2025" are written as ids; an id that doesn't start with a
+   * letter (or holds other characters) gets a safe form, "anchor-2025". The
+   * same function rewrites every link to it, on this page and others.
+   */
+  public static function safeAnchorId(string $id): string {
+    $id = trim(rawurldecode($id));
+    if ($id === '' || preg_match('/^[A-Za-z][A-Za-z0-9_-]*$/', $id)) {
+      return $id;
+    }
+    $slug = trim(preg_replace('/[^A-Za-z0-9_-]+/', '-', $id), '-');
+    return 'anchor-' . ($slug !== '' ? $slug : substr(md5($id), 0, 8));
+  }
+
+  /**
+   * D7 jump-link targets as ids the text format keeps, links to match.
+   *
+   * basic_html keeps id on h2-h6 and on <a>, never name. A named anchor
+   * (<a name="2025">) inside or right before a heading gives the heading its
+   * id and goes; elsewhere it becomes <a id="...">. Ids and the fragments of
+   * links on this site (#2025, /page#2025, same-domain URLs) go through
+   * safeAnchorId(), so they keep matching.
+   */
+  private static function anchorTargets(\DOMDocument $doc, \DOMElement $root): void {
+    $xpath = new \DOMXPath($doc);
+    foreach (iterator_to_array($xpath->query('.//a[@name and not(@href)] | .//a[@id and not(@href)]', $root)) as $a) {
+      $id = self::safeAnchorId((string) ($a->getAttribute('id') ?: $a->getAttribute('name')));
+      if ($id === '' || !$a->parentNode) {
+        continue;
+      }
+      $heading = NULL;
+      for ($p = $a->parentNode; $p instanceof \DOMElement && $p !== $root; $p = $p->parentNode) {
+        if (preg_match('/^h[1-6]$/', strtolower($p->tagName))) {
+          $heading = $p;
+          break;
+        }
+      }
+      if (!$heading && trim($a->textContent) === '' && ($next = self::elementSibling($a->parentNode instanceof \DOMElement && strtolower($a->parentNode->tagName) === 'p' && trim($a->parentNode->textContent) === '' ? $a->parentNode : $a, 1))
+        && preg_match('/^h[1-6]$/', strtolower($next->tagName))) {
+        $heading = $next;
+      }
+      if ($heading && !$heading->hasAttribute('id')) {
+        $heading->setAttribute('id', $id);
+        $holder = $a->parentNode;
+        while ($a->firstChild) {
+          $holder->insertBefore($a->firstChild, $a);
+        }
+        $holder->removeChild($a);
+        if ($holder instanceof \DOMElement && strtolower($holder->tagName) === 'p' && trim($holder->textContent) === '' && !$holder->getElementsByTagName('*')->length && $holder->parentNode) {
+          $holder->parentNode->removeChild($holder);
+        }
+        continue;
+      }
+      $a->removeAttribute('name');
+      $a->setAttribute('id', $id);
+    }
+    foreach (iterator_to_array($xpath->query('.//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6][@id]', $root)) as $h) {
+      $h->setAttribute('id', self::safeAnchorId((string) $h->getAttribute('id')));
+    }
+    $host = preg_replace('/^www\./', '', strtolower((string) (\Drupal::hasContainer() ? \Drupal::state()->get('ys_migrate_spike.host', '') : '')));
+    foreach (iterator_to_array($xpath->query('.//a[@href]', $root)) as $a) {
+      $a->setAttribute('href', self::withSafeFragment((string) $a->getAttribute('href'), $host));
+    }
+  }
+
+  /**
+   * A link with its fragment in safeAnchorId() form, when it points at this
+   * site (a fragment only, a site path or the site's own domain).
+   */
+  public static function withSafeFragment(string $href, string $host = ''): string {
+    $hash = strpos($href, '#');
+    if ($hash === FALSE) {
+      return $href;
+    }
+    $base = substr($href, 0, $hash);
+    $own = $base === '' || (str_starts_with($base, '/') && !str_starts_with($base, '//'));
+    if (!$own && $host !== '') {
+      $h = preg_replace('/^www\./', '', strtolower((string) parse_url($base, PHP_URL_HOST)));
+      $own = $h === $host;
+    }
+    return $own ? $base . '#' . self::safeAnchorId(substr($href, $hash + 1)) : $href;
+  }
+
+  /**
+   * Lines D7 editors styled to look like headings become headings.
+   *
+   * Demo board round 3 (Michael, Dec 8): Editoria11y's "possible heading"
+   * check (QA_FAKE_HEADING in the editoria11y library) flags a paragraph
+   * that starts with a bold run (3 to 120 characters, none of . : ; ? ! " ')
+   * ending at the paragraph's end or a line break, when the rest is empty or
+   * over 250 characters; and a paragraph set in large type (24px or more, 4
+   * to 120 characters, no sentence punctuation) that doesn't follow a
+   * heading. Each such line that has content after it becomes a heading
+   * (the bold line split from a long paragraph under it). Left as they are:
+   * full dates and times, greetings ("Dear ..."), a bold link on its own
+   * line (a link, stem-perl ruling), three or more bold lines in a row (a
+   * list of names), lines in list items, quotes and data tables. Inside a
+   * layout table (columns) the rule applies as in the main column.
+   */
+  private static function fakeHeadings(\DOMDocument $doc, \DOMElement $root): void {
+    $xpath = new \DOMXPath($doc);
+    $last = 0;
+    $last_fake = 0;
+    // Demo board round 3 (Michael, Dec 8, EH Undergraduate Courses): a page
+    // that repeats "bold title, then its own details" (courses, events,
+    // positions) gets every title in that run promoted alike, when at least
+    // half of them pass the strict test on their own. No words change.
+    $titles = [];
+    $strict = 0;
+    foreach (iterator_to_array($xpath->query('.//p', $root)) as $p) {
+      if (self::fakeHeadingIgnored($p) || !($loose = self::fakeHeadingLine($p, TRUE, TRUE)) || $loose['kind'] !== 'bold' || $loose['rest'] !== NULL) {
+        continue;
+      }
+      $next = self::elementSibling($p, 1);
+      if (!$next || preg_match('/^h[1-6]$/', strtolower($next->tagName)) || (strtolower($next->tagName) === 'p' && self::fakeHeadingLine($next, TRUE, TRUE))) {
+        continue;
+      }
+      $titles[] = $p;
+      $strict += self::fakeHeadingLine($p, FALSE, TRUE) ? 1 : 0;
+    }
+    $forced = count($titles) >= 3 && $strict * 2 >= count($titles) ? $titles : [];
+    foreach (iterator_to_array($xpath->query('.//h1 | .//h2 | .//h3 | .//h4 | .//h5 | .//h6 | .//p', $root)) as $el) {
+      $tag = strtolower($el->tagName);
+      if ($tag !== 'p') {
+        $last = (int) $tag[1];
+        $last_fake = 0;
+        continue;
+      }
+      if (!$el->parentNode || self::fakeHeadingIgnored($el)) {
+        continue;
+      }
+      $relaxed = in_array($el, $forced, TRUE);
+      // Decide on a dry run; the line's nodes move only once it's promoted.
+      $hit = self::fakeHeadingLine($el, $relaxed, TRUE);
+      if ($hit === NULL) {
+        continue;
+      }
+      // Three or more bold lines in a row are a list (of names), not headings.
+      if ($hit['kind'] === 'bold' && $hit['rest'] === NULL && !in_array($el, $forced, TRUE)) {
+        $run = 1;
+        foreach ([-1, 1] as $dir) {
+          for ($n = $el; ($n = self::elementSibling($n, $dir)) && strtolower($n->tagName) === 'p' && ($h = self::fakeHeadingLine($n, FALSE, TRUE)) && $h['kind'] === 'bold' && $h['rest'] === NULL;) {
+            $run++;
+          }
+        }
+        if ($run >= 3) {
+          continue;
+        }
+      }
+      // Content has to follow: in the same paragraph, or the next element.
+      $next = self::elementSibling($el, 1);
+      if ($hit['rest'] === NULL && (!$next || preg_match('/^h[1-6]$/', strtolower($next->tagName)))) {
+        continue;
+      }
+      $hit = self::fakeHeadingLine($el, $relaxed);
+      if ($hit === NULL) {
+        continue;
+      }
+      $level = $last_fake ?: ($last ? min(6, $last + 1) : 2);
+      $h = $doc->createElement('h' . $level);
+      foreach ($hit['nodes'] as $n) {
+        $h->appendChild($n);
+      }
+      self::unwrapBold($h);
+      $el->parentNode->insertBefore($h, $el);
+      if ($hit['rest'] === NULL) {
+        $el->parentNode->removeChild($el);
+      }
+      else {
+        // The bold line and its <br> are gone from the paragraph; the long
+        // text stays under the new heading.
+        while ($el->firstChild && ($el->firstChild instanceof \DOMText ? trim($el->firstChild->nodeValue) === '' : strtolower($el->firstChild->nodeName) === 'br')) {
+          $el->removeChild($el->firstChild);
+        }
+      }
+      $last_fake = $level;
+    }
+  }
+
+  /**
+   * Lines the fake-heading rule never touches: in a list, quote, heading,
+   * data table or link context.
+   */
+  private static function fakeHeadingIgnored(\DOMElement $p): bool {
+    for ($a = $p->parentNode; $a instanceof \DOMElement; $a = $a->parentNode) {
+      $t = strtolower($a->tagName);
+      if (in_array($t, ['li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'figure', 'dd', 'dt'], TRUE)) {
+        return TRUE;
+      }
+      if ($t === 'table' && !self::isLayoutTable($a)) {
+        return TRUE;
+      }
+      if ($a->hasAttribute('data-spike-emphasis')) {
+        return TRUE;
+      }
+      if ($a->getAttribute('id') === 'spike-root') {
+        break;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * What Editoria11y would flag in one paragraph, or NULL.
+   *
+   * @return array|null
+   *   kind (bold or large), text, nodes (the heading's child nodes, already
+   *   detached from the paragraph) and rest (the remaining text, or NULL).
+   */
+  public static function fakeHeadingLine(\DOMElement $p, bool $relaxed = FALSE, bool $dry = FALSE): ?array {
+    if ($p->getElementsByTagName('img')->length || $p->getElementsByTagName('iframe')->length) {
+      return NULL;
+    }
+    $kids = array_values(array_filter(iterator_to_array($p->childNodes), static fn($n) => !($n instanceof \DOMText && trim(str_replace("\u{a0}", ' ', $n->nodeValue)) === '')));
+    if (!$kids) {
+      return NULL;
+    }
+    $plain = static fn(string $t): string => self::trimSpace(preg_replace('/\s+/u', ' ', str_replace("\u{a0}", ' ', $t)));
+    $first = $kids[0];
+    // Bold: the paragraph starts with <strong>/<b>, ending at the end or a <br>.
+    if ($first instanceof \DOMElement && in_array(strtolower($first->tagName), ['strong', 'b'], TRUE)) {
+      $text = $plain($first->textContent);
+      $after = $kids[1] ?? NULL;
+      $ends = $after === NULL || ($after instanceof \DOMElement && strtolower($after->tagName) === 'br');
+      // Demo board round 3 (Michael, Dec 8, EH Graduate Certificate): a
+      // numbered line ("1. Elective Coursework", "2. Workshop: \u{201C}Topics\u{201D}")
+      // is a heading too; past its number only a sentence ending rules it out.
+      $numbered = preg_match('/^\(?([IVXLC]+|\d{1,2}|[A-H])[.)]\s*(.+)$/u', $text, $nm);
+      $bad = $numbered ? preg_match('/[.;?!]$|[.;?!]\s/u', $nm[2]) : preg_match('/[.:;?!"\'\x{201C}\x{201D}\x{2018}\x{2019}]/u', $text);
+      // In a repeated run of bold titles (fakeHeadings()), the punctuation
+      // and length limits give way: a course title may hold a colon.
+      if (!$ends || mb_strlen($text) < 3 || mb_strlen($text) > ($relaxed ? 200 : 120) || ($bad && !$relaxed)) {
+        return NULL;
+      }
+      if ($first->getElementsByTagName('a')->length || self::isDateTimeText($text) || preg_match('/^dear\b/i', $text) || preg_match('#^(https?://|www\.)#i', $text)) {
+        return NULL;
+      }
+      $rest = '';
+      foreach (array_slice($kids, 1) as $n) {
+        $rest .= $n->textContent;
+      }
+      $rest = $plain($rest);
+      if ($rest !== '' && mb_strlen($rest) <= 250) {
+        // A bold lead-in to a short paragraph.
+        return NULL;
+      }
+      if ($dry) {
+        return ['kind' => 'bold', 'text' => $text, 'nodes' => [], 'rest' => $rest !== '' ? $rest : NULL];
+      }
+      $p->removeChild($first);
+      return ['kind' => 'bold', 'text' => $text, 'nodes' => [$first], 'rest' => $rest !== '' ? $rest : NULL];
+    }
+    // Large type: the paragraph's own style, or one element wrapping it all.
+    $styled = static function (\DOMElement $e): bool {
+      $style = strtolower((string) $e->getAttribute('style'));
+      if (preg_match('/font-size\s*:\s*([\d.]+)\s*(px|pt|em|rem|%)/', $style, $m)) {
+        $px = match ($m[2]) {
+          'pt' => (float) $m[1] * 4 / 3,
+          'em', 'rem' => (float) $m[1] * 16,
+          '%' => (float) $m[1] * 0.16,
+          default => (float) $m[1],
+        };
+        return $px >= 24;
+      }
+      if (preg_match('/font-size\s*:\s*(x-large|xx-large|xxx-large)/', $style)) {
+        return TRUE;
+      }
+      return strtolower($e->tagName) === 'font' && (int) $e->getAttribute('size') >= 5;
+    };
+    $wrapper = count($kids) === 1 && $first instanceof \DOMElement ? $first : NULL;
+    if ($styled($p) || ($wrapper && $styled($wrapper))) {
+      $text = $plain($p->textContent);
+      $prev = self::elementSibling($p, -1);
+      if (mb_strlen($text) < 4 || mb_strlen($text) > 120 || preg_match('/[.;?!"]/', $text) || $p->getElementsByTagName('a')->length
+        || ($prev && preg_match('/^h[1-6]$/', strtolower($prev->tagName))) || self::isDateTimeText($text)) {
+        return NULL;
+      }
+      if ($dry) {
+        return ['kind' => 'large', 'text' => $text, 'nodes' => [], 'rest' => NULL];
+      }
+      $nodes = [];
+      foreach (iterator_to_array(($wrapper && $styled($wrapper) ? $wrapper : $p)->childNodes) as $n) {
+        $nodes[] = $n->parentNode->removeChild($n);
+      }
+      return ['kind' => 'large', 'text' => $text, 'nodes' => $nodes, 'rest' => NULL];
+    }
+    return NULL;
+  }
+
+  /**
+   * Unwraps <strong>/<b> inside a heading (headings are bold already).
+   */
+  private static function unwrapBold(\DOMElement $h): void {
+    foreach (['strong', 'b'] as $tag) {
+      foreach (iterator_to_array($h->getElementsByTagName($tag)) as $b) {
+        while ($b->firstChild) {
+          $b->parentNode->insertBefore($b->firstChild, $b);
+        }
+        $b->parentNode->removeChild($b);
       }
     }
   }
@@ -7112,7 +7873,21 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Creates a non-reusable block.
    */
+  /**
+   * The D7 view a list block being built came from (finding 6 and 10).
+   */
+  private ?array $pendingShape = NULL;
+
   private function block(string $type, string $info, array $fields): BlockContentInterface {
+    // Demo board round 3 (findings 6 and 10): a View built for a D7 views
+    // block matches how D7 showed it (applyD7Shape()). The generic View block
+    // picks its display; the card, list and condensed blocks keep theirs.
+    if ($this->pendingShape !== NULL && isset($fields['field_view_params']['params'])) {
+      $decoded = json_decode((string) $fields['field_view_params']['params'], TRUE);
+      if (is_array($decoded)) {
+        $fields['field_view_params']['params'] = json_encode(self::applyD7Shape($decoded, $this->pendingShape, $type !== 'view'));
+      }
+    }
     if ($type === 'image_banner' && !isset($fields['field_style_variation'])) {
       $fields['field_style_variation'] = $this->bannerSizeFor((int) ($fields['field_media']['target_id'] ?? 0));
     }
@@ -7221,7 +7996,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * @return array
    *   The HTML, and how many links were dropped.
    */
-  public static function unlinkPaths(string $html, array $paths, string $own = ''): array {
+  public static function unlinkPaths(string $html, array $paths, string $own = '', bool|string $keep = FALSE, ?array &$hits = NULL): array {
     $set = [];
     foreach ($paths as $p) {
       $set[mb_strtolower(trim(rawurldecode((string) $p), '/'))] = TRUE;
@@ -7232,7 +8007,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (!$set) {
       return [$html, 0];
     }
-    $html = preg_replace_callback('#<a\b[^>]*?\bhref=(["\'])([^"\']*)\1[^>]*>(.*?)</a>#is', static function ($m) use ($set, $own, &$n) {
+    $html = preg_replace_callback('#<a\b[^>]*?\bhref=(["\'])([^"\']*)\1[^>]*>(.*?)</a>#is', static function ($m) use ($set, $own, $keep, &$n, &$hits) {
       $url = html_entity_decode(trim($m[2]));
       $host = preg_replace('/^www\./', '', mb_strtolower((string) parse_url($url, PHP_URL_HOST)));
       $relative = str_starts_with($url, '/') && !str_starts_with($url, '//');
@@ -7244,6 +8019,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         return $m[0];
       }
       $n++;
+      if ($keep !== FALSE) {
+        // Demo board round 3 (Michael, Dec 8, EH certificate "click here"):
+        // the link stays. With a host (webforms, Michael's ruling): the live
+        // D7 form's address, which still works, flagged for the owner to
+        // rebuild the form; otherwise the site's own address for the page.
+        $rel = '/' . trim((string) parse_url($url, PHP_URL_PATH), '/') . (parse_url($url, PHP_URL_QUERY) ? '?' . parse_url($url, PHP_URL_QUERY) : '') . (parse_url($url, PHP_URL_FRAGMENT) ? '#' . parse_url($url, PHP_URL_FRAGMENT) : '');
+        $to = is_string($keep) && $keep !== '' ? 'https://' . $keep . $rel : $rel;
+        if ($hits !== NULL || is_string($keep)) {
+          $hits[$to] = ($hits[$to] ?? 0) + 1;
+        }
+        return str_replace($m[1] . $m[2] . $m[1], $m[1] . htmlspecialchars($to, ENT_QUOTES) . $m[1], $m[0]);
+      }
       return $m[3];
     }, $html);
     return [$html, $n];
@@ -7522,6 +8309,30 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return [$color, sprintf('D7 header band %s covers %d%% of the header (header background %s)', $color, round($share * 100), $header_bg ?? 'none')];
     }
     return [$header_bg, "D7 header background $header_bg"];
+  }
+
+  /**
+   * Absolute links to the site's own domain as site-relative links.
+   *
+   * The link and its text stay; only the old domain goes (http or https,
+   * with or without www.), path, query and fragment kept.
+   */
+  public static function ownDomainLinksRelative(string $html, string $host, ?int &$count = 0, array $skip = []): string {
+    $count = 0;
+    $skip = array_flip(array_map(static fn($p) => mb_strtolower(trim(rawurldecode((string) $p), '/')), $skip));
+    $bare = preg_quote(preg_replace('/^www\./', '', strtolower($host)), '#');
+    if ($bare === '') {
+      return $html;
+    }
+    return preg_replace_callback('#(<a\b[^>]*\bhref=)(["\'])https?://(?:www\.)?' . $bare . '((?:[/?\#][^"\']*)?)\2#i', static function ($m) use (&$count, $skip) {
+      // Webforms point at the live D7 form on purpose (Michael, Dec 8).
+      if ($skip && isset($skip[mb_strtolower(trim(rawurldecode((string) parse_url('https://x' . $m[3], PHP_URL_PATH)), '/'))])) {
+        return $m[0];
+      }
+      $count++;
+      $rest = $m[3] === '' ? '/' : (str_starts_with($m[3], '/') ? $m[3] : '/' . $m[3]);
+      return $m[1] . $m[2] . $rest . $m[2];
+    }, $html) ?? $html;
   }
 
   /**

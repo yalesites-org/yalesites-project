@@ -76,11 +76,12 @@ class BatchTwoHubFixesTest extends UnitTestCase {
    * @covers ::properWords
    */
   public function testAllCapsHeadingKeepsProperNounsFromThePage(): void {
-    // Sample-30 fix (Dec 6): bold-only labels stay bold text, never a heading.
+    // Demo board round 3 (Michael, Dec 8) replaces the Dec 6 "bold labels
+    // stay bold" fix: a bold line Editoria11y would flag is a heading, its
+    // words and case as D7 showed them.
     $none = '<p><strong>PAULA HYMAN MEMORIAL LECTURE SERIES</strong></p><p>Talks every fall.</p>';
     $html = self::text($none);
-    $this->assertStringContainsString('<p><strong>PAULA HYMAN MEMORIAL LECTURE SERIES</strong></p>', $html);
-    $this->assertStringNotContainsString('<h2>', $html);
+    $this->assertStringContainsString('<h2>PAULA HYMAN MEMORIAL LECTURE SERIES</h2>', $html);
   }
 
   /**

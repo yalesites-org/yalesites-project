@@ -29,12 +29,15 @@ class SampleThirtyFixesTest extends UnitTestCase {
   }
 
   /**
-   * An h5 with no heading above it is a label, not an H2 (yalesite1048).
+   * An h5 with no heading above it (yalesite1048).
+   *
+   * Demo board round 3 (Michael, Dec 8) replaces the Dec 6 fix: it is a
+   * heading at the next free level (bold text is what Editoria11y flags).
    */
   public function testOrphanSmallHeadingBecomesBold(): void {
     $stack = [];
     [$html] = HtmlToLayoutBuilder::fixHeadings('<h5>Inscription 1</h5><p>x</p>', $stack);
-    $this->assertSame('<p><strong>Inscription 1</strong></p><p>x</p>', $html);
+    $this->assertSame('<h2>Inscription 1</h2><p>x</p>', $html);
     // Nested under real headings it keeps its place in the order.
     $stack = [];
     [$html] = HtmlToLayoutBuilder::fixHeadings('<h2>A</h2><h3>B</h3><h5>C</h5>', $stack);

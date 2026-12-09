@@ -36,10 +36,13 @@ process:
   field_metatags: { plugin: spike_meta_title, source: nid }
   'field_teaser_text/format': constants/basic_html
   _created_date: { plugin: format_date, source: created, from_format: U, to_format: 'Y-m-d H:i:s' }
+  # Demo board (Michael, 2026-12-08, Chubb fellows): the type's own one date
+  # field (a fellow's year) before the day the node was created.
+  _own_date: { plugin: spike_post_own_date, source: [nid, type] }
   field_publish_date:
     # Day board check (environment-review): D7's byline showed the article's
     # own publication date, not the date the node was created.
-    - { plugin: null_coalesce, source: ['field_date/0/value', 'field_publication_date/0/value', 'field_publish_date/0/value', '@_created_date'] }
+    - { plugin: null_coalesce, source: ['field_date/0/value', 'field_publication_date/0/value', 'field_publish_date/0/value', '@_own_date', '@_created_date'] }
     - { plugin: substr, start: 0, length: 10 }
   'field_external_source/uri': 'field_link_to_external_story/0/url'
   # Board (round 3, reimaginingchurch): the D7 byline ("By Max Sklar").

@@ -154,6 +154,14 @@ if ($phase === 'pre') {
   \Drupal::state()->set('ys_migrate_spike.bands', array_filter((array) ($probe['bands'] ?? [])));
   // Per-site overrides Michael approved (poc/overrides.json), passed in by the runner.
   \Drupal::state()->set('ys_migrate_spike.banner_heading', (string) ($probe['override']['banner_heading'] ?? ''));
+  // Demo board round 3 (Michael, Dec 8): which styled lines on which pages
+  // are headings and which are emphasized text, decided before the run
+  // (poc/overrides.json "styled_lines": D7 path => [{match, as}]). No model
+  // runs during the migration; this is a recorded decision list.
+  \Drupal::state()->set('ys_migrate_spike.styled_lines', (array) ($probe['override']['styled_lines'] ?? []));
+  // Demo board round 3 (finding 6): how each homepage view was laid out on
+  // the live D7 page (side by side or stacked), for its View block display.
+  \Drupal::state()->set('ys_migrate_spike.views_layout', (array) ($probe['viewsLayout'] ?? []));
 
   // --- Which D7 types become posts (board: "Reflections" are blog posts).
   $types = $d7->query('SELECT type, COUNT(*) n FROM {node} WHERE status = 1 GROUP BY type')->fetchAllKeyed();
@@ -1550,7 +1558,11 @@ if ($phase === 'post') {
         // decide what this page shows.
         $shape = D7Context::viewListShape($lopts);
         $items = D7Context::applyViewFieldFilters($items, $shape['field_filters']);
-        if ($shape['order_field'] !== '' || $shape['group_field'] !== '') {
+        // Demo board round 3 (Michael, Dec 8, Chubb /past-fellows-date): a
+        // list grouped by year or sorted by date is a list of items, so it is
+        // a Post View (newest first, below). Only a name or title order,
+        // which a post View can't sort by, stays a list of links.
+        if ($shape['order_field'] !== '') {
           $lines = D7Context::staticListHtml($items, $shape, static function ($d7_nid) use ($lookup, $nodes) {
             $post = ($pid = $lookup('migrate_map_spike_posts', $d7_nid)) ? $nodes->load($pid) : NULL;
             return $post ? $post->toUrl()->toString() : NULL;
@@ -1587,7 +1599,7 @@ if ($phase === 'post') {
             'type' => 'view',
             'info' => $page_title,
             'reusable' => FALSE,
-            'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams('post_list', (string) $term->id(), '', '', (int) ($shape['limit'] ?? 0))],
+            'field_view_params' => ['params' => HtmlToLayoutBuilder::postListPageParams((string) $term->id(), (int) ($shape['limit'] ?? 0), $count)],
           ]);
           $plugin = 'inline_block:view';
         }
@@ -1900,6 +1912,62 @@ if ($phase === 'post') {
     }
     if ($exposed['unmatched']) {
       $out['notes'][] = "List page /$path: visitors could also filter or sort the old list by " . implode(', ', $exposed['unmatched']) . "; YaleSites lists can't, so those were left off (list-search).";
+    }
+    // Demo board round 3 (Michael, Dec 8, findings 6 and 10): the View shows
+    // the list the way D7 did: display, images, pager, D7's exposed filters
+    // (plus the search box, Michael's ruling) and sort. Calendar landing
+    // pages and resource lists keep their own rulings.
+    if (!$calendar && !$resources && isset($views[''])) {
+      try {
+        $shape = D7Context::viewDisplayShape("{$row->name}-{$row->id}");
+        $decoded = HtmlToLayoutBuilder::applyD7Shape(json_decode((string) $views[''], TRUE) ?: [], $shape);
+        // A filter visitors could set on a people field (Environmental
+        // Humanities' "Search by Category", departments): its values become
+        // affiliation terms under a parent named after the filter, the
+        // profiles carry them, and the View's Category filter lists them.
+        if ($kind === 'profiles' && !empty($decoded['exposed_filter_options']['show_category_filter'])) {
+          foreach ($shape['exposed'] as $e) {
+            if ($e['search'] || !preg_match('/^field_[a-z0-9_]+$/', $e['field']) || !$d7->schema()->tableExists("field_data_{$e['field']}")) {
+              continue;
+            }
+            $col = $d7->schema()->fieldExists("field_data_{$e['field']}", "{$e['field']}_tid") ? "{$e['field']}_tid" : "{$e['field']}_value";
+            $label = trim((string) ($decoded['category_filter_label'] ?? '')) ?: 'Category';
+            $terms_storage = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+            $found = $terms_storage->loadByProperties(['vid' => 'affiliation', 'name' => $label]);
+            $parent = $found ? reset($found) : $terms_storage->create(['vid' => 'affiliation', 'name' => $label]);
+            $parent->isNew() && $parent->save();
+            $tagged = 0;
+            foreach ($d7->query("SELECT entity_type, entity_id, $col AS v FROM {field_data_{$e['field']}} WHERE deleted = 0 AND entity_type IN ('user', 'node')")->fetchAll() as $fv) {
+              $name = str_ends_with($col, '_tid') ? (string) $d7->query('SELECT name FROM {taxonomy_term_data} WHERE tid = :t', [':t' => (int) $fv->v])->fetchField()
+                : (string) PersonNode::groupName($e['field'], $fv->v);
+              $name = mb_substr(trim($name), 0, 255);
+              $pid = $fv->entity_type === 'user' ? $lookup('migrate_map_spike_profiles', $fv->entity_id) : $lookup('migrate_map_spike_person_nodes', $fv->entity_id);
+              $profile = $pid ? $nodes->load($pid) : NULL;
+              if ($name === '' || !$profile || $profile->bundle() !== 'profile') {
+                continue;
+              }
+              $child = $terms_storage->loadByProperties(['vid' => 'affiliation', 'name' => $name, 'parent' => $parent->id()]);
+              $child = $child ? reset($child) : $terms_storage->create(['vid' => 'affiliation', 'name' => $name, 'parent' => $parent->id()]);
+              $child->isNew() && $child->save();
+              $have = array_map('intval', array_column($profile->get('field_affiliation')->getValue(), 'target_id'));
+              if (!in_array((int) $child->id(), $have, TRUE)) {
+                $profile->get('field_affiliation')->appendItem(['target_id' => (int) $child->id()]);
+                $profile->save();
+                $tagged++;
+              }
+            }
+            $decoded['category_included_terms'] = (int) $parent->id();
+            $decoded['category_filter_label'] = $label;
+            $decoded['used_terms_only'] = TRUE;
+            $out['notes'][] = "/$path: D7's exposed \"{$e['label']}\" filter is the View's $label filter ($tagged profile tag(s) under \"$label\"), with the search box.";
+            break;
+          }
+        }
+        $views[''] = json_encode($decoded);
+      }
+      catch (\Exception $ex) {
+        $out['notes'][] = "/$path: couldn't read the D7 view's display settings: " . $ex->getMessage();
+      }
     }
     // Demo board (Michael, Dec 8, Archaeological Studies /people): a people
     // page D7 built as one view block per department (in the content region
@@ -2306,11 +2374,76 @@ if ($phase === 'post') {
     }
   }
 
+  // --- Demo board round 3 (Michael, Dec 8, Environmental Humanities): the
+  // links D7 showed in its header outside the main menu (a menu block in a
+  // header or topper region, on every page) are the utility navigation,
+  // in D7's order, outside links staying outside. Links already in the main
+  // menu aren't repeated. Up to five (the utility bar is one short row).
+  $utility_storage = \Drupal::entityTypeManager()->getStorage('menu_link_content');
+  if (!$utility_storage->loadByProperties(['menu_name' => 'utility-navigation'])) {
+    $theme_d7 = (string) $var('theme_default');
+    $header_menus = $d7->query("SELECT delta FROM {block} WHERE theme = :t AND status = 1 AND visibility = 0 AND (pages = '' OR pages IS NULL)
+      AND (region LIKE 'header%' OR region LIKE 'topper%' OR region LIKE '%utility%') AND ((module = 'menu' AND delta <> 'main-menu') OR (module = 'system' AND delta IN ('secondary-menu')))", [':t' => $theme_d7])->fetchCol();
+    $main_paths = array_flip(array_map('strtolower', $d7->query("SELECT link_path FROM {menu_links} WHERE menu_name = 'main-menu' AND hidden = 0")->fetchCol()));
+    $added = [];
+    foreach ($header_menus as $menu) {
+      $menu = $menu === 'secondary-menu' ? (string) ($var('menu_secondary_links_source') ?: 'user-menu') : $menu;
+      if ($menu === 'user-menu') {
+        continue;
+      }
+      foreach ($d7->query('SELECT link_path, link_title FROM {menu_links} WHERE menu_name = :m AND hidden = 0 AND depth = 1 ORDER BY weight, mlid', [':m' => $menu])->fetchAll() as $i => $l) {
+        if (count($added) >= 5 || isset($main_paths[strtolower((string) $l->link_path)])) {
+          continue;
+        }
+        $path = (string) $l->link_path;
+        $uri = preg_match('#^(https?:|mailto:|tel:)#i', $path) ? $path : 'internal:/' . ltrim((string) ($d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => $path])->fetchField() ?: $path), '/');
+        if ($path === '<front>') {
+          $uri = 'internal:/';
+        }
+        $utility_storage->create(['menu_name' => 'utility-navigation', 'title' => trim((string) $l->link_title), 'link' => ['uri' => $uri], 'weight' => $i, 'expanded' => FALSE])->save();
+        $added[] = '"' . trim((string) $l->link_title) . '"';
+      }
+    }
+    if ($added) {
+      $out['notes'][] = 'Header links outside the main menu became the utility navigation: ' . implode(', ', $added) . '.';
+    }
+  }
+
+  // --- Demo board round 3 (Michael, Dec 8, Archaeology Faculty): a profile
+  // whose address D7 redirected to another site (a department's profile)
+  // links there the way an editor would set it, with its External Source,
+  // so cards link out directly and show the platform's external-link icon.
+  // The redirect stays for old links.
+  $external_profiles = 0;
+  $alias_manager = \Drupal::service('path_alias.manager');
+  foreach (\Drupal::entityTypeManager()->getStorage('redirect')->loadMultiple() as $redirect) {
+    $target = (string) ($redirect->get('redirect_redirect')->uri ?? '');
+    if (!preg_match('#^https?://#i', $target)) {
+      continue;
+    }
+    $source = '/' . ltrim((string) ($redirect->get('redirect_source')->path ?? ''), '/');
+    $internal = $alias_manager->getPathByAlias($source);
+    if (!preg_match('#^/node/(\d+)$#', $internal, $pm)) {
+      continue;
+    }
+    $profile = $nodes->load($pm[1]);
+    if ($profile && $profile->bundle() === 'profile' && $profile->hasField('field_external_source') && $profile->get('field_external_source')->isEmpty()) {
+      $profile->set('field_external_source', ['uri' => $target]);
+      $profile->save();
+      $external_profiles++;
+    }
+  }
+  if ($external_profiles) {
+    $out['notes'][] = "Profiles D7 sent to another site: $external_profiles now link there with their External Source (cards show the external-link icon).";
+  }
+
   // --- Links to D7 webforms (open-calls board, Michael, 2026-10-29): forms
   // aren't rebuilt, so a link to one by its address loses the link and keeps
   // its text (dead-link ruling). Links by node number: below.
   $webform_nids = array_flip(array_map('intval', $d7->query("SELECT nid FROM {node} WHERE type = 'webform'")->fetchCol()));
   $webform_links = 0;
+  $old_site_forms = [];
+  $webform_paths = [];
   if ($webform_nids) {
     $webform_paths = $d7->query("SELECT a.alias FROM {url_alias} a INNER JOIN {node} n ON a.source = CONCAT('node/', n.nid) WHERE n.type = 'webform'")->fetchCol();
     $webform_paths = array_merge($webform_paths, array_map(static fn($n) => "node/$n", array_keys($webform_nids)));
@@ -2320,7 +2453,16 @@ if ($phase === 'post') {
         continue;
       }
       foreach ($db->query("SELECT entity_id, revision_id, delta, field_text_value FROM {{$table}} WHERE field_text_value LIKE :a", [':a' => '%<a %'])->fetchAll() as $r) {
-        [$new, $n] = HtmlToLayoutBuilder::unlinkPaths((string) $r->field_text_value, $webform_paths, $own_host);
+        // Michael's ruling (Dec 8): a link to a D7 webform points at the live
+        // D7 form, which still works; the hand-off flags each one to rebuild
+        // (the one exception to never linking to the old site).
+        $form_hits = [];
+        [$new, $n] = HtmlToLayoutBuilder::unlinkPaths((string) $r->field_text_value, $webform_paths, $own_host, $own_host !== '' ? preg_replace('/^www\./', '', strtolower($own_host)) : TRUE, $form_hits);
+        if ($table === 'block_content__field_text') {
+          foreach ($form_hits as $form_url => $c) {
+            $old_site_forms[$form_url] = ($old_site_forms[$form_url] ?? 0) + $c;
+          }
+        }
         if ($n) {
           $webform_links += $table === 'block_content__field_text' ? $n : 0;
           $db->update($table)->fields(['field_text_value' => $new])
@@ -2392,8 +2534,12 @@ if ($phase === 'post') {
       foreach ($rows as $r) {
         $new = preg_replace_callback('#(href=["\'])' . substr($pattern, 1, -2) . '#i',
           static fn($m) => ($l = $local(array_slice($m, 1))) !== NULL ? $m[1] . $l : $m[0], (string) $r->field_text_value);
-        // What still links to the D7 domain loses its link, keeps its text.
-        $new = preg_replace('#<a\b[^>]*\bhref=["\']https?://(?:www\.)?' . $bare . '(?:[/?\#][^"\']*)?["\'][^>]*>(.*?)</a>#is', '$1', $new, -1, $unlinked);
+        // What still links to the D7 domain (a page that didn't migrate)
+        // keeps its link on the site's own address for that page: an honest
+        // 404 listed with the broken links until the owner adds the page.
+        // Demo board round 3 (Michael, Dec 8) replaces the unlink step of
+        // d7-hotlinks-never-ship (2026-11-02): the old domain still never ships.
+        $new = HtmlToLayoutBuilder::ownDomainLinksRelative($new, $own, $unlinked, $webform_paths);
         $unlinked_total += $table === 'block_content__field_text' ? $unlinked : 0;
         if ($new !== $r->field_text_value) {
           $db->update($table)->fields(['field_text_value' => $new])
@@ -2437,7 +2583,7 @@ if ($phase === 'post') {
     }
     if ($moved || $stale) {
       Cache::invalidateTags(['rendered', 'block_content_view']);
-      $out['notes'][] = "Links to the live D7 site ($own): $moved now point at the migrated page" . ($stale ? '; ' . count($stale) . " point at pages that did not migrate: $unlinked_total text link(s) lost their link and kept their words" . ($menu_off ? ', and menu link(s) ' . implode(', ', $menu_off) . ' were disabled' : '') . ' (d7-hotlinks-never-ship). The pages: ' . implode(', ', array_slice(array_keys($stale), 0, 10)) . (count($stale) > 10 ? ', ...' : '') : '') . '.';
+      $out['notes'][] = "Links to the live D7 site ($own): $moved now point at the migrated page" . ($stale ? '; ' . count($stale) . " point at pages that did not migrate: $unlinked_total text link(s) now point at that page's address on this site (a 404 until it's added; listed on the broken links page)" . ($menu_off ? ', and menu link(s) ' . implode(', ', $menu_off) . ' were disabled' : '') . ' (d7-hotlinks-never-ship). The pages: ' . implode(', ', array_slice(array_keys($stale), 0, 10)) . (count($stale) > 10 ? ', ...' : '') : '') . '.';
     }
   }
 
@@ -2452,11 +2598,19 @@ if ($phase === 'post') {
   $renumbered = 0;
   $unmigrated = [];
   $unlinked = [];
-  $to_page = static function (int $d7_nid, bool $can_unlink = TRUE) use ($node_for, $lookup, $alias_manager, $d7, $webform_nids, &$webform_links, &$renumbered, &$unmigrated, &$unlinked): string|false|null {
+  $to_page = static function (int $d7_nid, bool $can_unlink = TRUE) use ($node_for, $lookup, $alias_manager, $d7, $webform_nids, &$webform_links, &$renumbered, &$unmigrated, &$unlinked, &$old_site_forms): string|false|null {
     $nid = $node_for($d7_nid) ?: $lookup('migrate_map_spike_person_nodes', $d7_nid);
     // Open-calls board (webforms): a link to a D7 webform loses the link,
     // text kept.
     if (!$nid && $can_unlink && isset($webform_nids[$d7_nid])) {
+      // Michael's ruling (Dec 8): the live D7 form, flagged in the hand-off.
+      $live_host = preg_replace('/^www\./', '', strtolower((string) \Drupal::state()->get('ys_migrate_spike.host', '')));
+      if ($live_host !== '') {
+        $alias = trim((string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$d7_nid"])->fetchField(), '/');
+        $form_url = "https://$live_host/" . ($alias !== '' ? $alias : "node/$d7_nid");
+        $old_site_forms[$form_url] = ($old_site_forms[$form_url] ?? 0) + 1;
+        return $form_url;
+      }
       $webform_links++;
       return FALSE;
     }
@@ -2506,6 +2660,11 @@ if ($phase === 'post') {
         }
       }
     }
+  }
+  // Michael's ruling (Dec 8): one note per form linked on the old site, for
+  // the owner hand-off's "Very important" section (poc/handoff.py).
+  foreach ($old_site_forms as $form_url => $c) {
+    $out['notes'][] = "Form link to the old site: $form_url ($c link" . ($c === 1 ? '' : 's') . "): links to a form on the old site; rebuild the form (Microsoft Forms or Qualtrics) and replace this link.";
   }
   if ($webform_counted = $webform_counted ?? $webform_links) {
     Cache::invalidateTags(['rendered', 'block_content_view']);
