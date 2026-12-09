@@ -218,8 +218,11 @@ function ys_core_form_alter(&$form, FormStateInterface $form_state, $form_id) {
 
   // Layout Builder block dialogs render in the front-end theme, so the admin
   // theme's global library never loads there. Keep aria-expanded on collapsible
-  // panels (for example Header links) in step with their open state.
-  if (in_array($form_id, ['layout_builder_add_block', 'layout_builder_update_block'], TRUE)) {
+  // panels (for example Header links) in step with their open state. The
+  // layout page form (node_<bundle>_layout_builder_form) holds the Revision
+  // information panel, so it needs the library before any dialog opens.
+  $is_layout_page_form = str_starts_with($form_id, 'node_') && str_ends_with($form_id, '_layout_builder_form');
+  if ($is_layout_page_form || in_array($form_id, ['layout_builder_add_block', 'layout_builder_update_block'], TRUE)) {
     $form['#attached']['library'][] = 'ys_admin_theme/details_aria_expanded';
   }
 
@@ -1016,6 +1019,12 @@ function ys_core_preprocess_image_widget(&$variables) {
     // @see web/themes/custom/ys_admin_theme/templates/content-edit/image-widget.html.twig
     $variables['use_favicon_preview'] = $element['#use_favicon_preview'] ?? NULL;
     $variables['use_svg_preview'] = $element['#use_svg_preview'] ?? NULL;
+
+    // After a refused upload the preview would sit between the field and its
+    // error message, pushing the reason (for example "image is too small")
+    // below the fold. The favicon template hides the preview while the field
+    // has an error so the reason shows directly under the input.
+    $variables['favicon_has_error'] = !empty($element['#errors']);
 
     $variables['data'] = [];
     foreach (Element::children($element) as $child) {
