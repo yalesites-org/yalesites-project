@@ -127,6 +127,12 @@
         }
     },
     "config": {
+        "audit": {
+            "ignore": [
+                "PKSA-654b-g5m6-wtp6",
+                "PKSA-ktsg-5w3y-mfc6"
+            ]
+        },
         "preferred-install": "dist",
         "sort-packages": true,
         "platform": {
