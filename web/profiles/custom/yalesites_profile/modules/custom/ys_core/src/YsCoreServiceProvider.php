@@ -4,6 +4,7 @@ namespace Drupal\ys_core;
 
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\Core\DependencyInjection\ServiceProviderBase;
+use Drupal\ys_core\Menu\YaleSitesMenuActiveTrail;
 use Drupal\ys_core\Search\UpdateKernelDeferredIndexing;
 
 /**
@@ -15,6 +16,14 @@ class YsCoreServiceProvider extends ServiceProviderBase {
    * {@inheritdoc}
    */
   public function alter(ContainerBuilder $container) {
+    // Keep following a page's disabled ("Hide from menu") link, as Drupal 10
+    // did. The arguments stay core's; only the class changes.
+    // @see \Drupal\ys_core\Menu\YaleSitesMenuActiveTrail
+    if ($container->hasDefinition('menu.active_trail')) {
+      $container->getDefinition('menu.active_trail')
+        ->setClass(YaleSitesMenuActiveTrail::class);
+    }
+
     // Search API is a dependency of the search feature rather than of ys_core,
     // so it is not guaranteed to be installed.
     if (!$container->hasDefinition('search_api.post_request_indexing')) {

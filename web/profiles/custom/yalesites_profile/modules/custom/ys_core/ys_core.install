@@ -1899,3 +1899,31 @@ function ys_core_update_10021() {
     '%bn' => $new_values['body_numerals'],
   ]);
 }
+
+/**
+ * Backfill the CKEditor 5 list "styles" setting before post-updates run.
+ *
+ * Core only backfills ckeditor5_list.properties.styles in
+ * ckeditor5_post_update_list_type(), but anchor_link's post-update loads the
+ * editors first and logs an undefined array key warning from ListPlugin.php.
+ * Update hooks run before every post-update, so set the key here. The value
+ * matches the shipped editor config (list style choices are not offered,
+ * yalesites-org/YaleSites-Internal#2418).
+ */
+function ys_core_update_10022() {
+  $updated = [];
+  foreach (\Drupal::configFactory()->listAll('editor.editor.') as $name) {
+    $config = \Drupal::configFactory()->getEditable($name);
+    if ($config->get('editor') !== 'ckeditor5') {
+      continue;
+    }
+    $properties = $config->get('settings.plugins.ckeditor5_list.properties');
+    if (!is_array($properties) || array_key_exists('styles', $properties)) {
+      continue;
+    }
+    $config->set('settings.plugins.ckeditor5_list.properties.styles', FALSE)->save();
+    $updated[] = $name;
+  }
+
+  return t('Set list styles to false on @count editor(s).', ['@count' => count($updated)]);
+}
