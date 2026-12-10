@@ -48,3 +48,13 @@
   overflow-wrap: anywhere;
   text-decoration: underline !important;
 }
+
+/*
+ * Gin draws a link-list arrow with .glb-list a::before (absolutely
+ * positioned), which lands on the last letters of the banner link text in
+ * Layout Builder dialogs. The banner link needs no arrow, so remove it.
+ */
+.glb-messages--error .glb-list a::before {
+  content: none !important;
+  display: none !important;
+}
