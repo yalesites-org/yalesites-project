@@ -4,6 +4,7 @@ namespace Drupal\ys_core;
 
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\Core\DependencyInjection\ServiceProviderBase;
+use Drupal\inline_form_errors\FormErrorHandler as InlineFormErrorHandler;
 use Drupal\ys_core\Menu\YaleSitesMenuActiveTrail;
 use Drupal\ys_core\Search\UpdateKernelDeferredIndexing;
 
@@ -16,6 +17,13 @@ class YsCoreServiceProvider extends ServiceProviderBase {
    * {@inheritdoc}
    */
   public function alter(ContainerBuilder $container) {
+    // Show the reason in the error banner. Inline Form Errors points this
+    // service at its own class; its provider runs first (module order).
+    if ($container->hasDefinition('form_error_handler')
+      && $container->getDefinition('form_error_handler')->getClass() === InlineFormErrorHandler::class) {
+      $container->getDefinition('form_error_handler')->setClass(FormErrorHandler::class);
+    }
+
     // Keep following a page's disabled ("Hide from menu") link, as Drupal 10
     // did. The arguments stay core's; only the class changes.
     // @see \Drupal\ys_core\Menu\YaleSitesMenuActiveTrail
