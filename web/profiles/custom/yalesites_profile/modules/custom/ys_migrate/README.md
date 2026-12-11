@@ -293,6 +293,7 @@ A file from **Export to CSV** on Manage Profiles carries every column of the Pro
 - **Custom Vocab**, the header the export writes, is read as **Custom Vocabulary**.
 - **Display Name** repeats **Title**. The importer reads Display Name; Title, URL, Published and CAS Protected are ignored.
 - **Teaser Text** is limited to 150 characters, counted as characters rather than bytes, so curly quotes and accented letters count once.
+- A row with every profile column empty is skipped like a blank line. The export writes one for a profile saved with no name and nothing else: auto_entitylabel builds a profile's title from Honorific Prefix, First Name and Last Name when Display Name is left empty, so with all four empty the title is empty too. A row with any profile value but no Display Name still fails.
 
 The importer only creates profiles. **Skip duplicates** skips a row whose Email matches an existing profile, and a row with no Email is never matched. Updating existing profiles from a file is yalesites-org/YaleSites-Internal#2185.
 

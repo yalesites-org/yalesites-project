@@ -172,6 +172,28 @@ class ProfileExportRoundTripTest extends UnitTestCase {
   }
 
   /**
+   * A profile saved with no name and nothing else does not block the file.
+   *
+   * The auto_entitylabel module leaves such a profile's title empty, so the
+   * export writes only its URL, Published and CAS Protected cells. The
+   * importer skips the row and reads the rest of the file.
+   *
+   * @covers \Drupal\ys_migrate\Service\CsvValidatorService::validateCsvStructure
+   */
+  public function testProfileWithNoNameIsSkipped() {
+    $path = $this->exportFile([
+      ['title' => 'Jane Smith', 'display_name' => 'Jane Smith'],
+      ['url' => '/node/120', 'published' => 'No', 'cas_protected' => 'No'],
+      ['title' => 'John Doe', 'display_name' => 'John Doe'],
+    ]);
+
+    $result = $this->csvValidator->validateCsvStructure($path);
+
+    $this->assertTrue($result['valid'], (string) $result['message']);
+    $this->assertSame(['Jane Smith', 'John Doe'], array_column($result['data'], 'display name'));
+  }
+
+  /**
    * Writes a profile export the way ys_content_export does.
    *
    * Every cell goes through sanitizeCell() and every line through writeRow(),

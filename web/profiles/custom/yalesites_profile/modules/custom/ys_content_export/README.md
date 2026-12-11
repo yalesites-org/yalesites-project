@@ -41,7 +41,9 @@ importer requires that header. The importer reads Display Name and ignores
 Title, so rename a profile in Display Name. **Subtitle**, **Address** and
 **Teaser Text** are written as plain text, the way the importer saves them. A
 line break stays a line break, a new paragraph becomes a blank line, and bold
-or italic is dropped. A profile field with no value exports an empty cell.
+or italic is dropped. A profile field with no value exports an empty cell. A
+profile saved with no name and nothing else has an empty title, so its row has
+only URL, Published and CAS Protected filled in; the importer skips that row.
 
 The importer can only create profiles. With **Skip duplicates** on, a row whose
 Email matches an existing profile is skipped. A row with no Email is never

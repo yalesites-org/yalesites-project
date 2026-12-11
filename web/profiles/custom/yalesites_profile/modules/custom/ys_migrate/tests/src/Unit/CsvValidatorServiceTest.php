@@ -187,6 +187,42 @@ class CsvValidatorServiceTest extends UnitTestCase {
   }
 
   /**
+   * A row with every profile column empty is skipped, not an error.
+   *
+   * Columns the import ignores, such as an export's URL and Published, do
+   * not count. A "0" counts as a value.
+   *
+   * @covers ::validateCsvStructure
+   */
+  public function testValidateCsvStructureSkipsRowWithNothingToImport() {
+    $path = $this->createCsvFile(
+      "Display Name,Telephone,URL,Published\n" .
+      ",,/node/120,No\n" .
+      ",0,/node/121,No\n" .
+      "Jane Doe,,/profile/jane-doe,Yes\n"
+    );
+
+    $result = $this->csvValidator->validateCsvStructure($path);
+
+    $this->assertFalse($result['valid']);
+    $this->assertStringContainsString('Row 3: Display Name is required.', (string) $result['message']);
+    $this->assertStringNotContainsString('Row 2', (string) $result['message']);
+
+    $path = $this->createCsvFile(
+      "Display Name,Telephone,URL,Published\n" .
+      ",,/node/120,No\n" .
+      "Jane Doe,,/profile/jane-doe,Yes\n"
+    );
+
+    $result = $this->csvValidator->validateCsvStructure($path);
+
+    $this->assertTrue($result['valid']);
+    $this->assertCount(1, $result['data']);
+    $this->assertSame('Jane Doe', $result['data'][0]['display name']);
+    $this->assertSame(3, $result['data'][0]['_row_number']);
+  }
+
+  /**
    * A row with a malformed email address invalidates the file.
    *
    * @covers ::validateCsvStructure

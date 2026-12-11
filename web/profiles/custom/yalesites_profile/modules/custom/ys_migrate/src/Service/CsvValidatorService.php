@@ -210,6 +210,11 @@ class CsvValidatorService {
    * imports with its original values: a telephone number such as
    * "+1 203 432 1234" is not saved with an apostrophe in front of it.
    *
+   * A row with every profile column empty is skipped like a blank line. The
+   * export writes one for a profile saved with no name and nothing else, since
+   * auto_entitylabel then leaves its title empty; there is nothing in it to
+   * import.
+   *
    * @param string $file_path
    *   The path to the CSV file.
    *
@@ -224,6 +229,7 @@ class CsvValidatorService {
       [$this, 'validateRow'],
       self::PROFILE_COLUMN_ALIASES,
       remove_formula_guard: TRUE,
+      content_columns: self::EXPECTED_COLUMNS,
     );
 
     if ($result['valid']) {
@@ -367,12 +373,16 @@ class CsvValidatorService {
    *   Whether to strip the apostrophe a content export adds to formula-like
    *   cells. The resource and profile imports set it; the others leave their
    *   cells exactly as written.
+   * @param array $content_columns
+   *   Optional columns the import reads, keyed by normalised header. When
+   *   given, a row with all of them empty is skipped like a blank line, even
+   *   if a column the import ignores, such as an export's URL, has a value.
    *
    * @return array
    *   Validation result with 'valid', 'message', 'data', and 'headers' keys.
    *   On success 'message' is empty and the caller supplies its own.
    */
-  protected function parseCsv($file_path, $required_header, $missing_header_message, callable $row_validator, array $aliases = [], $remove_formula_guard = FALSE) {
+  protected function parseCsv($file_path, $required_header, $missing_header_message, callable $row_validator, array $aliases = [], $remove_formula_guard = FALSE, array $content_columns = []) {
     $handle = fopen($file_path, 'r');
     if (!$handle) {
       return [
@@ -473,6 +483,12 @@ class CsvValidatorService {
 
       // Create a data array with normalized keys.
       $row_data = array_combine($normalized_headers, $row);
+
+      // A row with nothing to import is skipped like a blank one. strlen keeps
+      // a cell holding "0", which array_filter() alone would treat as empty.
+      if ($content_columns && !array_filter(array_intersect_key($row_data, $content_columns), 'strlen')) {
+        continue;
+      }
 
       // Validate the row data.
       $row_errors = $row_validator($row_data, $row_number);

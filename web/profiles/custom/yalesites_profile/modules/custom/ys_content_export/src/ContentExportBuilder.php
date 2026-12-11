@@ -338,10 +338,12 @@ class ContentExportBuilder {
    * The Profile CSV importer saves these cells with no text format, so the
    * profile shows them as plain text and any markup in a cell would show as
    * literal tags. Markup is therefore turned into text: a line break and the
-   * end of a paragraph become a newline and a blank line, which is how the
-   * plain text format shows them again. Emphasis is lost, since the importer
-   * could not store it. A value saved with no format or as plain text, as the
-   * importer itself saves one, is already plain text and is written as stored.
+   * end of a paragraph become a newline and a blank line, so the cell keeps
+   * the value's lines. The platform's plain text format does not show those
+   * newlines as line breaks, so a profile the importer creates from the cell
+   * shows it on one line. Emphasis is lost, since the importer could not store
+   * it. A value saved with no format or as plain text, as the importer itself
+   * saves one, is already plain text and is written as stored.
    *
    * @param string $value
    *   The stored value.
