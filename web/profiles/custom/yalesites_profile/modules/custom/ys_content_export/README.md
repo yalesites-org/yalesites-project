@@ -23,9 +23,33 @@ includes one row per item with these columns:
   **Location Details**, **Event Experience**, **Event Website**, **Event
   Website Text**, **Ticket Cost**, **Ticket Registration URL** and **Stream
   URL** at the end — the columns, and headers, the Event CSV import reads
+- Profiles only: **Display Name**, **First Name**, **Last Name**, **Honorific
+  Prefix**, **Pronouns**, **Position**, **Subtitle**, **Department**,
+  **Email**, **Telephone**, **Address**, **Teaser Title** and **Teaser Text**
+  at the end — the columns, headers and order of the Profile CSV import
+  template
 
 Taxonomy cells list every applied term, separated by ", " (matching the on-screen
 columns).
+
+With those columns a Manage Profiles export holds every column of the Profile
+CSV import template, so the file passes the importer's checks unedited. Three
+template columns are already in the row: **Affiliation**, **Audience** and
+**Tags**. The template's **Custom Vocabulary** is the **Custom Vocab** column,
+which the importer also reads. **Display Name** repeats **Title**, because the
+importer requires that header. The importer reads Display Name and ignores
+Title, so rename a profile in Display Name. **Subtitle**, **Address** and
+**Teaser Text** are written as plain text, the way the importer saves them. A
+line break stays a line break, a new paragraph becomes a blank line, and bold
+or italic is dropped. A profile field with no value exports an empty cell. A
+profile saved with no name and nothing else has an empty title, so its row has
+only URL, Published and CAS Protected filled in; the importer skips that row.
+
+The importer can only create profiles. With **Skip duplicates** on, a row whose
+Email matches an existing profile is skipped. A row with no Email is never
+matched, so importing an export back into the same site creates a second copy
+of each profile that has no email. Updating existing profiles from a file is
+yalesites-org/YaleSites-Internal#2185.
 
 The Events **Dates** cell lists _every_ occurrence of the event, oldest first,
 separated by ", " — so a recurring series shows all of its dates, where the
@@ -92,9 +116,9 @@ Dates render in the site's timezone.
 - `ContentExportBuilder` — pure column map + row builder for nodes;
   `sanitizeCell()` neutralises CSV formula injection (values starting with
   `=`, `+`, `-`, `@`, tab, carriage return or newline, including after leading
-  spaces, are prefixed with a quote). Unit tested. The resource CSV import in
-  `ys_migrate` removes that quote again so an export can be imported back
-  (`CsvValidatorService::removeFormulaGuard()`); change the two together. It takes no injected services, so a `DateFormatterInterface` is
+  spaces, are prefixed with a quote). Unit tested. The resource and profile CSV
+  imports in `ys_migrate` remove that quote again so an export can be imported
+  back (`CsvValidatorService::removeFormulaGuard()`); change the two together. It takes no injected services, so a `DateFormatterInterface` is
   passed into `getRow()` rather than resolved inside it; event dates reuse the
   platform's existing `event_date_only` / `event_time_only` date formats. The
   post and resource publish date is a date-only field already stored as
