@@ -469,6 +469,251 @@ class ContentExportBuilderTest extends UnitTestCase {
   }
 
   /**
+   * Tests the profile columns, which a Profile CSV import reads back in.
+   *
+   * The columns earlier exports had keep their place; the importer's fields
+   * follow them, under its headers and in its template's order.
+   *
+   * @covers ::getColumns
+   */
+  public function testProfileColumns(): void {
+    $this->assertSame(
+      [
+        'Title',
+        'URL',
+        'Published',
+        'CAS Protected',
+        'Tags',
+        'Audience',
+        'Custom Vocab',
+        'Affiliation',
+        'Display Name',
+        'First Name',
+        'Last Name',
+        'Honorific Prefix',
+        'Pronouns',
+        'Position',
+        'Subtitle',
+        'Department',
+        'Email',
+        'Telephone',
+        'Address',
+        'Teaser Title',
+        'Teaser Text',
+      ],
+      array_values(ContentExportBuilder::getColumns('profile'))
+    );
+
+    // Other bundles gain none of the profile columns.
+    foreach (['page', 'post', 'event', 'resource'] as $bundle) {
+      $columns = ContentExportBuilder::getColumns($bundle);
+      $this->assertArrayNotHasKey('display_name', $columns);
+      $this->assertArrayNotHasKey('field_email', $columns);
+    }
+  }
+
+  /**
+   * Tests the profile text cells.
+   *
+   * @param string $key
+   *   The column key, which is also the field it reads.
+   * @param object|null $value
+   *   The field list's magic properties, or NULL when the node lacks the field.
+   * @param string $expected
+   *   The expected cell output.
+   *
+   * @dataProvider profileContentProvider
+   * @covers ::cellValue
+   */
+  public function testProfileContentCells(string $key, ?object $value, string $expected): void {
+    $node = $this->createMock(NodeInterface::class);
+    $node->method('hasField')->with($key)->willReturn($value !== NULL);
+    if ($value !== NULL) {
+      $node->method('get')->with($key)->willReturn($value);
+    }
+
+    $method = new \ReflectionMethod(ContentExportBuilder::class, 'cellValue');
+    $method->setAccessible(TRUE);
+    $this->assertSame($expected, $method->invoke(NULL, $node, $key, $this->dateFormatter()));
+  }
+
+  /**
+   * Provides profile fields and their expected cell output.
+   *
+   * @return array
+   *   Cases: [column key, field value, expected].
+   */
+  public static function profileContentProvider(): array {
+    return [
+      'first name' => ['field_first_name', (object) ['value' => 'Jane'], 'Jane'],
+      'last name' => ['field_last_name', (object) ['value' => 'Smith'], 'Smith'],
+      'honorific prefix' => ['field_honorific_prefix', (object) ['value' => 'Dr.'], 'Dr.'],
+      'pronouns' => ['field_pronouns', (object) ['value' => 'she/her'], 'she/her'],
+      'position' => ['field_position', (object) ['value' => 'Associate Professor'], 'Associate Professor'],
+      'department' => ['field_department', (object) ['value' => 'Computer Science'], 'Computer Science'],
+      'email' => ['field_email', (object) ['value' => 'jane.smith@yale.edu'], 'jane.smith@yale.edu'],
+      'telephone' => ['field_telephone', (object) ['value' => '(203) 432-1234'], '(203) 432-1234'],
+      'teaser title' => [
+        'field_teaser_title',
+        (object) ['value' => 'Computer Science Professor'],
+        'Computer Science Professor',
+      ],
+      'empty field' => ['field_email', (object) ['value' => NULL], ''],
+      'field absent' => ['field_pronouns', NULL, ''],
+      // Real markup from a local site, as the node form's editor saves it.
+      'address with a line break' => [
+        'field_address',
+        (object) ['value' => '<p>1111 Middle Dr.<br>New Haven, CT 06123</p>', 'format' => 'heading_html'],
+        "1111 Middle Dr.\nNew Haven, CT 06123",
+      ],
+      'teaser text in a paragraph' => [
+        'field_teaser_text',
+        (object) ['value' => '<p>Maria Santos manages department operations.</p>', 'format' => 'heading_html'],
+        'Maria Santos manages department operations.',
+      ],
+      'subtitle' => [
+        'field_subtitle',
+        (object) ['value' => 'Director of <em>Graduate</em> Studies', 'format' => 'heading_html'],
+        'Director of Graduate Studies',
+      ],
+      'empty formatted field' => [
+        'field_address',
+        (object) ['value' => NULL, 'format' => NULL],
+        '',
+      ],
+      'formatted field absent' => ['field_teaser_text', NULL, ''],
+    ];
+  }
+
+  /**
+   * Tests a formatted text field is written as plain text.
+   *
+   * @param string $value
+   *   The stored value.
+   * @param string|null $format
+   *   The stored text format.
+   * @param string $expected
+   *   The expected cell output.
+   *
+   * @dataProvider plainTextProvider
+   * @covers ::plainText
+   */
+  public function testPlainText(string $value, ?string $format, string $expected): void {
+    $method = new \ReflectionMethod(ContentExportBuilder::class, 'plainText');
+    $method->setAccessible(TRUE);
+    $this->assertSame($expected, $method->invoke(NULL, $value, $format));
+  }
+
+  /**
+   * Provides stored text, its format, and the plain text written for it.
+   *
+   * @return array
+   *   Cases: [value, format, expected].
+   */
+  public static function plainTextProvider(): array {
+    return [
+      'paragraphs become a blank line' => [
+        '<p>Kroon Hall, Room 215</p><p>195 Prospect Street</p>',
+        'heading_html',
+        "Kroon Hall, Room 215\n\n195 Prospect Street",
+      ],
+      'self-closing line break' => [
+        '<p>Kroon Hall<br />195 Prospect Street</p>',
+        'heading_html',
+        "Kroon Hall\n195 Prospect Street",
+      ],
+      'newlines in the markup source are spaces' => [
+        "<p>\n  Kroon Hall,\n  Room 215\n</p>\n<p>195 Prospect Street</p>",
+        'heading_html',
+        "Kroon Hall, Room 215\n\n195 Prospect Street",
+      ],
+      'entities decoded' => [
+        '<p>Smith &amp; Jones&nbsp;Hall, &quot;Room&quot; &lt;b&gt;</p>',
+        'heading_html',
+        'Smith & Jones Hall, "Room" <b>',
+      ],
+      'emphasis dropped' => [
+        '<p><strong>Kroon</strong> <em>Hall</em></p>',
+        'heading_html',
+        'Kroon Hall',
+      ],
+      'empty paragraph' => ['<p>&nbsp;</p>', 'heading_html', ''],
+      // How the Profile CSV importer saves a cell.
+      'no format: already plain text' => [
+        "51 Prospect Street\nNew Haven, CT <06511>",
+        NULL,
+        "51 Prospect Street\nNew Haven, CT <06511>",
+      ],
+      'plain text format' => ['A & B <c>', 'plain_text', 'A & B <c>'],
+      'empty' => ['', 'heading_html', ''],
+    ];
+  }
+
+  /**
+   * Tests a whole profile row, as the importer will read it.
+   *
+   * Display Name repeats Title, an empty field is an empty cell, and the new
+   * cells are sanitised like every other cell: a telephone number starting
+   * with "+" would otherwise be read by Excel as a formula.
+   *
+   * @covers ::getRow
+   */
+  public function testProfileRow(): void {
+    $values = [
+      'field_first_name' => (object) ['value' => 'Jane'],
+      'field_last_name' => (object) ['value' => 'Smith'],
+      'field_honorific_prefix' => (object) ['value' => NULL],
+      'field_pronouns' => (object) ['value' => NULL],
+      'field_position' => (object) ['value' => 'Professor'],
+      'field_subtitle' => (object) ['value' => NULL, 'format' => NULL],
+      'field_department' => (object) ['value' => NULL],
+      'field_email' => (object) ['value' => 'jane.smith@yale.edu'],
+      'field_telephone' => (object) ['value' => '+1 203 432 1234'],
+      'field_address' => (object) ['value' => '<p>51 Prospect Street</p>', 'format' => 'heading_html'],
+      'field_teaser_title' => (object) ['value' => NULL],
+      'field_teaser_text' => (object) ['value' => NULL, 'format' => NULL],
+    ];
+
+    $node = $this->createMock(NodeInterface::class);
+    $node->method('label')->willReturn('Dr. Jane Smith');
+    $url = $this->createMock(Url::class);
+    $url->method('toString')->willReturn('/profile/jane-smith');
+    $node->method('toUrl')->willReturn($url);
+    $node->method('isPublished')->willReturn(TRUE);
+    $node->method('hasField')->willReturnCallback(fn ($field) => isset($values[$field]));
+    $node->method('get')->willReturnCallback(fn ($field) => $values[$field]);
+
+    $row = array_combine(
+      array_values(ContentExportBuilder::getColumns('profile')),
+      ContentExportBuilder::getRow($node, 'profile', $this->dateFormatter())
+    );
+
+    $this->assertSame([
+      'Title' => 'Dr. Jane Smith',
+      'URL' => '/profile/jane-smith',
+      'Published' => 'Yes',
+      'CAS Protected' => 'No',
+      'Tags' => '',
+      'Audience' => '',
+      'Custom Vocab' => '',
+      'Affiliation' => '',
+      'Display Name' => 'Dr. Jane Smith',
+      'First Name' => 'Jane',
+      'Last Name' => 'Smith',
+      'Honorific Prefix' => '',
+      'Pronouns' => '',
+      'Position' => 'Professor',
+      'Subtitle' => '',
+      'Department' => '',
+      'Email' => 'jane.smith@yale.edu',
+      'Telephone' => "'+1 203 432 1234",
+      'Address' => '51 Prospect Street',
+      'Teaser Title' => '',
+      'Teaser Text' => '',
+    ], $row);
+  }
+
+  /**
    * Tests the Resource Publication Date cell.
    *
    * The field is date-only and stored as Y-m-d, which is already the format
