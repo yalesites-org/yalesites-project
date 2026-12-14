@@ -43,7 +43,7 @@
         }
     },
     "require": {
-        "composer/installers": "^1.9",
+        "composer/installers": "^2.3",
         "consolidation/robo": "5.1.1",
         "cweagans/composer-patches": "^1.7",
         "drupal/core-composer-scaffold": "10.6.23",
@@ -52,6 +52,7 @@
         "drush/drush": "^13",
         "league/commonmark": "^2.0",
         "league/html-to-markdown": "^5.1",
+        "masterminds/html5": "2.12.0 as 2.10.0",
         "pantheon-systems/drupal-integrations": "^10",
         "yalesites-org/yalesites_profile": "*"
     },
@@ -129,6 +130,11 @@
     "config": {
         "preferred-install": "dist",
         "sort-packages": true,
+        "audit": {
+            "ignore-abandoned": {
+                "doctrine/common": "Dev-only dependency of drupal/devel; no replacement exists."
+            }
+        },
         "platform": {
             "php": "8.3"
         },
