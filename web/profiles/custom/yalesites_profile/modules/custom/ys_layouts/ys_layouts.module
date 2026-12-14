@@ -39,6 +39,7 @@ function ys_layouts_theme($existing, $type, $theme, $path): array {
         'ticket_url' => NULL,
         'ticket_cost' => NULL,
         'place' => [],
+        'speaker' => NULL,
         'room' => NULL,
         'location_details' => NULL,
         'event_types' => [],
@@ -236,6 +237,15 @@ function ys_layouts_preprocess_block(&$variables) {
  */
 function ys_layouts_form_alter(&$form, $form_state, $form_id) {
 
+  // The "Add block" picker leaves blocks a region does not accept out of its
+  // list, but opening the add-block address directly skipped that rule. Lock
+  // the form for a refused block; nothing below applies to a form nobody can
+  // use. See \Drupal\ys_layouts\BlockRegionRestriction.
+  if ($form_id == 'layout_builder_add_block'
+    && \Drupal::service('ys_layouts.block_region_restriction')->restrictAddBlockForm($form, $form_state)) {
+    return;
+  }
+
   // Updates the title and help text of reusable blocks.
   if ($form_id == 'layout_builder_update_block' || $form_id == 'layout_builder_add_block') {
     _ys_layouts_restore_block_form_ajax($form, $form_state, $form_id);
@@ -330,6 +340,9 @@ function ys_layouts_form_alter(&$form, $form_state, $form_id) {
     // stylesheet reaches it with :has() on the dialog.
     $form['#attributes']['class'][] = 'ys-block-dialog';
     $form['#attached']['library'][] = 'ys_layouts/block_dialog';
+    // Keeps Paragraphs item rows readable and inside the dialog; see
+    // css/block-dialog-paragraphs.css.
+    $form['#attached']['library'][] = 'ys_layouts/block_dialog_paragraphs';
 
     $form['#after_build'][] = 'ys_layouts_lift_block_instructions';
   }
@@ -717,9 +730,10 @@ function ys_layouts_element_info_alter(array &$info) {
 /**
  * Implements hook_library_info_alter().
  *
- * Loads the color-scheme fix for gin_lb's form controls and the visible
- * off-canvas resize edge wherever gin_lb's own stylesheet loads; see
- * css/gin-lb-color-scheme.css and css/off-canvas-resize-handle.css for why.
+ * Loads the color-scheme fix for gin_lb's form controls, the visible
+ * off-canvas resize edge and the Linkit suggestion list fix wherever gin_lb's
+ * own stylesheet loads; see css/gin-lb-color-scheme.css,
+ * css/off-canvas-resize-handle.css and js/linkit-suggestions.js for why.
  */
 function ys_layouts_library_info_alter(array &$libraries, $extension) {
   // The isset() matters if a gin_lb release renames the library: without it
@@ -727,6 +741,7 @@ function ys_layouts_library_info_alter(array &$libraries, $extension) {
   if ($extension === 'gin_lb' && isset($libraries['gin_lb'])) {
     $libraries['gin_lb']['dependencies'][] = 'ys_layouts/gin_lb_color_scheme';
     $libraries['gin_lb']['dependencies'][] = 'ys_layouts/off_canvas_resize_handle';
+    $libraries['gin_lb']['dependencies'][] = 'ys_layouts/linkit_suggestions';
   }
 }
 
