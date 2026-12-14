@@ -185,6 +185,10 @@ class ResourceCsvImportForm extends FormBase {
       '#button_type' => 'primary',
     ];
 
+    // The batch returns the editor to this form, where the import summary is
+    // shown; this announces it to screen readers.
+    $form['#attached']['library'][] = 'ys_migrate/import_summary';
+
     return $form;
   }
 
@@ -270,6 +274,7 @@ class ResourceCsvImportForm extends FormBase {
         'import_service_id' => 'ys_migrate.resource_import',
         'skip_duplicates' => $skip_duplicates,
         'entity_label' => 'resource',
+        'entity_label_plural' => 'resources',
       ],
       $data,
       $fid,

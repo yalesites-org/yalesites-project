@@ -216,9 +216,15 @@ class PostImportServiceTest extends UnitTestCase {
 
   /**
    * Captures the values the next node create() receives.
+   *
+   * The node says it is published when it was created in the published
+   * state, as content moderation makes it on save.
    */
   protected function captureNodeValues(?array &$captured): void {
     $node = $this->createMock(NodeInterface::class);
+    $node->method('isPublished')->willReturnCallback(function () use (&$captured) {
+      return ($captured['moderation_state'] ?? NULL) === 'published';
+    });
     $this->storages['node']->method('create')
       ->willReturnCallback(function ($values) use (&$captured, $node) {
         $captured = $values;
@@ -1002,6 +1008,7 @@ class PostImportServiceTest extends UnitTestCase {
     ], FALSE, ['publish' => TRUE]);
 
     $this->assertSame(1, $result['created']);
+    $this->assertSame(1, $result['published']);
     $this->assertSame('published', $captured['moderation_state']);
     $this->assertArrayNotHasKey('status', $captured);
   }
@@ -1017,12 +1024,13 @@ class PostImportServiceTest extends UnitTestCase {
     $this->captureNodeValues($captured);
     $this->storages['node']->method('getQuery')->willReturn($this->mockQuery([]));
 
-    $this->postImport->processImport([
+    $result = $this->postImport->processImport([
       ['title' => 'Not Yet', 'publish date' => '2026-03-04', 'body' => '<p>Words.</p>'],
     ], FALSE, ['publish' => TRUE]);
 
     $this->assertFalse($this->postImport->canPublish());
     $this->assertSame('draft', $captured['moderation_state']);
+    $this->assertSame(0, $result['published']);
   }
 
   /**

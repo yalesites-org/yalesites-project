@@ -200,6 +200,10 @@ class PostCsvImportForm extends FormBase {
       '#button_type' => 'primary',
     ];
 
+    // The batch returns the editor to this form, where the import summary is
+    // shown; this announces it to screen readers.
+    $form['#attached']['library'][] = 'ys_migrate/import_summary';
+
     return $form;
   }
 
@@ -287,6 +291,7 @@ class PostCsvImportForm extends FormBase {
         'import_service_id' => 'ys_migrate.post_import',
         'skip_duplicates' => $skip_duplicates,
         'entity_label' => 'post',
+        'entity_label_plural' => 'posts',
         'import_options' => ['publish' => $publish],
       ],
       $data,

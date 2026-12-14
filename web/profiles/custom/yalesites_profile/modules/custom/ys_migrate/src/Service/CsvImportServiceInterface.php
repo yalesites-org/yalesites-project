@@ -32,6 +32,9 @@ interface CsvImportServiceInterface {
    * @return array
    *   Import results, which always include:
    *   - 'created': int, the number of items created.
+   *   - 'published': int, how many of the created items were saved published;
+   *     the rest are drafts. Read from each saved item rather than from the
+   *     'publish' option, because content moderation decides on save.
    *   - 'skipped': int, the number of rows skipped as duplicates.
    *   - 'errors': array, one message per row that could not be imported.
    *   An implementation may add further keys; CsvImportBatch understands

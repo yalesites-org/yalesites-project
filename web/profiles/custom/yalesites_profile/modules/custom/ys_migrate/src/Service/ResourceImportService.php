@@ -222,6 +222,7 @@ class ResourceImportService extends CsvImportServiceBase {
    */
   public function processImport(array $data, $skip_duplicates, array $options = []) {
     $created = 0;
+    $published = 0;
     $skipped = 0;
     $errors = [];
     $needs_media = [];
@@ -235,8 +236,9 @@ class ResourceImportService extends CsvImportServiceBase {
           continue;
         }
 
-        $this->createResourceNode($resource_data);
+        $node = $this->createResourceNode($resource_data);
         $created++;
+        $published += (int) $node->isPublished();
 
         if ($resource_data['external_source'] === '') {
           $needs_media[] = $resource_data['title'];
@@ -249,6 +251,7 @@ class ResourceImportService extends CsvImportServiceBase {
 
     return [
       'created' => $created,
+      'published' => $published,
       'skipped' => $skipped,
       'errors' => $errors,
       'needs_media' => $needs_media,

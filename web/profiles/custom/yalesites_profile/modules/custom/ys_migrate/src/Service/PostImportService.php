@@ -297,6 +297,7 @@ class PostImportService extends CsvImportServiceBase {
     // was built with.
     $publish = !empty($options['publish']) && $this->canPublish();
     $created = 0;
+    $published = 0;
     $skipped = 0;
     $errors = [];
     $needs_images = [];
@@ -315,8 +316,9 @@ class PostImportService extends CsvImportServiceBase {
         // rows as skipped duplicates rather than as aliases already in use.
         $this->assertAliasAvailable($post_data['url_alias']);
 
-        $this->createPostNode($post_data, $publish);
+        $node = $this->createPostNode($post_data, $publish);
         $created++;
+        $published += (int) $node->isPublished();
 
         if ($post_data['body_has_media']) {
           $needs_images[] = $post_data['title'];
@@ -334,6 +336,7 @@ class PostImportService extends CsvImportServiceBase {
 
     return [
       'created' => $created,
+      'published' => $published,
       'skipped' => $skipped,
       'errors' => $errors,
       'needs_images' => $needs_images,

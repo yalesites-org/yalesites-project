@@ -199,6 +199,21 @@ class EventCsvImportFormTest extends UnitTestCase {
   }
 
   /**
+   * BuildForm() attaches the script that announces the import summary.
+   *
+   * The batch returns the editor to this form, so the summary is shown here.
+   *
+   * @covers ::buildForm
+   */
+  public function testBuildFormAttachesSummaryAnnouncement() {
+    $this->csvValidator->method('getExpectedEventColumns')->willReturn(['title' => 'Title']);
+
+    $form = $this->form->buildForm([], new FormState());
+
+    $this->assertContains('ys_migrate/import_summary', $form['#attached']['library']);
+  }
+
+  /**
    * SubmitForm() hands the publish choice to the batch.
    *
    * @covers ::submitForm
@@ -377,6 +392,7 @@ class EventCsvImportFormTest extends UnitTestCase {
       'import_service_id' => 'ys_migrate.event_import',
       'skip_duplicates' => TRUE,
       'entity_label' => 'event',
+      'entity_label_plural' => 'events',
       'import_options' => ['publish' => FALSE],
     ], $chunk_args[0]);
     $this->assertSame($data, $chunk_args[1]);

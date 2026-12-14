@@ -675,6 +675,8 @@ class ResourceImportServiceTest extends UnitTestCase {
     ], FALSE);
 
     $this->assertSame(2, $result['created']);
+    // Resources are always drafts, and the mocked nodes say so.
+    $this->assertSame(0, $result['published']);
     $this->assertSame(0, $result['skipped']);
     $this->assertSame([], $result['errors']);
     $this->assertSame(['Needs Media'], $result['needs_media']);

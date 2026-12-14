@@ -396,6 +396,7 @@ class EventImportService extends CsvImportServiceBase {
     // was built with.
     $publish = !empty($options['publish']) && $this->canPublish();
     $created = 0;
+    $published = 0;
     $skipped = 0;
     $errors = [];
     $needs_images = [];
@@ -413,8 +414,9 @@ class EventImportService extends CsvImportServiceBase {
         // rows as skipped duplicates rather than as aliases already in use.
         $this->assertAliasAvailable($event_data['url_alias']);
 
-        $this->createEventNode($event_data, $publish);
+        $node = $this->createEventNode($event_data, $publish);
         $created++;
+        $published += (int) $node->isPublished();
 
         if ($event_data['description_has_media']) {
           $needs_images[] = $event_data['title'];
@@ -427,6 +429,7 @@ class EventImportService extends CsvImportServiceBase {
 
     return [
       'created' => $created,
+      'published' => $published,
       'skipped' => $skipped,
       'errors' => $errors,
       'needs_images' => $needs_images,

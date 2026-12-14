@@ -3,7 +3,6 @@
 namespace Drupal\Tests\ys_migrate\Unit;
 
 use Drupal\Core\Messenger\MessengerInterface;
-use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\Tests\UnitTestCase;
 use Drupal\ys_migrate\Batch\CsvImportBatch;
 use Drupal\ys_migrate\Service\CsvImportServiceInterface;
@@ -48,6 +47,7 @@ class CsvImportBatchTest extends UnitTestCase {
       'import_service_id' => $serviceId,
       'skip_duplicates' => $skipDuplicates,
       'entity_label' => $label,
+      'entity_label_plural' => $label . 's',
     ];
   }
 
@@ -90,15 +90,20 @@ class CsvImportBatchTest extends UnitTestCase {
   }
 
   /**
-   * Build() with no rows still schedules the cleanup operation.
+   * Build() with no rows runs one empty chunk, then the cleanup operation.
+   *
+   * The chunk is what sets up the results, so without it a file with headers
+   * but no rows would finish with no summary at all.
    *
    * @covers ::build
    */
-  public function testBuildWithEmptyRowsStillCleansUpFile() {
+  public function testBuildWithEmptyRowsStillRunsOneChunkAndCleansUpFile() {
     $batch = CsvImportBatch::build($this->options(), [], 7, 'Importing profiles');
 
-    $this->assertCount(1, $batch['operations']);
-    [$callback, $args] = $batch['operations'][0];
+    $this->assertCount(2, $batch['operations']);
+    $this->assertSame([CsvImportBatch::class, 'processChunk'], $batch['operations'][0][0]);
+    $this->assertSame([], $batch['operations'][0][1][1]);
+    [$callback, $args] = $batch['operations'][1];
     $this->assertSame([CsvImportBatch::class, 'deleteUploadedFile'], $callback);
     $this->assertSame([7], $args);
   }
@@ -123,8 +128,8 @@ class CsvImportBatchTest extends UnitTestCase {
   public function testProcessChunkAccumulatesAcrossCalls() {
     $importService = $this->createMock(CsvImportServiceInterface::class);
     $importService->method('processImport')->willReturnOnConsecutiveCalls(
-      ['created' => 2, 'skipped' => 1, 'errors' => ['Row 2: boom']],
-      ['created' => 3, 'skipped' => 0, 'errors' => []],
+      ['created' => 2, 'published' => 2, 'skipped' => 1, 'errors' => ['Row 2: boom']],
+      ['created' => 3, 'published' => 1, 'skipped' => 0, 'errors' => []],
     );
 
     $container = \Drupal::getContainer();
@@ -135,12 +140,14 @@ class CsvImportBatchTest extends UnitTestCase {
     CsvImportBatch::processChunk($this->options(), ['row2'], $context);
 
     $this->assertSame(5, $context['results']['created']);
+    $this->assertSame(3, $context['results']['published']);
     $this->assertSame(1, $context['results']['skipped']);
     // Each chunk's errors are kept as their own sub-array (not flattened
     // eagerly) so accumulation stays O(1) per chunk; finished() flattens
     // once, at the end.
     $this->assertSame([['Row 2: boom'], []], $context['results']['errors']);
     $this->assertSame('profile', $context['results']['entity_label']);
+    $this->assertSame('profiles', $context['results']['entity_label_plural']);
     $this->assertSame([], $context['results']['needs_media']);
     $this->assertSame([], $context['results']['needs_images']);
   }
@@ -174,6 +181,7 @@ class CsvImportBatchTest extends UnitTestCase {
     $importService = $this->createMock(CsvImportServiceInterface::class);
     $importService->method('processImport')->willReturn([
       'created' => 1,
+      'published' => 0,
       'skipped' => 0,
       'errors' => [],
     ]);
@@ -194,8 +202,8 @@ class CsvImportBatchTest extends UnitTestCase {
   public function testProcessChunkCollectsNeedsMedia() {
     $importService = $this->createMock(CsvImportServiceInterface::class);
     $importService->method('processImport')->willReturnOnConsecutiveCalls(
-      ['created' => 1, 'skipped' => 0, 'errors' => [], 'needs_media' => ['Resource A']],
-      ['created' => 1, 'skipped' => 0, 'errors' => [], 'needs_media' => ['Resource B']],
+      ['created' => 1, 'published' => 0, 'skipped' => 0, 'errors' => [], 'needs_media' => ['Resource A']],
+      ['created' => 1, 'published' => 0, 'skipped' => 0, 'errors' => [], 'needs_media' => ['Resource B']],
     );
 
     $container = \Drupal::getContainer();
@@ -216,9 +224,9 @@ class CsvImportBatchTest extends UnitTestCase {
   public function testProcessChunkCollectsNeedsImages() {
     $importService = $this->createMock(CsvImportServiceInterface::class);
     $importService->method('processImport')->willReturnOnConsecutiveCalls(
-      ['created' => 1, 'skipped' => 0, 'errors' => [], 'needs_images' => ['Post A']],
-      ['created' => 1, 'skipped' => 0, 'errors' => [], 'needs_images' => []],
-      ['created' => 1, 'skipped' => 0, 'errors' => [], 'needs_images' => ['Post C']],
+      ['created' => 1, 'published' => 0, 'skipped' => 0, 'errors' => [], 'needs_images' => ['Post A']],
+      ['created' => 1, 'published' => 0, 'skipped' => 0, 'errors' => [], 'needs_images' => []],
+      ['created' => 1, 'published' => 0, 'skipped' => 0, 'errors' => [], 'needs_images' => ['Post C']],
     );
 
     \Drupal::getContainer()->set('ys_migrate.post_import', $importService);
@@ -241,8 +249,8 @@ class CsvImportBatchTest extends UnitTestCase {
   public function testProcessChunkCollectsNeedsBody() {
     $importService = $this->createMock(CsvImportServiceInterface::class);
     $importService->method('processImport')->willReturnOnConsecutiveCalls(
-      ['created' => 1, 'skipped' => 0, 'errors' => [], 'needs_body' => ['Post A']],
-      ['created' => 1, 'skipped' => 0, 'errors' => [], 'needs_body' => []],
+      ['created' => 1, 'published' => 0, 'skipped' => 0, 'errors' => [], 'needs_body' => ['Post A']],
+      ['created' => 1, 'published' => 0, 'skipped' => 0, 'errors' => [], 'needs_body' => []],
     );
 
     \Drupal::getContainer()->set('ys_migrate.post_import', $importService);
@@ -297,44 +305,133 @@ class CsvImportBatchTest extends UnitTestCase {
   }
 
   /**
-   * BuildMessages() reports created and skipped counts using the given label.
-   *
-   * @covers ::buildMessages
+   * Builds results for buildSummary(), defaulting to an empty post import.
    */
-  public function testBuildMessagesReportsCreatedAndSkipped() {
-    $messages = CsvImportBatch::buildMessages([
-      'entity_label' => 'profile',
-      'created' => 4,
-      'skipped' => 2,
+  protected function summaryResults(array $overrides = []): array {
+    return $overrides + [
+      'entity_label' => 'post',
+      'entity_label_plural' => 'posts',
+      'created' => 0,
+      'published' => 0,
+      'skipped' => 0,
       'errors' => [],
-      'needs_media' => [],
-    ]);
-
-    $this->assertCount(2, $messages);
-    $this->assertSame('addStatus', $messages[0][0]);
-    $this->assertEquals(new TranslatableMarkup('Created @count @label(s).', ['@count' => 4, '@label' => 'profile']), $messages[0][1]);
-    $this->assertSame('addWarning', $messages[1][0]);
-    $this->assertEquals(
-      new TranslatableMarkup('Skipped @count duplicate @label(s).', ['@count' => 2, '@label' => 'profile']),
-      $messages[1][1]
-    );
+    ];
   }
 
   /**
-   * BuildMessages() omits created/skipped lines when both counts are zero.
+   * BuildSummary() says what was created, skipped and failed, in one line.
+   *
+   * @covers ::buildSummary
+   * @dataProvider summaryCases
+   */
+  public function testBuildSummaryWording(array $results, string $method, string $expected) {
+    [$actual_method, $message] = CsvImportBatch::buildSummary($this->summaryResults($results));
+
+    $this->assertSame($method, $actual_method);
+    $this->assertSame($expected, strip_tags((string) $message));
+  }
+
+  /**
+   * Import results and the summary each should produce.
+   *
+   * @return array
+   *   Each case holds result overrides, the messenger method and the text.
+   */
+  public static function summaryCases(): array {
+    return [
+      'drafts' => [
+        ['created' => 3],
+        'addStatus',
+        'Created 3 draft posts.',
+      ],
+      'one draft' => [
+        ['created' => 1],
+        'addStatus',
+        'Created 1 draft post.',
+      ],
+      'published' => [
+        ['created' => 3, 'published' => 3],
+        'addStatus',
+        'Created 3 posts and published them.',
+      ],
+      'one published' => [
+        ['created' => 1, 'published' => 1],
+        'addStatus',
+        'Created 1 post and published it.',
+      ],
+      'mixed, said as both' => [
+        ['created' => 5, 'published' => 2],
+        'addStatus',
+        'Created 3 draft posts. Created 2 posts and published them.',
+      ],
+      'every row a duplicate' => [
+        ['skipped' => 5],
+        'addStatus',
+        'No new posts. 5 rows were duplicates and were skipped.',
+      ],
+      'one duplicate' => [
+        ['created' => 2, 'skipped' => 1],
+        'addStatus',
+        'Created 2 draft posts. 1 row was a duplicate and was skipped.',
+      ],
+      'failed rows make it a warning' => [
+        ['created' => 2, 'errors' => ['Row 3: boom', 'Row 7: boom']],
+        'addWarning',
+        'Created 2 draft posts. 2 rows failed.',
+      ],
+      'one failed row' => [
+        ['errors' => ['Row 3: boom']],
+        'addWarning',
+        'No new posts. 1 row failed.',
+      ],
+      'everything at once' => [
+        ['created' => 4, 'published' => 4, 'skipped' => 2, 'errors' => ['Row 9: boom']],
+        'addWarning',
+        'Created 4 posts and published them. 2 rows were duplicates and were skipped. 1 row failed.',
+      ],
+      'nothing in the file' => [
+        [],
+        'addStatus',
+        'No new posts.',
+      ],
+      "another importer's nouns" => [
+        ['entity_label' => 'resource', 'entity_label_plural' => 'resources', 'created' => 2],
+        'addStatus',
+        'Created 2 draft resources.',
+      ],
+    ];
+  }
+
+  /**
+   * BuildSummary() marks the line out for import-summary.js to announce.
+   *
+   * @covers ::buildSummary
+   */
+  public function testBuildSummaryMarksTheLineForAnnouncement() {
+    [, $message] = CsvImportBatch::buildSummary($this->summaryResults(['created' => 1]));
+
+    $this->assertSame('<span data-ys-migrate-import-summary>Created 1 draft post.</span>', (string) $message);
+  }
+
+  /**
+   * BuildMessages() opens with the summary, ahead of every other message.
    *
    * @covers ::buildMessages
    */
-  public function testBuildMessagesOmitsZeroCounts() {
-    $messages = CsvImportBatch::buildMessages([
-      'entity_label' => 'profile',
-      'created' => 0,
-      'skipped' => 0,
-      'errors' => [],
-      'needs_media' => [],
-    ]);
+  public function testBuildMessagesOpensWithTheSummary() {
+    $messages = CsvImportBatch::buildMessages($this->summaryResults([
+      'created' => 4,
+      'skipped' => 2,
+      'needs_body' => ['Post A'],
+    ]));
 
-    $this->assertSame([], $messages);
+    $this->assertCount(2, $messages);
+    $this->assertSame('addStatus', $messages[0][0]);
+    $this->assertSame(
+      'Created 4 draft posts. 2 rows were duplicates and were skipped.',
+      strip_tags((string) $messages[0][1])
+    );
+    $this->assertStringContainsString('no Body', (string) $messages[1][1]);
   }
 
   /**
@@ -443,10 +540,12 @@ class CsvImportBatchTest extends UnitTestCase {
       'needs_media' => [],
     ]);
 
-    $this->assertSame('addError', $messages[0][0]);
-    $this->assertSame('Row 2: Something went wrong.', $messages[0][1]);
+    // The summary that counts them comes first.
+    $this->assertCount(3, $messages);
     $this->assertSame('addError', $messages[1][0]);
-    $this->assertSame('Row 5: Also wrong.', $messages[1][1]);
+    $this->assertSame('Row 2: Something went wrong.', $messages[1][1]);
+    $this->assertSame('addError', $messages[2][0]);
+    $this->assertSame('Row 5: Also wrong.', $messages[2][1]);
   }
 
   /**
@@ -456,8 +555,9 @@ class CsvImportBatchTest extends UnitTestCase {
    */
   public function testFinishedDispatchesMessagesThroughMessenger() {
     $messenger = $this->createMock(MessengerInterface::class);
+    // Created and skipped counts share the one summary line.
     $messenger->expects($this->once())->method('addStatus');
-    $messenger->expects($this->once())->method('addWarning');
+    $messenger->expects($this->never())->method('addWarning');
     $messenger->expects($this->never())->method('addError');
 
     $container = \Drupal::getContainer();
@@ -496,6 +596,33 @@ class CsvImportBatchTest extends UnitTestCase {
     ], []);
 
     $this->assertSame(['Row 2: boom', 'Row 9: also boom'], $reported);
+  }
+
+  /**
+   * Finished() counts failed rows across every chunk in the summary.
+   *
+   * @covers ::finished
+   */
+  public function testFinishedCountsFailedRowsAcrossChunks() {
+    $warnings = [];
+    $messenger = $this->createMock(MessengerInterface::class);
+    $messenger->method('addWarning')->willReturnCallback(function ($message) use (&$warnings) {
+      $warnings[] = strip_tags((string) $message);
+    });
+
+    \Drupal::getContainer()->set('messenger', $messenger);
+
+    CsvImportBatch::finished(TRUE, [
+      'entity_label' => 'event',
+      'entity_label_plural' => 'events',
+      'created' => 50,
+      'published' => 50,
+      'skipped' => 0,
+      'errors' => [['Row 2: boom'], [], ['Row 60: boom', 'Row 61: boom']],
+      'needs_media' => [],
+    ], []);
+
+    $this->assertSame(['Created 50 events and published them. 3 rows failed.'], $warnings);
   }
 
   /**

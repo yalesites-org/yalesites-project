@@ -126,6 +126,7 @@ class ProfileImportService extends CsvImportServiceBase {
    */
   public function processImport(array $data, $skip_duplicates, array $options = []) {
     $created = 0;
+    $published = 0;
     $skipped = 0;
     $errors = [];
 
@@ -143,8 +144,9 @@ class ProfileImportService extends CsvImportServiceBase {
 
         // createProfileNode() returns the node or throws with the real reason,
         // which the catch below reports (never silently dropping the row).
-        $this->createProfileNode($profile_data);
+        $node = $this->createProfileNode($profile_data);
         $created++;
+        $published += (int) $node->isPublished();
       }
       catch (\Exception $e) {
         $errors[] = $this->rowError($row, $index, $e);
@@ -153,6 +155,7 @@ class ProfileImportService extends CsvImportServiceBase {
 
     return [
       'created' => $created,
+      'published' => $published,
       'skipped' => $skipped,
       'errors' => $errors,
     ];

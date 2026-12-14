@@ -334,6 +334,29 @@ class ProfileImportServiceTest extends UnitTestCase {
   }
 
   /**
+   * ProcessImport() counts published profiles from each saved node.
+   *
+   * CreateProfileNode() asks for a published node, but the editorial workflow
+   * decides on save, so the count follows what the node says it became.
+   *
+   * @covers ::processImport
+   */
+  public function testProcessImportCountsPublishedFromTheSavedNode() {
+    $service = $this->partialProfileImport(['prepareProfileData', 'createProfileNode']);
+    $service->method('prepareProfileData')->willReturn(['display_name' => 'Someone', 'email' => '']);
+    $draft = $this->createMock(NodeInterface::class);
+    $draft->method('isPublished')->willReturn(FALSE);
+    $live = $this->createMock(NodeInterface::class);
+    $live->method('isPublished')->willReturn(TRUE);
+    $service->method('createProfileNode')->willReturnOnConsecutiveCalls($draft, $live);
+
+    $result = $service->processImport([['row' => 1], ['row' => 2]], FALSE);
+
+    $this->assertSame(2, $result['created']);
+    $this->assertSame(1, $result['published']);
+  }
+
+  /**
    * ProcessImport() with skip_duplicates disabled never checks for existing.
    *
    * @covers ::processImport

@@ -204,6 +204,21 @@ class ProfileCsvImportFormTest extends UnitTestCase {
   }
 
   /**
+   * BuildForm() attaches the script that announces the import summary.
+   *
+   * The batch returns the editor to this form, so the summary is shown here.
+   *
+   * @covers ::buildForm
+   */
+  public function testBuildFormAttachesSummaryAnnouncement() {
+    $this->csvValidator->method('getExpectedColumns')->willReturn(['display name' => 'Display Name']);
+
+    $form = $this->form->buildForm([], new FormState());
+
+    $this->assertContains('ys_migrate/import_summary', $form['#attached']['library']);
+  }
+
+  /**
    * ValidateForm() rejects submission when no file was uploaded.
    *
    * @covers ::validateForm
@@ -425,6 +440,7 @@ class ProfileCsvImportFormTest extends UnitTestCase {
       'import_service_id' => 'ys_migrate.profile_import',
       'skip_duplicates' => TRUE,
       'entity_label' => 'profile',
+      'entity_label_plural' => 'profiles',
     ], $chunk_args[0]);
     $this->assertSame($data, $chunk_args[1]);
 
