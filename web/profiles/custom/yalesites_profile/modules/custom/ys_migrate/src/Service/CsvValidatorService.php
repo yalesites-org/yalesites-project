@@ -35,6 +35,17 @@ class CsvValidatorService {
   ];
 
   /**
+   * Accepted alternative spellings for profile columns.
+   *
+   * Values are the canonical normalised header each alias maps to. "Custom
+   * Vocab" is the header ys_content_export writes, and the one the resource,
+   * post and event imports use.
+   */
+  const PROFILE_COLUMN_ALIASES = [
+    'custom vocab' => 'custom vocabulary',
+  ];
+
+  /**
    * Expected CSV columns for resource import.
    *
    * Resource Media and Teaser Media are absent because a media reference
@@ -194,6 +205,16 @@ class CsvValidatorService {
   /**
    * Validates the CSV file structure and content for a profile import.
    *
+   * The apostrophe a content export puts in front of formula-like cells is
+   * removed here (see removeFormulaGuard()), so a Manage Profiles export
+   * imports with its original values: a telephone number such as
+   * "+1 203 432 1234" is not saved with an apostrophe in front of it.
+   *
+   * A row with every profile column empty is skipped like a blank line. The
+   * export writes one for a profile saved with no name and nothing else, since
+   * auto_entitylabel then leaves its title empty; there is nothing in it to
+   * import.
+   *
    * @param string $file_path
    *   The path to the CSV file.
    *
@@ -205,7 +226,10 @@ class CsvValidatorService {
       $file_path,
       'display name',
       $this->t('The CSV file must contain a "Display Name" column.'),
-      [$this, 'validateRow']
+      [$this, 'validateRow'],
+      self::PROFILE_COLUMN_ALIASES,
+      remove_formula_guard: TRUE,
+      content_columns: self::EXPECTED_COLUMNS,
     );
 
     if ($result['valid']) {
@@ -347,14 +371,18 @@ class CsvValidatorService {
    *   canonical header, so consumers only ever see canonical keys.
    * @param bool $remove_formula_guard
    *   Whether to strip the apostrophe a content export adds to formula-like
-   *   cells. Only the resource import reads exported files, so the profile
-   *   import leaves its cells exactly as written.
+   *   cells. The resource and profile imports set it; the others leave their
+   *   cells exactly as written.
+   * @param array $content_columns
+   *   Optional columns the import reads, keyed by normalised header. When
+   *   given, a row with all of them empty is skipped like a blank line, even
+   *   if a column the import ignores, such as an export's URL, has a value.
    *
    * @return array
    *   Validation result with 'valid', 'message', 'data', and 'headers' keys.
    *   On success 'message' is empty and the caller supplies its own.
    */
-  protected function parseCsv($file_path, $required_header, $missing_header_message, callable $row_validator, array $aliases = [], $remove_formula_guard = FALSE) {
+  protected function parseCsv($file_path, $required_header, $missing_header_message, callable $row_validator, array $aliases = [], $remove_formula_guard = FALSE, array $content_columns = []) {
     $handle = fopen($file_path, 'r');
     if (!$handle) {
       return [
@@ -455,6 +483,12 @@ class CsvValidatorService {
 
       // Create a data array with normalized keys.
       $row_data = array_combine($normalized_headers, $row);
+
+      // A row with nothing to import is skipped like a blank one. strlen keeps
+      // a cell holding "0", which array_filter() alone would treat as empty.
+      if ($content_columns && !array_filter(array_intersect_key($row_data, $content_columns), 'strlen')) {
+        continue;
+      }
 
       // Validate the row data.
       $row_errors = $row_validator($row_data, $row_number);
@@ -588,8 +622,9 @@ class CsvValidatorService {
       ]);
     }
 
-    // Validate teaser text length.
-    if (!empty($row_data['teaser text']) && strlen($row_data['teaser text']) > 150) {
+    // Validate teaser text length, in characters as the node form counts them,
+    // so a curly quote or an accented letter does not count as two or three.
+    if (!empty($row_data['teaser text']) && mb_strlen($row_data['teaser text']) > 150) {
       $errors[] = $this->t('Row @row: Teaser Text exceeds 150 characters.', ['@row' => $row_number]);
     }
 
