@@ -668,3 +668,70 @@ function ys_core_search_indexes_needing_rerender(array $indexes) {
     return FALSE;
   });
 }
+
+/**
+ * Implements hook_deploy_NAME().
+ *
+ * Moves existing Facts and Figures Content values to the format with lists.
+ *
+ * Both Content fields on Facts and Figures, the block's own
+ * (block_content.facts.field_text) and each fact's
+ * (paragraph.facts_item.field_text), now allow only restricted_html_lists so
+ * editors can add bulleted and numbered lists. Values saved before that still
+ * name restricted_html. Core disables the widget for any value whose stored
+ * format the field does not allow, and no YaleSites role can reassign the
+ * format through the UI (see \Drupal\ys_core\TextFormatRepair), so without
+ * this every existing Facts and Figures block would become uneditable.
+ *
+ * restricted_html_lists is restricted_html plus <ul>, <ol> and <li>, with the
+ * same filters, so a moved restricted_html value renders as it did before.
+ * The one exception is a value that already holds list markup, which
+ * restricted_html was stripping and which will now show. TextFormatRepair
+ * still checks every value: one stored under a richer format, such as
+ * basic_html, is moved only if it keeps all its markup, and is otherwise
+ * reported and left alone.
+ *
+ * Like ys_core_deploy_10008(), this writes the format column directly rather
+ * than re-saving entities, so it creates no revisions and changes no
+ * moderation state.
+ *
+ * A deploy hook rather than an update hook because the fields allow the new
+ * format only after config:import, which drush deploy runs after updatedb.
+ *
+ * @see yalesites-org/YaleSites-Internal#1801
+ */
+function ys_core_deploy_10011() {
+  /** @var \Drupal\ys_core\TextFormatRepair $repair */
+  $repair = \Drupal::service('ys_core.text_format_repair');
+
+  $fields = [
+    ['block_content', 'facts', 'field_text'],
+    ['paragraph', 'facts_item', 'field_text'],
+  ];
+
+  // Counts are of storage rows, so each revision carrying the old format
+  // counts once, as in ys_core_text_format_repair_message().
+  $lines = [];
+  foreach ($fields as [$entity_type_id, $bundle, $field_name]) {
+    $result = $repair->repairFieldStorage($entity_type_id, $bundle, $field_name);
+    $field = "$entity_type_id.$bundle.$field_name";
+
+    $lines[] = (string) t('@field: moved @count row(s) to @format.', [
+      '@field' => $field,
+      '@count' => $result->repaired,
+      '@format' => implode(', ', $repair->getAllowedFormats($entity_type_id, $bundle, $field_name)),
+    ]);
+
+    if ($result->deferred !== []) {
+      $lines[] = (string) t('@field: left @count row(s) on @entities entity(s) (@ids) alone because moving them would drop @tags. These stay locked for editors until someone decides whether to accept the loss.', [
+        '@field' => $field,
+        '@count' => count($result->deferred),
+        '@entities' => $result->deferredEntityCount(),
+        '@ids' => implode(', ', $result->deferredEntityIds()),
+        '@tags' => implode(', ', $result->droppedTags()),
+      ]);
+    }
+  }
+
+  return implode("\n", $lines);
+}
