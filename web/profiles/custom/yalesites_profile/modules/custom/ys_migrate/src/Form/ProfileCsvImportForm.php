@@ -289,7 +289,7 @@ class ProfileCsvImportForm extends FormBase {
       'affiliation' => $this->t('Comma-separated. Terms are created if missing.'),
       'audience' => $this->t('Comma-separated. Terms are created if missing.'),
       'tags' => $this->t('Comma-separated. Terms are created if missing.'),
-      'custom vocabulary' => $this->t('Comma-separated. Terms are created if missing.'),
+      'custom vocabulary' => $this->t('Comma-separated. Terms are created if missing. "Custom Vocab" also works as a header.'),
     ];
   }
 
