@@ -187,6 +187,42 @@ class CsvValidatorServiceTest extends UnitTestCase {
   }
 
   /**
+   * A row with every profile column empty is skipped, not an error.
+   *
+   * Columns the import ignores, such as an export's URL and Published, do
+   * not count. A "0" counts as a value.
+   *
+   * @covers ::validateCsvStructure
+   */
+  public function testValidateCsvStructureSkipsRowWithNothingToImport() {
+    $path = $this->createCsvFile(
+      "Display Name,Telephone,URL,Published\n" .
+      ",,/node/120,No\n" .
+      ",0,/node/121,No\n" .
+      "Jane Doe,,/profile/jane-doe,Yes\n"
+    );
+
+    $result = $this->csvValidator->validateCsvStructure($path);
+
+    $this->assertFalse($result['valid']);
+    $this->assertStringContainsString('Row 3: Display Name is required.', (string) $result['message']);
+    $this->assertStringNotContainsString('Row 2', (string) $result['message']);
+
+    $path = $this->createCsvFile(
+      "Display Name,Telephone,URL,Published\n" .
+      ",,/node/120,No\n" .
+      "Jane Doe,,/profile/jane-doe,Yes\n"
+    );
+
+    $result = $this->csvValidator->validateCsvStructure($path);
+
+    $this->assertTrue($result['valid']);
+    $this->assertCount(1, $result['data']);
+    $this->assertSame('Jane Doe', $result['data'][0]['display name']);
+    $this->assertSame(3, $result['data'][0]['_row_number']);
+  }
+
+  /**
    * A row with a malformed email address invalidates the file.
    *
    * @covers ::validateCsvStructure
@@ -559,20 +595,60 @@ class CsvValidatorServiceTest extends UnitTestCase {
   }
 
   /**
-   * The profile import reads a leading apostrophe as written.
+   * The profile import removes the apostrophe a profile export adds.
    *
-   * A profile export cannot be imported as profiles, so there is no export
-   * apostrophe to remove.
+   * A Manage Profiles export can be imported as profiles, so a guarded
+   * telephone number must come back without the apostrophe.
    *
+   * @param string $cell
+   *   The cell as it appears in the file.
+   * @param string $expected
+   *   The value the importer should read.
+   *
+   * @dataProvider formulaGuardProvider
    * @covers ::validateCsvStructure
+   * @covers ::removeFormulaGuard
    */
-  public function testValidateCsvStructureKeepsLeadingApostrophe() {
-    $path = $this->createCsvFile("Display Name\n'-Jane Doe\n");
+  public function testValidateCsvStructureRemovesFormulaGuard(string $cell, string $expected) {
+    $path = $this->createCsvFile("Display Name,Telephone\n" . $this->csvLine(['Jane Doe', $cell]));
 
     $result = $this->csvValidator->validateCsvStructure($path);
 
     $this->assertTrue($result['valid']);
-    $this->assertSame("'-Jane Doe", $result['data'][0]['display name']);
+    $this->assertSame($expected, $result['data'][0]['telephone']);
+  }
+
+  /**
+   * The profile import reads the export's "Custom Vocab" header.
+   *
+   * @covers ::validateCsvStructure
+   */
+  public function testValidateCsvStructureFoldsCustomVocabAlias() {
+    $path = $this->createCsvFile("Display Name,Custom Vocab\nJane Doe,\"Alpha, Beta\"\n");
+
+    $result = $this->csvValidator->validateCsvStructure($path);
+
+    $this->assertTrue($result['valid']);
+    $this->assertSame('Alpha, Beta', $result['data'][0]['custom vocabulary']);
+    $this->assertArrayNotHasKey('custom vocab', $result['data'][0]);
+  }
+
+  /**
+   * Teaser Text is measured in characters, not bytes.
+   *
+   * 150 curly quotes is 450 bytes but 150 characters, which the node form
+   * allows.
+   *
+   * @covers ::validateCsvStructure
+   */
+  public function testValidateCsvStructureCountsTeaserTextInCharacters() {
+    $teaser = str_repeat("\u{2019}", 150);
+    $path = $this->createCsvFile("Display Name,Teaser Text\n" . $this->csvLine(['Jane Doe', $teaser]));
+
+    $result = $this->csvValidator->validateCsvStructure($path);
+
+    $this->assertTrue($result['valid']);
+    $this->assertSame($teaser, $result['data'][0]['teaser text']);
   }
 
   /**
