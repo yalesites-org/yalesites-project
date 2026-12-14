@@ -168,9 +168,9 @@ class QuickNodeCloneParagraphTest extends YsKernelTestBase {
 
     // Deserialize the cloned block and inspect its paragraph field. The data
     // originates from our own controlled test code so all classes are safe.
-    // @codingStandardsIgnoreStart
+    // phpcs:disable DrupalPractice.FunctionCalls.InsecureUnserialize
     $cloned_block_content = unserialize($cloned_configuration['block_serialized']);
-    // @codingStandardsIgnoreEnd
+    // phpcs:enable DrupalPractice.FunctionCalls.InsecureUnserialize
     $gallery_items = $cloned_block_content->get('field_gallery_items');
     $this->assertFalse($gallery_items->isEmpty(), 'The cloned block still has gallery items.');
 
