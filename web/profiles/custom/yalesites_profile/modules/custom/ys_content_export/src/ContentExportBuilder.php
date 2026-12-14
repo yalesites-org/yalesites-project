@@ -62,10 +62,17 @@ class ContentExportBuilder {
   /**
    * Further content columns specific to each content type.
    *
-   * Keyed by bundle, then by field machine name (or the event_website_text
-   * pseudo key), with the column header as the value. Events carry the
-   * fields the Event CSV importer reads, under its own headers, so an export
-   * can be backed up, or edited and imported into another site.
+   * Keyed by bundle, then by field machine name (or the event_website_text and
+   * display_name pseudo keys), with the column header as the value. Events and
+   * profiles carry the fields their CSV importer reads, under its own headers,
+   * so an export can be backed up, or edited and imported again.
+   *
+   * Profiles follow the Profile CSV importer's template, in its order. Display
+   * Name repeats Title because the importer requires that header; Title stays
+   * first so existing spreadsheets keep their column order. Affiliation,
+   * Audience and Tags are already in the row under the importer's headers, and
+   * the importer reads Custom Vocab as Custom Vocabulary, so none of them
+   * repeat.
    */
   const BUNDLE_CONTENT = [
     'event' => [
@@ -78,6 +85,21 @@ class ContentExportBuilder {
       'field_ticket_registration_url' => 'Ticket Registration URL',
       'field_stream_url' => 'Stream URL',
     ],
+    'profile' => [
+      'display_name' => 'Display Name',
+      'field_first_name' => 'First Name',
+      'field_last_name' => 'Last Name',
+      'field_honorific_prefix' => 'Honorific Prefix',
+      'field_pronouns' => 'Pronouns',
+      'field_position' => 'Position',
+      'field_subtitle' => 'Subtitle',
+      'field_department' => 'Department',
+      'field_email' => 'Email',
+      'field_telephone' => 'Telephone',
+      'field_address' => 'Address',
+      'field_teaser_title' => 'Teaser Title',
+      'field_teaser_text' => 'Teaser Text',
+    ],
   ];
 
   /**
@@ -89,7 +111,7 @@ class ContentExportBuilder {
    * @return array
    *   Ordered map of column key (a node field name, or one of the pseudo keys
    *   title/url/published/cas_protected/event_start/event_end/
-   *   event_website_text) to its header label.
+   *   event_website_text/display_name) to its header label.
    */
   public static function getColumns(string $bundle): array {
     // The date column sits immediately after Title so the file reads in roughly
@@ -136,6 +158,7 @@ class ContentExportBuilder {
   protected static function cellValue(NodeInterface $node, string $key, DateFormatterInterface $date_formatter): string {
     switch ($key) {
       case 'title':
+      case 'display_name':
         return (string) $node->label();
 
       case 'url':
@@ -161,7 +184,25 @@ class ContentExportBuilder {
       case 'field_event_description':
       case 'field_event_location_details':
       case 'field_ticket_cost':
+      case 'field_first_name':
+      case 'field_last_name':
+      case 'field_honorific_prefix':
+      case 'field_pronouns':
+      case 'field_position':
+      case 'field_department':
+      case 'field_email':
+      case 'field_telephone':
+      case 'field_teaser_title':
         return $node->hasField($key) ? (string) $node->get($key)->value : '';
+
+      case 'field_subtitle':
+      case 'field_address':
+      case 'field_teaser_text':
+        if (!$node->hasField($key)) {
+          return '';
+        }
+        $item = $node->get($key);
+        return self::plainText((string) $item->value, $item->format);
 
       case 'field_event_cta':
       case 'field_ticket_registration_url':
@@ -292,6 +333,46 @@ class ContentExportBuilder {
   }
 
   /**
+   * Writes a formatted text field as the plain text the Profile importer reads.
+   *
+   * The Profile CSV importer saves these cells with no text format, so the
+   * profile shows them as plain text and any markup in a cell would show as
+   * literal tags. Markup is therefore turned into text: a line break and the
+   * end of a paragraph become a newline and a blank line, so the cell keeps
+   * the value's lines. The platform's plain text format does not show those
+   * newlines as line breaks, so a profile the importer creates from the cell
+   * shows it on one line. Emphasis is lost, since the importer could not store
+   * it. A value saved with no format or as plain text, as the importer itself
+   * saves one, is already plain text and is written as stored.
+   *
+   * @param string $value
+   *   The stored value.
+   * @param string|null $format
+   *   The stored text format id, or NULL when none was saved.
+   *
+   * @return string
+   *   The value as plain text.
+   */
+  protected static function plainText(string $value, ?string $format): string {
+    if ($format === NULL || $format === '' || $format === 'plain_text') {
+      return $value;
+    }
+
+    // Line breaks in the markup source carry no meaning; only tags do.
+    $text = preg_replace('/[ \t\r\n]+/', ' ', $value);
+    $text = preg_replace('/<br\s*\/?>/i', "\n", $text);
+    $text = preg_replace('/<\/p\s*>/i', "\n\n", $text);
+    // Tags come off before entities are decoded, so an escaped "&lt;b&gt;"
+    // the editor typed is kept as text.
+    $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $text = str_replace("\u{00A0}", ' ', $text);
+    $text = preg_replace('/ *\n */', "\n", $text);
+    $text = preg_replace('/\n{3,}/', "\n\n", $text);
+
+    return trim($text);
+  }
+
+  /**
    * Renders one event occurrence in the site's configured timezone.
    *
    * Uses the platform's existing event_date_only and event_time_only date
@@ -414,7 +495,7 @@ class ContentExportBuilder {
    * dependency on a heavier module to reuse six lines; see
    * yalesites-org/YaleSites-Internal#1759.
    *
-   * The resource CSV import reverses this in
+   * The resource and profile CSV imports reverse this in
    * \Drupal\ys_migrate\Service\CsvValidatorService::removeFormulaGuard(), so
    * an exported file can be imported back. A change to which values are
    * guarded must be made there too.
