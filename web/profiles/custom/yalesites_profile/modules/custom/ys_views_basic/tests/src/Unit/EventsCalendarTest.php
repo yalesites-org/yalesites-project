@@ -659,6 +659,43 @@ class EventsCalendarTest extends UnitTestCase {
   }
 
   /**
+   * The event query spans the whole grid, greyed overflow days included.
+   *
+   * Regression coverage for yalesites-org/YaleSites-Internal#2304: events were
+   * loaded for the viewed month only, so an event occurring only in an
+   * adjacent month never rendered on that month's greyed overflow days.
+   *
+   * June 2024's grid runs from Sunday 2024-05-26 to Saturday 2024-07-06.
+   *
+   * @covers ::getCalendar
+   */
+  public function testGetCalendarQueriesEventsAcrossTheWholeGrid() {
+    $query = $this->createMock(QueryInterface::class);
+    $query->method('accessCheck')->willReturnSelf();
+    $conditions = [];
+    $query->method('condition')->willReturnCallback(function (...$args) use ($query, &$conditions) {
+      $conditions[$args[0] . ($args[2] ?? '') . ($args[3] ?? '')] = $args[1];
+      return $query;
+    });
+    $query->method('execute')->willReturn([]);
+    $this->nodeStorage->method('getQuery')->willReturn($query);
+    $this->nodeStorage->method('loadMultiple')->willReturn([]);
+
+    $this->eventsCalendar->getCalendar('06', '2024');
+
+    // Event must start on or before the end of the last grid cell.
+    $this->assertSame(
+      (new \DateTime('2024-07-06 23:59:59'))->getTimestamp(),
+      $conditions['field_event_date.value<=']
+    );
+    // Event must end on or after the start of the first grid cell.
+    $this->assertSame(
+      (new \DateTime('2024-05-26 00:00:00'))->getTimestamp(),
+      $conditions['field_event_date.end_value>=']
+    );
+  }
+
+  /**
    * Trailing overflow cells belong to the month after the viewed one.
    *
    * Regression coverage for yalesites-org/YaleSites-Internal#1379: the trailing
