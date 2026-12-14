@@ -171,7 +171,6 @@ class QuickNodeCloneParagraphTest extends YsKernelTestBase {
     // @codingStandardsIgnoreStart
     $cloned_block_content = unserialize($cloned_configuration['block_serialized']);
     // @codingStandardsIgnoreEnd
-
     $gallery_items = $cloned_block_content->get('field_gallery_items');
     $this->assertFalse($gallery_items->isEmpty(), 'The cloned block still has gallery items.');
 
