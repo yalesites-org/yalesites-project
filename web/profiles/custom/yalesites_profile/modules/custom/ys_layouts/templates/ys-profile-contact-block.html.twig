@@ -1,9 +1,9 @@
 
-{% embed "@organisms/block-wrapper/yds-block-wrapper.twig" with {
+{% embed "atomic:block-wrapper" with {
   block_wrapper__label: 'Contact Info',
   block_wrapper__heading__level: '3'
 } %}
-  {% block block_wrapper__inner %}
+  {% block inner %}
 
     {% if email %}
 
