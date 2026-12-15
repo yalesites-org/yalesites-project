@@ -131,15 +131,23 @@ class HubFeedbackTest extends UnitTestCase {
   }
 
   /**
-   * Banners are always Short (ruling 2026-12-02; Tall blurs large photos).
+   * Banners take the size closest to D7's shown height (ruling 2026-12-15).
    *
    * @covers ::bannerSize
    */
-  public function testBannerIsAlwaysShort(): void {
+  public function testBannerMatchesTheClosestHeight(): void {
+    // A thin D7 strip (978x200, or 1956x400 scaled to 978x200) is Mini.
+    $this->assertSame('mini', HtmlToLayoutBuilder::bannerSize(978, 200));
+    $this->assertSame('mini', HtmlToLayoutBuilder::bannerSize(1956, 400));
+    $this->assertSame('mini', HtmlToLayoutBuilder::bannerSize(2400, 600));
+    // A typical header photo (978x300 up to about 978x620) is Short.
+    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(978, 340));
+    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(978, 535));
     $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(2000, 1000));
-    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(1600, 1200));
-    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(2400, 600));
-    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(1200, 900));
+    // Only a banner D7 showed about 625px tall or more is Tall.
+    $this->assertSame('tall', HtmlToLayoutBuilder::bannerSize(978, 700));
+    $this->assertSame('tall', HtmlToLayoutBuilder::bannerSize(1600, 1200));
+    // Unknown size stays Short.
     $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(0, 0));
   }
 

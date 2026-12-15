@@ -8097,16 +8097,35 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Image Banner Media Size for a D7 banner image.
    *
-   * Hub feedback (batch 2, 2026-10-28): migrated banners are Short by
-   * default; Tall only when the D7 image is high-res (1600px+ wide) and tall
-   * too (2:1 or taller), so Tall doesn't crop or stretch it.
+   * The size whose height is closest to the height D7 showed the banner at
+   * (banner-height-closest). Unknown sizes stay Short.
    */
   public static function bannerSize(int $width, int $height): string {
-    // Always Short (Michael, 2026-12-02): a Tall Image Banner shows a 16:5 crop
-    // stretched to about 95vh, so large photos look blurry. Revisit once the
-    // platform gives Tall banners a taller crop.
-    return 'short';
+    // Closest height (Michael, 2026-12-15, replaces "Always Short" from
+    // 2026-12-02): pick the Image Banner size nearest the height D7 showed
+    // the banner at, now that Mini exists. D7 drew header images at most
+    // D7_PAGE_WIDTH wide, so a wider file is scaled down to that first.
+    // YaleSites heights (component-library-twig yds-image-banner.scss):
+    // Mini 14rem (224px), Short 28rem (448px), Tall 95vh minus the header
+    // (about 800px on a laptop).
+    if ($width <= 0 || $height <= 0) {
+      return 'short';
+    }
+    $shown = $height * min(1, self::D7_PAGE_WIDTH / $width);
+    $sizes = ['mini' => 224, 'short' => 448, 'tall' => 800];
+    $best = 'short';
+    foreach ($sizes as $size => $px) {
+      if (abs($shown - $px) < abs($shown - $sizes[$best])) {
+        $best = $size;
+      }
+    }
+    return $best;
   }
+
+  /**
+   * The widest a D7 Yale theme drew a header image (yalenew page width).
+   */
+  private const D7_PAGE_WIDTH = 978;
 
   /**
    * The banner size for a migrated media entity; low-res images are reported.
@@ -8116,7 +8135,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $file = $media ? $this->entityTypeManager->getStorage('file')->load((int) $media->getSource()->getSourceFieldValue($media)) : NULL;
     [$w, $h] = ($file ? self::imageSize($file->getFileUri()) : NULL) ?? [0, 0];
     if ($w > 0 && $w < 1600) {
-      $this->report('Banner image is low-res for a banner (under 1600px wide): Short banner, owner to swap in a larger image');
+      $this->report('Banner image is low-res for a banner (under 1600px wide): owner to swap in a larger image');
     }
     return self::bannerSize($w, $h);
   }
