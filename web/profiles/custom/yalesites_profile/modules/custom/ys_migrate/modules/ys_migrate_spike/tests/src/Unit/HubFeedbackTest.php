@@ -152,6 +152,26 @@ class HubFeedbackTest extends UnitTestCase {
   }
 
   /**
+   * A D7 sidebar box is one shared block when the sidebar can take it.
+   *
+   * Shared sidebar boxes (Michael, chat, 2026-12-15).
+   *
+   * @covers ::sidebarBoxShareable
+   */
+  public function testSidebarBoxIsSharedWhenTheSidebarTakesIt(): void {
+    // A contact box (heading and text), or a box of links.
+    $this->assertTrue(HtmlToLayoutBuilder::sidebarBoxShareable(['text'], 0));
+    $this->assertTrue(HtmlToLayoutBuilder::sidebarBoxShareable(['link_grid'], 0));
+    $this->assertTrue(HtmlToLayoutBuilder::sidebarBoxShareable(['text', 'image', 'button_link'], 0));
+    // A condensed news list isn't a reusable type in the sidebar.
+    $this->assertFalse(HtmlToLayoutBuilder::sidebarBoxShareable(['text', 'post_condensed'], 0));
+    // A part moved under the main content stays per page.
+    $this->assertFalse(HtmlToLayoutBuilder::sidebarBoxShareable(['text'], 1));
+    // Nothing built.
+    $this->assertFalse(HtmlToLayoutBuilder::sidebarBoxShareable([], 0));
+  }
+
+  /**
    * Hub scan: links to D7 node numbers point at the migrated page.
    *
    * @covers ::remapNodeLinks

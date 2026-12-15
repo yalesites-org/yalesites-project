@@ -1960,6 +1960,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         continue;
       }
       $label = $label ?: '';
+      // Shared sidebar boxes (Michael, chat, 2026-12-15): a D7 box shown on
+      // many pages is one reusable block, placed on each of them, so the
+      // owner edits it once. A box already built for an earlier page is
+      // reused as is.
+      $share_key = 'sidebar:' . $b->delta . ($is_front ? ':front' : '');
+      if ($shared = $this->sharedSidebarBox($share_key)) {
+        array_push($blocks, ...$shared);
+        continue;
+      }
+      $start = count($blocks);
+      $overflow_before = count($this->sidebarOverflow);
       $logo_only = FALSE;
       if ($is_front && ($custom->body = $this->logosToFooter((string) $custom->body)) === '') {
         if (!self::keepsTitleAfterLogos($label)) {
@@ -1979,13 +1990,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $list = $this->paragraph('link_list', ['field_links' => $items, 'field_list_heading' => $label]);
         $blocks[] = $this->block('link_grid', 'Link Grid', ['field_link_lists' => [$list]]);
         $this->report('Sidebar box of links became a Link Grid in the sidebar (ruling 2): ' . ($label ?: $b->delta));
+        $this->shareSidebarBox($share_key, array_slice($blocks, $start), $label ?: (string) $b->delta, 0);
         continue;
       }
       // A normal-size heading (h3), not the big H2 the sample showed. The
       // Text block's Emphasized style only enlarges the text (body-xl in
       // component-library-twig), it draws no box, so the default style is used.
       $html = ($label !== '' ? '<h3>' . htmlspecialchars($label, ENT_NOQUOTES) . '</h3>' : '') . (string) $custom->body;
-      $start = count($blocks);
       $parts = self::splitHtml($html, $this->destDir());
       array_map([$this, 'report'], self::splitNotes());
       $this->listSlot = 'condensed';
@@ -2011,6 +2022,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $last->set('field_padding_options', 'no_top');
         $last->save();
       }
+      $this->shareSidebarBox($share_key, array_slice($blocks, $start), $label ?: (string) $b->delta, count($this->sidebarOverflow) - $overflow_before);
     }
     // Section rules board (Michael, 2026-12-03, sidebars): only a sidebar
     // the live theme draws on the left is a 30/70 section.
@@ -3774,6 +3786,68 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $map[$hb['bid']] = $block->id();
     \Drupal::state()->set('ys_migrate_spike.reusable', $map);
     return $block;
+  }
+
+  /**
+   * Block types a YaleSites sidebar takes as reusable blocks.
+   *
+   * The "Custom block types" the sidebar region allows in
+   * core.entity_view_display.node.page.default (develop, 2026-12-15).
+   */
+  private const SIDEBAR_SHAREABLE = ['button_link', 'divider', 'image', 'link_grid', 'pull_quote', 'text', 'video', 'webform', 'office_hours'];
+
+  /**
+   * TRUE when a converted D7 sidebar box can be one shared reusable block.
+   *
+   * Every piece has to be a type the sidebar takes as a reusable block, and
+   * nothing can have moved under the main content (that part is per page).
+   *
+   * @param string[] $bundles
+   *   The block types the box became.
+   * @param int $overflow
+   *   How many of its pieces moved under the main content.
+   */
+  public static function sidebarBoxShareable(array $bundles, int $overflow): bool {
+    return $bundles && !$overflow && !array_diff($bundles, self::SIDEBAR_SHAREABLE);
+  }
+
+  /**
+   * The shared blocks already made for a D7 sidebar box, or [] if none.
+   *
+   * @return \Drupal\block_content\BlockContentInterface[]
+   *   The box's reusable blocks, in order.
+   */
+  private function sharedSidebarBox(string $key): array {
+    $ids = \Drupal::state()->get('ys_migrate_spike.reusable', [])[$key] ?? [];
+    if (!$ids) {
+      return [];
+    }
+    $loaded = $this->entityTypeManager->getStorage('block_content')->loadMultiple($ids);
+    // A block deleted since (a rollback): build the box again.
+    return count($loaded) === count($ids) ? array_values(array_map(static fn($id) => $loaded[$id], $ids)) : [];
+  }
+
+  /**
+   * Makes a just-built D7 sidebar box reusable, for the next pages.
+   *
+   * A box that can't be shared stays a per-page copy, as before.
+   *
+   * @param \Drupal\block_content\BlockContentInterface[] $made
+   *   The blocks the box became on this page, not placed anywhere yet.
+   */
+  private function shareSidebarBox(string $key, array $made, string $label, int $overflow): void {
+    if (!self::sidebarBoxShareable(array_map(static fn($b) => $b->bundle(), $made), $overflow)) {
+      return;
+    }
+    foreach ($made as $i => $block) {
+      $block->setReusable();
+      $block->set('info', 'D7 sidebar: ' . $label . (count($made) > 1 ? ' (' . ($i + 1) . ')' : ''));
+      $block->save();
+    }
+    $map = \Drupal::state()->get('ys_migrate_spike.reusable', []);
+    $map[$key] = array_map(static fn($b) => $b->id(), $made);
+    \Drupal::state()->set('ys_migrate_spike.reusable', $map);
+    $this->report('Sidebar box is one shared reusable block, placed on every page D7 showed it on: ' . $label);
   }
 
   /**
