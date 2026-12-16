@@ -1,0 +1,23 @@
+uuid: 45b0bba7-42bf-4e24-a8c0-3406ea68f02e
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_show_social_media_sharing
+    - node.type.event
+id: node.event.field_show_social_media_sharing
+field_name: field_show_social_media_sharing
+entity_type: node
+bundle: event
+label: 'Show Social Media Sharing Links'
+description: ''
+required: false
+translatable: false
+default_value:
+  -
+    value: 1
+default_value_callback: ''
+settings:
+  on_label: 'On'
+  off_label: 'Off'
+field_type: boolean

@@ -40,3 +40,17 @@
 {# All TWIG variables are named appropriately and pass through to this template #}
 {{ attach_library('atomic/event-localist') }}
 {% include '@molecules/meta/event-meta/yds-event-meta-localist.twig' %}
+
+{#
+  Same share icons and wrapper classes the post title uses, so the sitewide
+  addtoany styling and the content-width column apply unchanged.
+#}
+{% if show_social_media_sharing_links %}
+  <div class="page-title" data-component-width="content">
+    <div class="page-title__inner">
+      <div class="page-title__social-links">
+        {{ drupal_entity('block', 'atomic_addtoanysharebuttons', check_access=false) }}
+      </div>
+    </div>
+  </div>
+{% endif %}
