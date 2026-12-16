@@ -13,8 +13,10 @@
  */
 #}
 
-{% include "@molecules/related-content/yds-related-content.twig" with {
+{% embed "atomic:related-content" with {
   related_content__heading: related_content__heading,
   related_content__heading_id: related_content__heading_id,
   related_content__view: related_content__view,
-} %}
+} only %}
+  {% block view %}{{ related_content__view }}{% endblock %}
+{% endembed %}
