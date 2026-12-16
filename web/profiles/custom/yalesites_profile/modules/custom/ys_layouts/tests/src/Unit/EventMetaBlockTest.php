@@ -140,7 +140,7 @@ class EventMetaBlockTest extends UnitTestCase {
   }
 
   /**
-   * Share icons show unless an editor explicitly turned them off.
+   * Share icons show only when an editor explicitly turned them on.
    *
    * @param string|null $stored
    *   The stored field value, or NULL when the field item is empty.
@@ -150,7 +150,7 @@ class EventMetaBlockTest extends UnitTestCase {
    * @covers ::build
    * @dataProvider sharingValueProvider
    */
-  public function testBuildSharesUnlessExplicitlyTurnedOff(?string $stored, bool $expected): void {
+  public function testBuildSharesOnlyWhenExplicitlyTurnedOn(?string $stored, bool $expected): void {
     $item = NULL;
     if ($stored !== NULL) {
       $item = $this->createMock(FieldItemInterface::class);
@@ -180,7 +180,7 @@ class EventMetaBlockTest extends UnitTestCase {
    */
   public static function sharingValueProvider(): array {
     return [
-      'never set (event saved before the field existed)' => [NULL, TRUE],
+      'never set (event saved before the field existed)' => [NULL, FALSE],
       'on' => ['1', TRUE],
       'off' => ['0', FALSE],
     ];

@@ -58,7 +58,7 @@ function ys_layouts_theme($existing, $type, $theme, $path): array {
         'stream_embed_code' => NULL,
         'event_source' => NULL,
         'event_id' => NULL,
-        'show_social_media_sharing_links' => TRUE,
+        'show_social_media_sharing_links' => FALSE,
         'event_featured_date' => NULL,
         'event_featured_index' => NULL,
       ],
