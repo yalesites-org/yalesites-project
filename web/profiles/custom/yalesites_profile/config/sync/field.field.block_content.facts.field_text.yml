@@ -5,7 +5,7 @@ dependencies:
   config:
     - block_content.type.facts
     - field.storage.block_content.field_text
-    - filter.format.restricted_html
+    - filter.format.restricted_html_lists
   module:
     - text
 id: block_content.facts.field_text
@@ -20,5 +20,5 @@ default_value: {  }
 default_value_callback: ''
 settings:
   allowed_formats:
-    - restricted_html
+    - restricted_html_lists
 field_type: text_long
