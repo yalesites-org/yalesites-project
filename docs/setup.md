@@ -1,6 +1,6 @@
 # Local Development Environment
 
-__NOTE: Documentation assumes you are using MacOS with at least 8GB of memory on an Intel, M1, or M2 processor__
+**NOTE: Documentation assumes you are using MacOS with at least 8GB of memory on an Intel, M1, or M2 processor**
 
 :clap: Thank you for considering to contribute to the YaleSites Platform!
 
@@ -24,19 +24,19 @@ __NOTE: Documentation assumes you are using MacOS with at least 8GB of memory on
     cd yalesites-project
     npm run setup
     ```
-10. [Project Commands](#project-commands)
+11. [Project Commands](#project-commands)
 
 ## Repository Links
 
 Repositories used to make the platform:
 
-* [Yalesites Project](https://github.com/yalesites-org/yalesites-project): Drupal Platform Site (This repo)
-   * [Yalsites Project Profile modules](https://github.com/yalesites-org/yalesites-project/tree/develop/web/profiles/custom/yalesites_profile/modules/custom): Each subdirectory should have a README describing the function
-* [Atomic Theme](https://github.com/yalesites-org/atomic): Atomic Drupal Theme bridging the Drupal site and the component library
-* [Component Library Twig](https://github.com/yalesites-org/component-library-twig): Component Library
-   * [Deployed Storybook](https://yalesites-org.github.io/component-library-twig)
-* [Tokens](https://github.com/yalesites-org/tokens): Style tokens from Figma used to drive design of the platform and components
-* [ESLint Config and Other Formatting](https://github.com/yalesites-org/eslint-config-and-other-formatting): Reusable Linting/Formatting included in the project
+- [Yalesites Project](https://github.com/yalesites-org/yalesites-project): Drupal Platform Site (This repo)
+  - [Yalsites Project Profile modules](https://github.com/yalesites-org/yalesites-project/tree/develop/web/profiles/custom/yalesites_profile/modules/custom): Each subdirectory should have a README describing the function
+- [Atomic Theme](https://github.com/yalesites-org/atomic): Atomic Drupal Theme bridging the Drupal site and the component library
+- [Component Library Twig](https://github.com/yalesites-org/component-library-twig): Component Library
+  - [Deployed Storybook](https://yalesites-org.github.io/component-library-twig)
+- [Tokens](https://github.com/yalesites-org/tokens): Style tokens from Figma used to drive design of the platform and components
+- [ESLint Config and Other Formatting](https://github.com/yalesites-org/eslint-config-and-other-formatting): Reusable Linting/Formatting included in the project
 
 ## Requirement Details
 
@@ -45,7 +45,7 @@ Repositories used to make the platform:
 While the project can be cloned and run locally without it, one must setup an SSH key on their development machine if they wish to push code on any of the yalesites repositories.
 Luckily, [GitHub has an intuitive guide on how to setup an SSH key on your machine and register it with your GitHub Account](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent)
 
-In some cases, git will complain about ownership issues when building packages.  If this happens to you you can execute the following to mark things like atomic as a safe directory.
+In some cases, git will complain about ownership issues when building packages. If this happens to you you can execute the following to mark things like atomic as a safe directory.
 
 ```bash
 git config --global --add safe.directory /app/web/themes/contrib/atomic'
@@ -70,7 +70,6 @@ Each environment that needs to pull @yalesites-org packages from GitHub needs to
 - Done!
 
 - [Here's a stack overflow post showing how to set persistent environment variables for various shells](https://unix.stackexchange.com/questions/117467/how-to-permanently-set-environmental-variables)
-
 
 ### Terminus
 
@@ -99,6 +98,8 @@ This project supports development with **DDEV** as well as Lando. The committed 
 2. Ensure Docker Desktop (or your supported Docker engine) is running.
 3. Increase Docker resources the same way as for [Lando](#lando): at least **3GB memory** and **3 CPUs** where possible.
 4. Add your Terminus machine token to the global DDEV config (see [Pantheon pulls under DDEV](#pantheon-pulls-under-ddev)). Without it, `npm run db:get` and `npm run files:get` fail.
+
+On the Drupal 11 branch the committed `.ddev/config.yaml` sets PHP 8.5 and project type `drupal11`; run `ddev restart` after switching to it. This needs DDEV v1.24.9 or newer, the first release with PHP 8.5 (the `drupal11` project type is older); older DDEV versions cannot run PHP 8.5. The newest DDEV is the safest choice, since v1.24.9 lacks some PHP extensions for 8.5. If you already have a local database from before the switch, run `ddev drush updatedb -y` before `ddev drush cr`, or the cache rebuild fails. If your `web/sites/default/settings.local.php` is an older copy that calls `\Drupal\Component\Assertion\Handle::register();`, remove that line, because Drupal 11 no longer has that class (`web/sites/ys.settings.local.php` has the current version). `scripts/local/setup.sh` warns when it finds it.
 
 The local scripts **default to Lando**. To use DDEV for a shell session when running setup or other `npm run` local scripts:
 
@@ -148,6 +149,7 @@ Useful commands:
   tests contaminate each other's container state when hundreds run in one PHPUnit process,
   which produces failures that do not reproduce per module. Running with no path at all also
   pulls in contrib tests with unmet dependencies.
+
 - **`ddev composer unit-test`** — run the PHPUnit Unit suite for every custom module, one
   PHPUnit process per module (Lando: **`lando composer unit-test`**). This is the same command CI
   runs, and it fails if any Unit test fails. It needs no database. Kernel tests are not part of it;
@@ -164,7 +166,7 @@ If **`ddev pull pantheon`** fails with **`mkdir .../.ddev/.downloads: file exist
 
 ### Cloning the project
 
-To clone the project, the above requirements must be met first.  If you have not already cloned the repository:
+To clone the project, the above requirements must be met first. If you have not already cloned the repository:
 
 `git clone git@github.com:yalesites-org/yalesites-project.git`
 
@@ -213,19 +215,22 @@ npm run local:theme-link
 
 ## Project Commands
 
-__NOTE: There are more commands, but these are those that current developers feel are most used.__
+**NOTE: There are more commands, but these are those that current developers feel are most used.**
 
 ### NPM
 
 ```bash
 npm run setup                                   # Setup whole environment
 ```
+
 ```bash
 npm run build-with-assets                       # Build/Rebuild with replaced assets
 ```
+
 ```bash
 npm run build-with-install                      # Rebuild with fresh imports
 ```
+
 ```bash
 npm run local:git-checkout -- -b <branch>       # Switch all four repos to <branch>:
                                                 #   updates composer dependencies (skip with -s)
@@ -238,47 +243,61 @@ npm run local:git-checkout -- -b <branch>       # Switch all four repos to <bran
                                                 #   re-links and rebuilds tokens and the component library
                                                 # Run `npm run confim` afterward to import config
 ```
+
 ```bash
 npm run local:git-checkout -- -h                # More command help
 ```
+
 ```bash
 npm run confex                                  # Export drupal configuration
 ```
+
 ```bash
 npm run confim                                  # Import drupal configuration
 ```
+
 ```bash
 npm run db:get                                  # Download a dev database locally from a pantheon site
 ```
+
 ```bash
 npm run files:get                               # Download dev files locally from a pantheon site
 ```
+
 ```bash
 npm run content-import                          # Import starterkit content
 ```
+
 ```bash
 npm run lint                                    # Lints js, php, and styles
 ```
+
 ```bash
 npm run lint:js                                 # ESLint for custom JavaScript code
 ```
+
 ```bash
 npm run lint:php                                # PHP CodeSniffer via composer
 ```
+
 ```bash
 npm run lint:styles                             # Stylelint for SCSS files
 ```
+
 ```bash
 npm run fix:js                                  # Fixes js linting errors if possible
 ```
+
 ```bash
 npm run prettier                                # Prettier formatting check
 ```
+
 ```bash
 npm run test                                    # Runs prettier and linting
 ```
 
 ### Composer
+
 ```bash
 lando composer code-sniff                       # Test for PHP linting issues that CI tests against
 ddev composer code-sniff                        # DDEV equivalent

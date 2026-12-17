@@ -279,9 +279,9 @@ class BlockClonerTest extends YsKernelTestBase {
    *   The not-yet-saved cloned block content.
    */
   protected function unserializeClonedBlockContent(SectionComponent $clone): BlockContent {
-    // @codingStandardsIgnoreStart
+    // phpcs:disable DrupalPractice.FunctionCalls.InsecureUnserialize
     return unserialize($clone->toArray()['configuration']['block_serialized']);
-    // @codingStandardsIgnoreEnd
+    // phpcs:enable DrupalPractice.FunctionCalls.InsecureUnserialize
   }
 
   /**
@@ -348,9 +348,9 @@ class BlockClonerTest extends YsKernelTestBase {
     // The paragraph inside the clone must be a NEW unsaved entity
     // (id === NULL), proving it was deep-duplicated, not shared with the
     // original.
-    // @codingStandardsIgnoreStart
+    // phpcs:disable DrupalPractice.FunctionCalls.InsecureUnserialize
     $cloned_block = unserialize($config['block_serialized']);
-    // @codingStandardsIgnoreEnd
+    // phpcs:enable DrupalPractice.FunctionCalls.InsecureUnserialize
     $cloned_paragraph = $cloned_block->get('field_gallery_items')->first()->entity;
     $this->assertNotNull($cloned_paragraph, 'Clone still references a paragraph.');
     $this->assertNull(
