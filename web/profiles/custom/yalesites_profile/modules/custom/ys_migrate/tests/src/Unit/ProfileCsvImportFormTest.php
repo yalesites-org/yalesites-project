@@ -188,6 +188,24 @@ class ProfileCsvImportFormTest extends UnitTestCase {
   }
 
   /**
+   * The upload widget uses Drupal 11 validation plugin names.
+   *
+   * The old file_validate_* names no longer exist as plugins on Drupal 11.
+   *
+   * @covers ::buildForm
+   */
+  public function testBuildFormUploadValidators() {
+    $this->csvValidator->method('getExpectedColumns')->willReturn(['display name' => 'Display Name']);
+
+    $form = $this->form->buildForm([], new FormState());
+    $validators = $form['csv_file']['#upload_validators'];
+
+    $this->assertSame(['FileExtension', 'FileSizeLimit'], array_keys($validators));
+    $this->assertSame(['extensions' => 'csv'], $validators['FileExtension']);
+    $this->assertSame(['fileLimit' => 10485760], $validators['FileSizeLimit']);
+  }
+
+  /**
    * BuildForm() gives every recognised column a note, none left blank.
    *
    * @covers ::buildForm
