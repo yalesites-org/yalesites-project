@@ -239,11 +239,13 @@ class LayoutUpdater {
    */
   public function updateLocks($nodeBundleId) {
     $defaultLocks = $this->getLockConfigs($nodeBundleId);
+    $owners = $this->getCachedLayoutOwners();
     foreach ($this->getAllNodeIds($nodeBundleId) as $nid) {
       $this->updateNodeLocks((int) $nid, $defaultLocks);
     }
 
     $this->updateCachedLayouts($nodeBundleId, $defaultLocks);
+    $this->restoreCachedLayoutOwners($owners);
   }
 
   /**
@@ -276,6 +278,7 @@ class LayoutUpdater {
       $sandbox['ids'] = array_values($sandbox['ids']);
       $sandbox['total'] = count($sandbox['ids']);
       $sandbox['updated'] = 0;
+      $sandbox['owners'] = $this->getCachedLayoutOwners();
       foreach ($bundles as $bundle) {
         $this->updateCachedLayouts($bundle, $this->getLockConfigs($bundle));
       }
@@ -297,6 +300,10 @@ class LayoutUpdater {
     $sandbox['#finished'] = $sandbox['total'] > 0
       ? 1 - (count($sandbox['ids']) / $sandbox['total'])
       : 1;
+
+    if ($sandbox['#finished'] >= 1) {
+      $this->restoreCachedLayoutOwners($sandbox['owners'] ?? []);
+    }
 
     return $sandbox['updated'];
   }
@@ -407,6 +414,43 @@ class LayoutUpdater {
           ->condition($column, $id)
           ->condition('langcode', $langcode)
           ->execute();
+      }
+    }
+  }
+
+  /**
+   * Lists who owns each layout cached by Layout Builder.
+   *
+   * @return array
+   *   Owners keyed by tempstore key. Take this before saving any node.
+   */
+  protected function getCachedLayoutOwners(): array {
+    $owners = [];
+    $items = $this->keyValueExpirable->get('tempstore.shared.layout_builder.section_storage.overrides')->getAll();
+    foreach ($items as $key => $item) {
+      $owners[$key] = $item->owner;
+    }
+    return $owners;
+  }
+
+  /**
+   * Gives cached layouts back to the editors who own them.
+   *
+   * Saving a node runs Layout Builder's entity update hook, which stores the
+   * node's cached layout again as the current user. In a deploy that is
+   * anonymous, so the editor would lose their lock on it.
+   *
+   * @param array $owners
+   *   The result of getCachedLayoutOwners(), taken before the nodes were saved.
+   *   A layout an editor opened after that is not in the list, so it keeps
+   *   its current owner.
+   */
+  protected function restoreCachedLayoutOwners(array $owners): void {
+    $collection = 'layout_builder.section_storage.overrides';
+    $items = $this->keyValueExpirable->get("tempstore.shared.$collection")->getAll();
+    foreach ($items as $key => $item) {
+      if (isset($owners[$key]) && $owners[$key] !== $item->owner) {
+        $this->tempStoreFactory->get($collection, $owners[$key])->set($key, $item->data);
       }
     }
   }

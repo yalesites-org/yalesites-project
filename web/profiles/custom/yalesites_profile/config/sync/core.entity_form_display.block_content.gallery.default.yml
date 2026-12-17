@@ -8,6 +8,7 @@ dependencies:
     - field.field.block_content.gallery.field_heading
     - field.field.block_content.gallery.field_instructions
     - field.field.block_content.gallery.field_padding_options
+    - field.field.block_content.gallery.field_style_variation
   module:
     - allowed_formats
     - hide_revision_field
@@ -71,6 +72,12 @@ content:
   field_padding_options:
     type: options_select
     weight: 10
+    region: content
+    settings: {  }
+    third_party_settings: {  }
+  field_style_variation:
+    type: options_select
+    weight: 9
     region: content
     settings: {  }
     third_party_settings: {  }

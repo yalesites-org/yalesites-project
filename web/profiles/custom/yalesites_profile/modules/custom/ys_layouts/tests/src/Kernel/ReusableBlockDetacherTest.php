@@ -154,9 +154,9 @@ class ReusableBlockDetacherTest extends YsKernelTestBase {
   protected function getSerializedCopy(SectionComponent $component): BlockContent {
     // The serialized data originates from this test's own controlled code, so
     // unserializing it is safe.
-    // @codingStandardsIgnoreStart
+    // phpcs:disable DrupalPractice.FunctionCalls.InsecureUnserialize
     return unserialize($component->get('configuration')['block_serialized']);
-    // @codingStandardsIgnoreEnd
+    // phpcs:enable DrupalPractice.FunctionCalls.InsecureUnserialize
   }
 
   /**
