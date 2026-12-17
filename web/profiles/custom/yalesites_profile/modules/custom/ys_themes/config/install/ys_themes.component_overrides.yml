@@ -372,3 +372,9 @@ custom_cards:
       small: Small
       large: Large
     default: small
+gallery:
+  field_style_variation:
+    values:
+      grid: Grid
+      slideshow: Slideshow
+    default: grid
