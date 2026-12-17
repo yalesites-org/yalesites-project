@@ -6,6 +6,9 @@
  * On Drupal 11 the Move form's AJAX response leaves focus on a stray control
  * and shows the warning twice (YaleSites-Internal#2425).
  */
+/* global jQuery, once */
+/* eslint no-redeclare: ["error", { "builtinGlobals": false }] */
+
 (($, Drupal, once) => {
   const MOVE_URL =
     /\/layout_builder\/move\/block\/[^/]+\/[^/]+\/[^/]+\/[^/]+\/([0-9a-f-]{36})/;
@@ -61,6 +64,7 @@
     }
   }
 
+  // eslint-disable-next-line no-param-reassign
   Drupal.behaviors.ysLayoutsMoveFocus = {
     attach(context) {
       once('ys-lb-move-focus', 'html', context).forEach(() => {
