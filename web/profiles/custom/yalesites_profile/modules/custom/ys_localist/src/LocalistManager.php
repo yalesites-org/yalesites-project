@@ -5,6 +5,7 @@ namespace Drupal\ys_localist;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Controller\ControllerBase;
+use Drupal\Core\Database\Connection;
 use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
 use Drupal\Core\Entity\EntityTypeManager;
 use Drupal\Core\Extension\ModuleHandler;
@@ -12,6 +13,7 @@ use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Messenger\MessengerInterface;
 use Drupal\migrate\MigrateExecutable;
 use Drupal\migrate\MigrateMessage;
+use Drupal\migrate\Plugin\MigrateIdMapInterface;
 use Drupal\migrate\Plugin\MigrationInterface;
 use Drupal\migrate\Plugin\MigrationPluginManager;
 use GuzzleHttp\Client;
@@ -135,6 +137,13 @@ class LocalistManager extends ControllerBase implements ContainerInjectionInterf
   protected $messenger;
 
   /**
+   * Drupal database connection.
+   *
+   * @var \Drupal\Core\Database\Connection
+   */
+  protected $database;
+
+  /**
    * Constructs a new LocalistManager object.
    */
   public function __construct(
@@ -146,7 +155,9 @@ class LocalistManager extends ControllerBase implements ContainerInjectionInterf
     TimeInterface $time,
     MessengerInterface $messenger,
     LoggerChannelFactoryInterface $logger_factory,
+    Connection $database,
   ) {
+    $this->database = $database;
     $this->localistConfig = $config_factory->get('ys_localist.settings');
     $this->endpointBase = $this->localistConfig->get('localist_endpoint');
     $this->httpClient = $http_client;
@@ -173,6 +184,7 @@ class LocalistManager extends ControllerBase implements ContainerInjectionInterf
       $container->get('datetime.time'),
       $container->get('messenger'),
       $container->get('logger.factory'),
+      $container->get('database'),
     );
   }
 
@@ -360,10 +372,22 @@ class LocalistManager extends ControllerBase implements ContainerInjectionInterf
    *   For now, just the number of items imported.
    */
   public function getMigrationStatus($migration_id) {
-    $migration = $this->migrationManager->createInstance($migration_id);
-    $map = $migration->getIdMap();
-    $imported = $map->importedCount();
-    return $imported;
+    // Read the migration's ID map table directly. Loading the migration
+    // through the plugin manager builds every migration definition, and on
+    // Drupal 11 that logs a database error about the Drupal 7 "variable"
+    // source plugin whenever no Drupal 7 source database exists.
+    $table = 'migrate_map_' . $migration_id;
+    if (!$this->database->schema()->tableExists($table)) {
+      return 0;
+    }
+    return (int) $this->database->select($table, 'map')
+      ->condition('map.source_row_status', [
+        MigrateIdMapInterface::STATUS_IMPORTED,
+        MigrateIdMapInterface::STATUS_NEEDS_UPDATE,
+      ], 'IN')
+      ->countQuery()
+      ->execute()
+      ->fetchField();
   }
 
   /**

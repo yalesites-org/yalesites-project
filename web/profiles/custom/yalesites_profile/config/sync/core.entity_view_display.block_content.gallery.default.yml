@@ -8,6 +8,7 @@ dependencies:
     - field.field.block_content.gallery.field_heading
     - field.field.block_content.gallery.field_instructions
     - field.field.block_content.gallery.field_padding_options
+    - field.field.block_content.gallery.field_style_variation
   module:
     - entity_reference_revisions
     - text
@@ -35,4 +36,5 @@ content:
 hidden:
   field_instructions: true
   field_padding_options: true
+  field_style_variation: true
   search_api_excerpt: true
