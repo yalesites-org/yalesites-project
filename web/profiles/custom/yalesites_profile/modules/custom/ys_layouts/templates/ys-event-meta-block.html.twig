@@ -37,6 +37,17 @@
   {% set event_meta__with_calendar = FALSE %}
 {% endif %}
 
+{#
+  Same share icons posts use, passed into the event meta so they sit under
+  the title and date. The component's page-title__social-links wrapper
+  carries the sitewide addtoany styling.
+#}
+{% if show_social_media_sharing_links %}
+  {% set event_meta__social_links %}
+    {{ drupal_entity('block', 'atomic_addtoanysharebuttons', check_access=false) }}
+  {% endset %}
+{% endif %}
+
 {# All TWIG variables are named appropriately and pass through to this template #}
 {{ attach_library('atomic/event-localist') }}
 {% include '@molecules/meta/event-meta/yds-event-meta-localist.twig' %}
