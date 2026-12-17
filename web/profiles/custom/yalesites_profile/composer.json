@@ -36,7 +36,7 @@
     "drupal/editor_advanced_link": "2.3.4",
     "drupal/editoria11y": "3.0.15",
     "drupal/emulsify_twig": "5.0.0",
-    "drupal/entity_redirect": "2.x-dev",
+    "drupal/entity_redirect": "3.0.0-beta1",
     "drupal/entity_usage": "2.3.0",
     "drupal/environment_indicator": "4.0.25",
     "drupal/fast_404": "3.7.0",
@@ -152,7 +152,7 @@
         "Throw on a rejected document upload instead of reporting a silent success (YaleSites-Internal#1392)": "patches/contrib/ai_vdb_provider_azure_ai_search/yalesites-1392-insert-throws-on-failed-write.patch"
       },
       "drupal/entity_redirect": {
-        "fix layout route https://www.drupal.org/project/entity_redirect/issues/3352265": "patches/contrib/entity_redirect/3352265-mr-6.diff"
+        "fix layout route https://www.drupal.org/project/entity_redirect/issues/3352265": "patches/contrib/entity_redirect/3352265-mr-17.diff"
       },
       "drupal/focal_point": {
         "Limit image styles on preview page": "patches/contrib/focal_point/2830678-46.patch"
