@@ -8,9 +8,13 @@
  * "update" button and nothing visible happened. This sends Enter to the
  * form's own submit instead. Textareas, CKEditor and buttons keep Enter.
  */
+/* global once */
+/* eslint no-redeclare: ["error", { "builtinGlobals": false }] */
+
 ((Drupal, once) => {
   // One listener on the document: the form arrives inside an Ajax dialog, and
   // Drupal may hand attach() the form itself, which a descendant search misses.
+  // eslint-disable-next-line no-param-reassign
   Drupal.behaviors.ysBlockDialogEnterSubmit = {
     attach() {
       once('ys-block-enter-submit', 'html').forEach(() => {
