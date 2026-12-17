@@ -10,7 +10,7 @@
     original_start
     original_end
     is_all_day
-  ics_url - Localist ICS includes all dates. Calculated only includes the first date.
+  ics_url - Localist ICS includes all dates. Calculated includes only the featured date, the one the heading shows.
   ticket_url - the URL to purchace tickets.
   ticket_cost - A string with information about ticket cost.
   place - An array of place information with the following keys:
@@ -35,6 +35,17 @@
 {% set event_meta__with_calendar = TRUE %}
 {% if (event_source == "Campus Groups") %}
   {% set event_meta__with_calendar = FALSE %}
+{% endif %}
+
+{#
+  Same share icons posts use, passed into the event meta so they sit under
+  the title and date. The component's page-title__social-links wrapper
+  carries the sitewide addtoany styling.
+#}
+{% if show_social_media_sharing_links %}
+  {% set event_meta__social_links %}
+    {{ drupal_entity('block', 'atomic_addtoanysharebuttons', check_access=false) }}
+  {% endset %}
 {% endif %}
 
 {# All TWIG variables are named appropriately and pass through to this template #}

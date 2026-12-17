@@ -10,6 +10,7 @@ use Drupal\Core\Form\FormBuilderInterface;
 use Drupal\Core\Menu\MenuLinkTreeInterface;
 use Drupal\Core\Extension\ModuleExtensionList;
 use Drupal\Core\Extension\ThemeExtensionList;
+use Drupal\Component\Datetime\TimeInterface;
 
 /**
  * Controller routines for system integrations routes.
@@ -54,11 +55,14 @@ class YsIntegrationsController extends SystemController {
    *   The module extension list.
    * @param \Drupal\Core\Extension\ThemeExtensionList $theme_extension_list
    *   The theme extension list.
+   * @param \Drupal\Component\Datetime\TimeInterface $time
+   *   The time service. Required by SystemController on Drupal 11.4 and later;
+   *   Drupal 10 ignores the extra argument.
    * @param \Symfony\Component\DependencyInjection\ContainerInterface $container
    *   The container.
    */
-  public function __construct(SystemManager $systemManager, ThemeAccessCheck $theme_access, FormBuilderInterface $form_builder, MenuLinkTreeInterface $menu_link_tree, ModuleExtensionList $module_extension_list, ThemeExtensionList $theme_extension_list, ContainerInterface $container) {
-    parent::__construct($systemManager, $theme_access, $form_builder, $menu_link_tree, $module_extension_list, $theme_extension_list);
+  public function __construct(SystemManager $systemManager, ThemeAccessCheck $theme_access, FormBuilderInterface $form_builder, MenuLinkTreeInterface $menu_link_tree, ModuleExtensionList $module_extension_list, ThemeExtensionList $theme_extension_list, TimeInterface $time, ContainerInterface $container) {
+    parent::__construct($systemManager, $theme_access, $form_builder, $menu_link_tree, $module_extension_list, $theme_extension_list, $time);
     $this->container = $container;
     $this->currentUser = $container->get('current_user');
     $this->integrationPluginManager = $container->get('ys_integrations.integration_plugin_manager');
@@ -75,6 +79,7 @@ class YsIntegrationsController extends SystemController {
       $container->get('menu.link_tree'),
       $container->get('extension.list.module'),
       $container->get('extension.list.theme'),
+      $container->get('datetime.time'),
       $container,
     );
   }

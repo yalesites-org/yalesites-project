@@ -3,6 +3,19 @@ block_dialog:
   css:
     theme:
       css/block-dialog.css: {}
+  js:
+    js/block-dialog-enter-submit.js: {}
+  dependencies:
+    - core/drupal
+    - core/once
+
+# Paragraphs item rows (Tabs, Accordion...) sized to the block dialog. Attached
+# with block_dialog by ys_layouts_form_alter().
+block_dialog_paragraphs:
+  version: VERSION
+  css:
+    theme:
+      css/block-dialog-paragraphs.css: {}
 
 detach_reusable_block:
   version: VERSION
@@ -25,6 +38,19 @@ off_canvas_resize_handle:
   css:
     theme:
       css/off-canvas-resize-handle.css: {}
+
+# Keeps Linkit's suggestion list on screen in the Layout Builder dialogs and
+# lists exact title matches first; loaded like the two above.
+linkit_suggestions:
+  version: VERSION
+  css:
+    theme:
+      css/linkit-suggestions.css: {}
+  js:
+    js/linkit-suggestions.js: {}
+  dependencies:
+    - core/jquery
+    - core/drupal.jquery.position
 
 # Help-text spacing for rich-text fields in gin_lb forms. Attached by
 # ys_layouts_preprocess_text_format_wrapper__gin_lb().
@@ -81,4 +107,15 @@ required_checkboxes:
     js/required-checkboxes.js: {}
   dependencies:
     - core/drupal
+    - core/once
+
+# Returns focus to the moved block and dedupes the unsaved warning after a
+# Layout Builder Move; loaded like gin_lb_color_scheme above.
+lb_move_focus:
+  version: VERSION
+  js:
+    js/lb-move-focus.js: {}
+  dependencies:
+    - core/drupal
+    - core/jquery
     - core/once

@@ -457,6 +457,21 @@ function ys_themes_deploy_10308(&$sandbox) {
 }
 
 /**
+ * Sets the new Layout dial to Grid on existing Gallery blocks.
+ *
+ * The field is required, so an existing Gallery with no value cannot be
+ * re-saved until an editor picks one. Grid is how every Gallery has always
+ * rendered, so no block changes how it looks (YaleSites-Internal#2258).
+ */
+function ys_themes_deploy_10309(&$sandbox) {
+  $updated = _ys_themes_backfill_dials($sandbox, [
+    'gallery' => ['field_style_variation', 'grid'],
+  ]);
+
+  return t('Set Layout to Grid on @count Gallery block(s).', ['@count' => $updated]);
+}
+
+/**
  * Writes a block revision's original "last updated" time back after a save.
  *
  * @param \Drupal\block_content\BlockContentInterface $block
