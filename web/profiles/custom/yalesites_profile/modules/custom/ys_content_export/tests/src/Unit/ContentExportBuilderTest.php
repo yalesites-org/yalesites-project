@@ -235,8 +235,8 @@ class ContentExportBuilderTest extends UnitTestCase {
           [1707058800, 1707062400],
         ],
         'Sunday, February 4th, 2024 10:00 am EST - 11:00 am EST, '
-        . 'Monday, June 4th, 2029 7:09 pm EDT - 8:09 pm EDT, '
-        . 'Friday, December 5th, 2036 5:00 pm EST - 6:00 pm EST',
+          . 'Monday, June 4th, 2029 7:09 pm EDT - 8:09 pm EDT, '
+          . 'Friday, December 5th, 2036 5:00 pm EST - 6:00 pm EST',
       ],
       'timed instance spanning midnight' => [
         [[2112127200, 2112156000]],
