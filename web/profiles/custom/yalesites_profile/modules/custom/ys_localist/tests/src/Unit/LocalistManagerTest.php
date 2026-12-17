@@ -2,6 +2,7 @@
 
 namespace Drupal\Tests\ys_localist\Unit;
 
+use Drupal\Core\Database\Connection;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Config\ImmutableConfig;
@@ -109,7 +110,8 @@ class LocalistManagerTest extends UnitTestCase {
       $this->createMock(ModuleHandler::class),
       $this->createMock(TimeInterface::class),
       $this->messenger,
-      $this->createLoggerFactory()
+      $this->createLoggerFactory(),
+      $this->createMock(Connection::class)
     );
   }
 
@@ -244,6 +246,7 @@ class LocalistManagerTest extends UnitTestCase {
         $this->createMock(TimeInterface::class),
         $this->messenger,
         $this->createLoggerFactory(),
+        $this->createMock(Connection::class),
       ])
       ->onlyMethods(['getEndpointUrls', 'runMigration', 'getMigrationStatus'])
       ->getMock();
@@ -278,6 +281,7 @@ class LocalistManagerTest extends UnitTestCase {
         $this->createMock(TimeInterface::class),
         $this->messenger,
         $this->createLoggerFactory(),
+        $this->createMock(Connection::class),
       ])
       ->onlyMethods(['getEndpointUrls', 'runMigration'])
       ->getMock();

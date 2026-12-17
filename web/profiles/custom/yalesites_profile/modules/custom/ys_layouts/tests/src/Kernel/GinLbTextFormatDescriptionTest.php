@@ -5,6 +5,8 @@ namespace Drupal\Tests\ys_layouts\Kernel;
 use Drupal\Core\Routing\RouteObjectInterface;
 use Drupal\Tests\ys_core\Kernel\YsKernelTestBase;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Session\Session;
+use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
 use Symfony\Component\Routing\Route;
 
 /**
@@ -135,6 +137,9 @@ class GinLbTextFormatDescriptionTest extends YsKernelTestBase {
     $request = Request::create('/');
     $request->attributes->set(RouteObjectInterface::ROUTE_NAME, $route_name);
     $request->attributes->set(RouteObjectInterface::ROUTE_OBJECT, new Route('/'));
+    // Drupal 11 core's KernelTestBase::tearDown() reads the session of the
+    // current request, so a pushed request needs one.
+    $request->setSession(new Session(new MockArraySessionStorage()));
     $this->container->get('request_stack')->push($request);
   }
 
