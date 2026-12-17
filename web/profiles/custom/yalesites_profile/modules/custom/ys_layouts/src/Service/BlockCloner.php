@@ -163,9 +163,9 @@ class BlockCloner {
   protected function loadBlockContent(array $configuration) {
     if (!empty($configuration['block_serialized'])) {
       // The serialized block originates from Layout Builder's own tempstore.
-      // @codingStandardsIgnoreStart
+      // phpcs:disable DrupalPractice.FunctionCalls.InsecureUnserialize
       return unserialize($configuration['block_serialized']);
-      // @codingStandardsIgnoreEnd
+      // phpcs:enable DrupalPractice.FunctionCalls.InsecureUnserialize
     }
     if (!empty($configuration['block_revision_id'])) {
       return $this->entityTypeManager->getStorage('block_content')

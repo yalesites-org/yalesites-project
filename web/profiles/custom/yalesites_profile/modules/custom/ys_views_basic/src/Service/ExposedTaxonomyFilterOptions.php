@@ -229,7 +229,9 @@ class ExposedTaxonomyFilterOptions {
       $query->leftJoin('node__field_publish_date', 'pd', '[pd].[entity_id] = [n].[nid]');
       $query->condition('pd.field_publish_date_value', date('Y-m-d'), '<=');
     }
-    $operator = ['future' => '>=', 'past' => '<'][$event_time_period] ?? NULL;
+    $operator = $event_time_period !== NULL
+      ? (['future' => '>=', 'past' => '<'][$event_time_period] ?? NULL)
+      : NULL;
     if ($operator && in_array('event', $node_types, TRUE)) {
       $query->innerJoin('node__field_event_date', 'ed', '[ed].[entity_id] = [n].[nid]');
       $query->condition('ed.field_event_date_end_value', time(), $operator);
