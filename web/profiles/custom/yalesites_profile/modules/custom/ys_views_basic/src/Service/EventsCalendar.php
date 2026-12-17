@@ -97,8 +97,13 @@ class EventsCalendar {
     $nextMonth = $nextMonthDate->format('m');
     $nextYear = $nextMonthDate->format('Y');
 
-    // Load all events for the given month and year.
-    $monthlyEvents = $this->loadMonthlyEvents($month, $year);
+    // Load every event that touches the visible grid, not just the viewed
+    // month: the greyed overflow days at either end show their own events.
+    $gridStart = clone $firstDayOfMonth;
+    $gridStart->modify("-{$paddingStart} days")->setTime(0, 0, 0);
+    $gridEnd = clone $lastDayOfMonth;
+    $gridEnd->modify("+{$paddingEnd} days")->setTime(23, 59, 59);
+    $monthlyEvents = $this->loadEventsBetween($gridStart, $gridEnd);
 
     // Text search filtering by title when 3+ chars.
     $search = isset($filters['search']) ? trim((string) $filters['search']) : '';
@@ -515,28 +520,23 @@ class EventsCalendar {
   }
 
   /**
-   * Get monthly events nodes.
+   * Gets published event nodes that overlap a date range.
    *
-   * @param string $month
-   *   The month for which to fetch events.
-   * @param string $year
-   *   The year for which to fetch events.
+   * @param \Drupal\Core\Datetime\DrupalDateTime $start
+   *   The start of the range.
+   * @param \Drupal\Core\Datetime\DrupalDateTime $end
+   *   The end of the range.
    *
    * @return \Drupal\node\NodeInterface[]
    *   An array of event nodes.
    */
-  protected function loadMonthlyEvents(string $month, string $year): array {
-    $startDate = new DrupalDateTime("$year-$month-01 00:00:00");
-    $endDate = clone $startDate;
-    $endDate->modify('last day of this month 23:59:59');
-
-    // Query to fetch event nodes that overlap with the given month.
+  protected function loadEventsBetween(DrupalDateTime $start, DrupalDateTime $end): array {
     $query = $this->nodeStorage->getQuery()
       ->accessCheck()
       ->condition('type', 'event')
       ->condition('status', 1)
-      ->condition('field_event_date.value', $endDate->getTimestamp(), '<=')
-      ->condition('field_event_date.end_value', $startDate->getTimestamp(), '>=');
+      ->condition('field_event_date.value', $end->getTimestamp(), '<=')
+      ->condition('field_event_date.end_value', $start->getTimestamp(), '>=');
 
     $nids = $query->execute();
     return $this->nodeStorage->loadMultiple($nids);

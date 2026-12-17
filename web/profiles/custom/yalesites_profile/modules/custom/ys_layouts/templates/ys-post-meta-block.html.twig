@@ -30,7 +30,7 @@
         })
       ]) %}
     {% else %}
-      {% set rendered_authors = rendered_authors|merge([post_author.title]) %}
+      {% set rendered_authors = rendered_authors|merge([post_author.title|e]) %}
     {% endif %}
   {% endfor %}
 {% endif %}
