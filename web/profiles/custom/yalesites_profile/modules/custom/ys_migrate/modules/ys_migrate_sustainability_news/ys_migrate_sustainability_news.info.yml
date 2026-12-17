@@ -1,7 +1,7 @@
 name: YaleSites migrate Sustainability News
 type: module
 description: Sustainability-specific migration support for YaleSites
-core_version_requirement: '^9 || ^10'
+core_version_requirement: '^10 || ^11'
 package: YaleSites
 dependencies:
   - ys_migrate:ys_migrate

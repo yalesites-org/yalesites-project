@@ -39,7 +39,9 @@
     {{ main_items|without('filename') }}
   </div>
 
-  {% if has_meta or data.preview or fallback_image %}
+  {% if favicon_has_error %}
+  {# Keep the field error right under the input; the preview returns once the field is valid. #}
+  {% elseif has_meta or data.preview or fallback_image %}
   {% set tab_preview %}
     {% if data.preview %}
       {{ data.preview }}

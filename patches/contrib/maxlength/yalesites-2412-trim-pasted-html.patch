@@ -1,0 +1,29 @@
+--- a/js/maxlength.js
++++ b/js/maxlength.js
+@@ -406,20 +406,12 @@
+             let maxlength = $(editor.sourceElement).data('maxlength');
+             const trimmed = ml.truncate_html(editorData, maxlength);
+             if (editorData.length !== trimmed.length) {
+-              // Calculate how many characters to remove.
+-              let currentLength = ml.strip_tags(editorData).length;
+-              let charsToRemove = currentLength - maxlength;
+-
+-              editor.model.change( writer => {
+-                // Delete the newly-inserted characters at the cursor position.
+-                let selection = editor.model.document.selection;
+-                let cursorPosition = selection.getFirstPosition();
+-
+-                // Create a range from (cursor - charsToRemove) to cursor.
+-                let deleteStart = cursorPosition.getShiftedBy(-charsToRemove);
+-                let deleteRange = writer.createRange(deleteStart, cursorPosition);
+-                writer.remove(deleteRange);
+-              });
++              editor.setData(trimmed);
++              setTimeout(() => {
++                editor.model.change( writer => {
++                    writer.setSelection( writer.createPositionAt( editor.model.document.getRoot(), 'end' ) );
++                  }
++                )}, 1);
+             }
+           }
+           editor.updateSourceElement();
