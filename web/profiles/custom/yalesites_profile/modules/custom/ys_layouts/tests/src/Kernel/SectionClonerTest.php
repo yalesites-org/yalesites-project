@@ -363,9 +363,9 @@ class SectionClonerTest extends YsKernelTestBase {
       $this->assertNotEmpty($configuration['block_serialized'], 'The copied inline block carries its own serialized block.');
       $this->assertNull($configuration['block_revision_id'], 'The copied inline block drops the original revision id.');
 
-      // @codingStandardsIgnoreStart
+      // phpcs:disable DrupalPractice.FunctionCalls.InsecureUnserialize
       $cloned_block = unserialize($configuration['block_serialized']);
-      // @codingStandardsIgnoreEnd
+      // phpcs:enable DrupalPractice.FunctionCalls.InsecureUnserialize
       $cloned_paragraph = $cloned_block->get('field_gallery_items')->first()->entity;
       $this->assertNotNull($cloned_paragraph, 'The copied block still references a paragraph.');
       $this->assertNull(
