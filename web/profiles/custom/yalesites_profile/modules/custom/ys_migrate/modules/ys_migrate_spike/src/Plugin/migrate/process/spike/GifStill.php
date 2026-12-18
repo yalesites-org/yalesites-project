@@ -59,7 +59,7 @@ class GifStill extends ProcessPluginBase {
     // Keep the GIF's transparency.
     imagesavealpha($im, TRUE);
     $ok = imagepng($im, $png_path);
-    imagedestroy($im);
+    unset($im);
     return $ok && is_file($png_path);
   }
 

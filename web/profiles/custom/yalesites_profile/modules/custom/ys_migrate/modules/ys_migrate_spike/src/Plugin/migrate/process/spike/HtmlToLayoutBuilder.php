@@ -9726,7 +9726,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       && ($gd = @imagecreatefrombmp($real))) {
       $uri = preg_replace('/\.bmp$/i', '', $uri) . '.png';
       imagepng($gd, $file_system->realpath($uri) ?: $uri);
-      imagedestroy($gd);
+      unset($gd);
     }
     // Rule gaps (Michael, 2026-12-03, gif-still): YaleSites image media
     // takes png, jpg and webp; a GIF comes over as a still PNG of its first

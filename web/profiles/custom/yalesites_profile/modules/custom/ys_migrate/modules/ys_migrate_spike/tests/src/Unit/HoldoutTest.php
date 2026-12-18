@@ -947,7 +947,7 @@ class HoldoutTest extends UnitTestCase {
     @mkdir($dir);
     $im = imagecreatetruecolor(4, 3);
     imagegif($im, "$dir/a.gif");
-    imagedestroy($im);
+    unset($im);
     $this->assertTrue($g::toPng("$dir/a.gif", "$dir/a.png"));
     $this->assertSame('image/png', mime_content_type("$dir/a.png"));
     $this->assertSame([4, 3], array_slice(getimagesize("$dir/a.png"), 0, 2));
