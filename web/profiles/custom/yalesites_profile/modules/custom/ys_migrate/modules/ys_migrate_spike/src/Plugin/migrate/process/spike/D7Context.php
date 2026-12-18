@@ -864,6 +864,14 @@ final class D7Context {
       $field = (string) $db->query("SELECT i.field_name FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
         WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0 AND c.type = 'file' ORDER BY i.id LIMIT 1", [':b' => $type])->fetchField();
     }
+    // Overnight Dec 16 (wearecalled): a site whose page type has no Yale
+    // template field_file_attachments (wearecalled's misspelled
+    // field_file_attachement, 14 PDFs on "PDF files development") lists its
+    // page file field's files the same way, as the page-like rule above.
+    elseif ($type === 'page') {
+      $field = self::pageAttachmentField($db->query("SELECT i.field_name FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+        WHERE i.entity_type = 'node' AND i.bundle = 'page' AND i.deleted = 0 AND c.type = 'file' ORDER BY i.id")->fetchCol());
+    }
     if (!preg_match('/^field_[a-z0-9_]+$/', $field) || !$db->schema()->tableExists("field_data_$field")) {
       return [];
     }
@@ -876,6 +884,20 @@ final class D7Context {
       JOIN {file_managed} fm ON fm.fid = a.{$field}_fid
       WHERE a.entity_type = 'node' AND a.entity_id = :n AND a.{$field}_display = 1 AND fm.uri LIKE 'public://%' ORDER BY a.delta", [':n' => $nid])->fetchAll(\PDO::FETCH_ASSOC);
     return ['label' => (string) ($data['label'] ?? 'File Attachments'), 'files' => $files];
+  }
+
+  /**
+   * The page type's attachments field: the Yale template field when the page
+   * type has it, else its first file field (Overnight Dec 16, wearecalled).
+   *
+   * @param string[] $file_fields
+   *   The page type's file-type fields, in instance order.
+   */
+  public static function pageAttachmentField(array $file_fields): string {
+    if (!$file_fields || in_array('field_file_attachments', $file_fields, TRUE)) {
+      return 'field_file_attachments';
+    }
+    return (string) reset($file_fields);
   }
 
   /**
@@ -1087,6 +1109,513 @@ final class D7Context {
    * known; rotating_header_image (6 sites, newest first),
    * yale_rotating_feature and the "Feature" view of rotating_feature were not.
    */
+  /**
+   * Homepage features a D7 homepage node picks by reference (custom sites).
+   *
+   * Michael (chat, 2026-12-14, yale.edu): yale.edu's homepage is a home_page
+   * node whose field_main_content points at a home_page_feature (photo,
+   * label, heading, sentence, link). That feature is the homepage slide, so
+   * the homepage-slide-text ruling makes it a Grand Hero. A custom-site rule:
+   * only a site with this content type and these fields reaches it.
+   */
+  /**
+   * yale.edu inside pages: the fields a page picks its sections with.
+   *
+   * Michael (chat, 2026-12-14, yale.edu): custom-site rule. Only on a site
+   * with yale.edu's field_page_callouts (sectionSite()); five other sites
+   * share field_sidebar_content alone and keep the old rule.
+   */
+  public const SECTION_FIELDS = ['field_page_callouts', 'field_in_content_components', 'field_sidebar_content'];
+
+  /**
+   * Section types whose node title shows on the page as a heading.
+   *
+   * Live check (2026-12-14): related links and facts titles are visible
+   * h2s; accordion, callout pair, card pair, text callout and sidebar
+   * titles are admin labels the theme never prints.
+   */
+  public const SECTION_TITLED = ['related_links', 'related_links_wide', 'related_links_compact', 'yale_facts', 'bold_visual_callout'];
+
+  public const FEATURE_REFS = [
+    ['ref' => 'field_main_content', 'type' => 'home_page_feature', 'image' => 'field_image', 'caption' => 'body', 'link' => 'field_link', 'label' => 'field_context'],
+  ];
+
+  /**
+   * The Fellowships family's homepage slides (funding, light, studyabroad).
+   *
+   * Michael (chat, 2026-12-15, funding.yale.edu): the homepage node's own
+   * slider field leads. A slide's image title is its heading and its alt text
+   * holds the sentence and a "Learn more" link, so the first slide is a Grand
+   * Hero; the rest are dropped and listed for the owner. A slide with no
+   * title and no link (light's photo credits) has no text of its own.
+   *
+   * @return array[]
+   *   Each: title, fid, uri, caption, link, link_text, kind, image_leads.
+   */
+  public static function homeSliderSlides(int $nid): array {
+    $db = self::db();
+    if (!$nid || !$db->schema()->tableExists('field_data_field_slider_image') || !$db->schema()->tableExists('field_data_field_mission_title')) {
+      return [];
+    }
+    $rows = $db->query("SELECT f.field_slider_image_fid AS fid, f.field_slider_image_alt AS alt, f.field_slider_image_title AS title, fm.uri FROM {field_data_field_slider_image} f
+      LEFT JOIN {file_managed} fm ON fm.fid = f.field_slider_image_fid
+      WHERE f.entity_type = 'node' AND f.entity_id = :n AND f.deleted = 0 ORDER BY f.delta", [':n' => $nid])->fetchAll(\PDO::FETCH_ASSOC);
+    $slides = [];
+    foreach ($rows as $r) {
+      $slides[] = self::homeSlide((string) $r['title'], (string) $r['alt']) + ['fid' => $r['fid'], 'uri' => $r['uri']];
+    }
+    return $slides;
+  }
+
+  /**
+   * One Fellowships-family slide's words from its image title and alt text.
+   *
+   * @return array
+   *   title, caption, link, link_text, kind, image_leads.
+   */
+  public static function homeSlide(string $title, string $alt): array {
+    $title = trim(html_entity_decode(strip_tags($title), ENT_QUOTES | ENT_HTML5));
+    $link = $link_text = '';
+    if (preg_match('#<a\s[^>]*href\s*=\s*["\']([^"\']+)["\'][^>]*>(.*?)</a>#is', $alt, $m)) {
+      $link = trim(html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5));
+      $link_text = trim(html_entity_decode(strip_tags($m[2]), ENT_QUOTES | ENT_HTML5));
+      if ($link !== '' && !preg_match('#^([a-z][a-z0-9+.-]*:|/|\#)#i', $link)) {
+        $link = '/' . $link;
+      }
+      $alt = str_replace($m[0], '', $alt);
+    }
+    // The alt text is a caption only when the slide has words of its own;
+    // otherwise it is the image's description (light: "Photo by ...").
+    $caption = $title !== '' || $link !== '' ? trim(html_entity_decode(strip_tags($alt), ENT_QUOTES | ENT_HTML5)) : '';
+    return ['title' => $title, 'caption' => $caption, 'link' => $link, 'link_text' => $link_text, 'kind' => 'home_slider', 'image_leads' => TRUE];
+  }
+
+  /**
+   * The Fellowships family's homepage panels, or NULL on any other site.
+   *
+   * Michael (chat, 2026-12-15, funding.yale.edu): below the banner, the
+   * mission statement is its own gray section with D7's button, the three
+   * icon columns are a three-column section, and the "paths" boxes are
+   * Custom Cards. A custom-site rule: only a homepage node with these fields.
+   *
+   * @return array|null
+   *   ['mission' => [title, body], 'columns' => [[title, subtitle, text,
+   *   link]], 'cards' => [[nid, title, teaser, fid, alias]]].
+   */
+  public static function homePanels(int $nid): ?array {
+    $db = self::db();
+    if (!$nid || !$db->schema()->tableExists('field_data_field_mission_title') || !$db->schema()->tableExists('field_data_field_title_1')) {
+      return NULL;
+    }
+    $value = static function (string $field, string $col = 'value') use ($db, $nid): string {
+      if (!$db->schema()->tableExists("field_data_$field")) {
+        return '';
+      }
+      return (string) $db->query("SELECT {$field}_$col FROM {field_data_$field} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $nid])->fetchField();
+    };
+    $mission = ['title' => $value('field_mission_title'), 'body' => $value('field_mission_body')];
+    if (trim(strip_tags($mission['title'] . $mission['body'])) === '' && $value('field_title_1') === '') {
+      return NULL;
+    }
+    $columns = [];
+    foreach ([1, 2, 3] as $i) {
+      $col = ['title' => $value("field_title_$i"), 'subtitle' => $value("field_sub_title_$i"), 'text' => $value("field_text_$i"), 'link' => $value("field_link_$i")];
+      if (trim(implode('', $col)) !== '') {
+        $columns[] = $col;
+      }
+    }
+    $cards = [];
+    foreach (['field_narrative_block', 'field_narrative_block_2', 'field_narrative_block_3', 'field_narrative_block_4'] as $f) {
+      $ref = (int) $value($f, 'target_id');
+      if (!$ref || isset($cards[$ref])) {
+        continue;
+      }
+      $n = $db->query('SELECT nid, title FROM {node} WHERE nid = :n AND status = 1', [':n' => $ref])->fetchAssoc();
+      if (!$n) {
+        continue;
+      }
+      $get = static function (string $field, string $col = 'value') use ($db, $ref): string {
+        return $db->schema()->tableExists("field_data_$field")
+          ? (string) $db->query("SELECT {$field}_$col FROM {field_data_$field} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $ref])->fetchField()
+          : '';
+      };
+      $alias = (string) $db->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$ref"])->fetchField();
+      $fid = $get('field_narrative_image', 'fid');
+      $uri = $fid !== '' ? (string) $db->query('SELECT uri FROM {file_managed} WHERE fid = :f', [':f' => $fid])->fetchField() : '';
+      $src = str_starts_with($uri, 'public://') ? '/sites/default/files/' . implode('/', array_map('rawurlencode', explode('/', substr($uri, 9)))) : '';
+      $cards[$ref] = ['nid' => $ref, 'title' => (string) $n['title'], 'teaser' => $get('field_short_teaser'), 'fid' => $fid, 'src' => $src, 'alias' => $alias !== '' ? "/$alias" : "/node/$ref"];
+    }
+    return ['mission' => $mission, 'columns' => $columns, 'cards' => array_values($cards)];
+  }
+
+  /**
+   * The mission button and path boxes the live Fellowships homepage shows.
+   *
+   * The button lives in the D7 theme, not in a field, and the theme shows
+   * the path boxes on some sites only (funding 4, light 1, studyabroad 0).
+   *
+   * @return array|null
+   *   ['button' => ['href', 'title']|null, 'cards' => int], or NULL when
+   *   the live page wasn't fetched.
+   */
+  public static function homeLive(?string $html): ?array {
+    if ($html === NULL || $html === '') {
+      return NULL;
+    }
+    $button = NULL;
+    // The theme's one button-styled link (funding "Search Fellowships",
+    // light "Learn More"); studyabroad has none.
+    if (preg_match('#<a\s[^>]*href="([^"]+)"[^>]*>\s*<span class="btn[ "][^"]*">\s*([^<]+?)\s*<#is', $html, $m)) {
+      $button = ['href' => html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5), 'title' => trim(html_entity_decode($m[2], ENT_QUOTES | ENT_HTML5))];
+    }
+    return ['button' => $button, 'cards' => substr_count($html, 'front_path_wrap')];
+  }
+
+  /**
+   * The published features homepage node $nid picks, in its order.
+   *
+   * @return array[]
+   *   Each: nid, title, fid, uri, caption, link, link_text, label, kind.
+   */
+  public static function referencedFeatures(int $nid): array {
+    $db = self::db();
+    $schema = $db->schema();
+    foreach (self::FEATURE_REFS as $r) {
+      if (!$schema->tableExists("field_data_{$r['ref']}") || !$schema->tableExists("field_data_{$r['image']}")) {
+        continue;
+      }
+      $join = '';
+      $cols = '';
+      foreach (['caption' => [$r['caption'], ['_value' => 'caption']], 'link' => [$r['link'], ['_url' => 'link', '_title' => 'link_text']], 'label' => [$r['label'], ['_value' => 'label']]] as $alias => [$field, $outs]) {
+        if ($schema->tableExists("field_data_$field")) {
+          $join .= " LEFT JOIN {field_data_$field} $alias ON $alias.entity_id = n.nid AND $alias.entity_type = 'node' AND $alias.delta = 0";
+          foreach ($outs as $suffix => $as) {
+            $cols .= ", $alias.$field$suffix AS $as";
+          }
+        }
+        else {
+          foreach ($outs as $as) {
+            $cols .= ", NULL AS $as";
+          }
+        }
+      }
+      $rows = $db->query("SELECT n.nid, n.title, img.{$r['image']}_fid AS fid, fm.uri$cols, :type AS kind
+        FROM {field_data_{$r['ref']}} ref
+        JOIN {node} n ON n.nid = ref.{$r['ref']}_target_id AND n.type = :type AND n.status = 1
+        JOIN {field_data_{$r['image']}} img ON img.entity_id = n.nid AND img.entity_type = 'node' AND img.delta = 0
+        LEFT JOIN {file_managed} fm ON fm.fid = img.{$r['image']}_fid
+        $join
+        WHERE ref.entity_type = 'node' AND ref.entity_id = :nid ORDER BY ref.delta", [':nid' => $nid, ':type' => $r['type']])->fetchAll(\PDO::FETCH_ASSOC);
+      if ($rows) {
+        return $rows;
+      }
+    }
+    return [];
+  }
+
+  /**
+   * The nodes homepage node $nid picks in its FEATURE_REFS field, in order.
+   *
+   * @return array[]
+   *   Each: nid, type, title.
+   */
+  public static function referencedSections(int $nid): array {
+    $db = self::db();
+    $out = [];
+    foreach (array_unique(array_column(self::FEATURE_REFS, 'ref')) as $ref) {
+      if (!$db->schema()->tableExists("field_data_$ref")) {
+        continue;
+      }
+      $out = array_merge($out, $db->query("SELECT n.nid, n.type, n.title FROM {field_data_$ref} r
+        JOIN {node} n ON n.nid = r.{$ref}_target_id AND n.status = 1
+        WHERE r.entity_type = 'node' AND r.entity_id = :nid ORDER BY r.delta", [':nid' => $nid])->fetchAll(\PDO::FETCH_ASSOC));
+    }
+    return $out;
+  }
+
+  /**
+   * The stories a yale.edu "explore_news" node lists: the lead story first.
+   *
+   * Michael (chat, 2026-12-14, yale.edu): the homepage's "The latest from
+   * Yale News" isn't a feed; an editor picks a lead story (image, link,
+   * date) and a list of headlines (a field collection of link and date).
+   *
+   * @return array[]
+   *   Each: title, url, date (Y-m-d), fid, alt, lead (bool).
+   */
+  public static function newsStories(int $nid): array {
+    $db = self::db();
+    $schema = $db->schema();
+    $out = [];
+    if ($schema->tableExists('field_data_field_hero_link')) {
+      $lead = $db->query("SELECT l.field_hero_link_url AS url, l.field_hero_link_title AS title, d.field_hero_date_value AS date,
+          i.field_hero_image_fid AS fid, i.field_hero_image_alt AS alt
+        FROM {field_data_field_hero_link} l
+        LEFT JOIN {field_data_field_hero_date} d ON d.entity_id = l.entity_id AND d.entity_type = 'node' AND d.delta = 0
+        LEFT JOIN {field_data_field_hero_image} i ON i.entity_id = l.entity_id AND i.entity_type = 'node' AND i.delta = 0
+        WHERE l.entity_type = 'node' AND l.entity_id = :n AND l.delta = 0", [':n' => $nid])->fetchAssoc();
+      if ($lead && trim((string) $lead['url']) !== '') {
+        $out[] = ['lead' => TRUE] + $lead;
+      }
+    }
+    if ($schema->tableExists('field_data_field_news_links') && $schema->tableExists('field_data_field_news_link')) {
+      $date_join = $schema->tableExists('field_data_field_news_date')
+        ? "LEFT JOIN {field_data_field_news_date} d ON d.entity_id = l.entity_id AND d.entity_type = 'field_collection_item' AND d.delta = 0"
+        : '';
+      $date_col = $date_join !== '' ? 'd.field_news_date_value' : 'NULL';
+      foreach ($db->query("SELECT l.field_news_link_url AS url, l.field_news_link_title AS title, $date_col AS date
+        FROM {field_data_field_news_links} r
+        JOIN {field_data_field_news_link} l ON l.entity_id = r.field_news_links_value AND l.entity_type = 'field_collection_item' AND l.delta = 0
+        $date_join
+        WHERE r.entity_type = 'node' AND r.entity_id = :n ORDER BY r.delta", [':n' => $nid])->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+        if (trim((string) $row['url']) !== '') {
+          $out[] = ['lead' => FALSE, 'fid' => NULL, 'alt' => ''] + $row;
+        }
+      }
+    }
+    foreach ($out as $i => $s) {
+      $out[$i]['title'] = trim(html_entity_decode(strip_tags((string) $s['title']), ENT_QUOTES | ENT_HTML5));
+      $out[$i]['date'] = $s['date'] ? substr((string) $s['date'], 0, 10) : NULL;
+    }
+    return $out;
+  }
+
+  /**
+   * A yale.edu "single_image_callout" (photo beside a label, heading, text, links).
+   *
+   * Michael (chat, 2026-12-14, yale.edu homepage "Making a difference for
+   * America").
+   *
+   * @return array|null
+   *   title, label, text (HTML), fid, alt, width, height, links
+   *   ([[href, title]]), or NULL.
+   */
+  public static function imageCallout(int $nid): ?array {
+    $db = self::db();
+    $schema = $db->schema();
+    $one = static function (string $field, string $cols) use ($db, $schema, $nid): ?array {
+      if (!$schema->tableExists("field_data_$field")) {
+        return NULL;
+      }
+      return $db->query("SELECT $cols FROM {field_data_$field} WHERE entity_type = 'node' AND entity_id = :n AND delta = 0", [':n' => $nid])->fetchAssoc() ?: NULL;
+    };
+    $title = (string) $db->query('SELECT title FROM {node} WHERE nid = :n', [':n' => $nid])->fetchField();
+    $image = $one('field_image', 'field_image_fid AS fid, field_image_alt AS alt, field_image_width AS width, field_image_height AS height');
+    if ($title === '' || !$image) {
+      return NULL;
+    }
+    $links = [];
+    foreach (['field_link', 'field_secondary_link'] as $f) {
+      $l = $one($f, "{$f}_url AS href, {$f}_title AS title");
+      if ($l && trim((string) $l['href']) !== '') {
+        $links[] = ['href' => trim((string) $l['href']), 'title' => trim((string) $l['title'])];
+      }
+    }
+    $body = $one('body', 'body_value AS v');
+    $label = $one('field_context', 'field_context_value AS v');
+    return [
+      'title' => $title,
+      'label' => trim(strip_tags((string) ($label['v'] ?? ''))),
+      'text' => trim((string) ($body['v'] ?? '')),
+      'links' => $links,
+    ] + $image;
+  }
+
+  /**
+   * Whether the D7 site picks page sections the yale.edu way.
+   */
+  public static function sectionSite(): bool {
+    static $site = NULL;
+    return $site ??= self::db()->schema()->tableExists('field_data_field_page_callouts');
+  }
+
+  /**
+   * The D7 person a yale.edu section stands for, or NULL.
+   *
+   * @return array|null
+   *   person (D7 nid), title, other_links (titles of its other links).
+   */
+  public static function sectionPerson(int $nid): ?array {
+    $db = self::db();
+    $node = $db->query('SELECT type, title FROM {node} WHERE nid = :n', [':n' => $nid])->fetchAssoc();
+    if (!$node) {
+      return NULL;
+    }
+    if ($node['type'] === 'person') {
+      return ['person' => $nid, 'title' => (string) $node['title'], 'position' => '', 'bio_link' => '', 'fid' => '', 'other_links' => []];
+    }
+    if ($node['type'] !== 'related_links' || !$db->schema()->tableExists('field_data_field_links')) {
+      return NULL;
+    }
+    $person = NULL;
+    $bio_link = '';
+    $other = [];
+    foreach ($db->query("SELECT field_links_url AS href, field_links_title AS title FROM {field_data_field_links} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid]) as $l) {
+      $path = trim((string) preg_replace('#^https?://(www\.)?yale\.edu(?=/|$)#i', '', trim((string) $l->href)), '/');
+      $target = NULL;
+      if ($person === NULL && preg_match('/biograph/i', (string) $l->title) && $path !== '' && !preg_match('#^https?:#', $path)) {
+        $source = (string) $db->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC LIMIT 1', [':a' => $path])->fetchField();
+        $source = $source !== '' ? $source : $path;
+        if (preg_match('#^node/(\d+)$#', $source, $m) && $db->query('SELECT type FROM {node} WHERE nid = :n', [':n' => (int) $m[1]])->fetchField() === 'person') {
+          $target = (int) $m[1];
+        }
+      }
+      if ($target !== NULL) {
+        $person = $target;
+      }
+      elseif ($bio_link === '' && preg_match('/biograph/i', (string) $l->title)) {
+        $bio_link = trim((string) $l->href);
+        if ($bio_link !== '' && !preg_match('#^https?://#i', $bio_link)) {
+          $bio_link = 'https://www.yale.edu/' . ltrim($bio_link, '/');
+        }
+      }
+      else {
+        $other[] = trim((string) $l->title);
+      }
+    }
+    if ($person === NULL && $bio_link === '') {
+      return NULL;
+    }
+    // The bold line under the name is their position.
+    $body = (string) $db->query("SELECT body_value FROM {field_data_body} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => $nid])->fetchField();
+    $fid = $db->schema()->tableExists('field_data_field_image') ? (string) $db->query("SELECT field_image_fid FROM {field_data_field_image} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 AND delta = 0", [':n' => $nid])->fetchField() : '';
+    return [
+      'person' => $person,
+      'title' => trim(html_entity_decode((string) $node['title'], ENT_QUOTES | ENT_HTML5)),
+      'position' => trim(html_entity_decode(strip_tags($body), ENT_QUOTES | ENT_HTML5)),
+      'bio_link' => $bio_link,
+      'fid' => $fid,
+      'other_links' => $other,
+    ];
+  }
+
+  /**
+   * A yale.edu section node: what its block needs.
+   *
+   * @return array|null
+   *   type, title, body, footnote, color, image (fid, alt) or NULL, link
+   *   (href, title) or NULL, links (href, title each), items (a field
+   *   collection's items: title, text, number, label, context, href, fid,
+   *   alt). NULL when the node is gone.
+   */
+  public static function sectionComponent(int $nid): ?array {
+    $db = self::db();
+    $schema = $db->schema();
+    $node = $db->query('SELECT type, title FROM {node} WHERE nid = :n', [':n' => $nid])->fetchAssoc();
+    if (!$node) {
+      return NULL;
+    }
+    $rows = static function (string $field, string $cols, int $id, string $entity = 'node') use ($db, $schema): array {
+      if (!$schema->tableExists("field_data_$field")) {
+        return [];
+      }
+      return $db->query("SELECT $cols FROM {field_data_$field} WHERE entity_type = :e AND entity_id = :n AND deleted = 0 ORDER BY delta", [':e' => $entity, ':n' => $id])->fetchAll(\PDO::FETCH_ASSOC);
+    };
+    $value = static fn(string $field, int $id, string $entity = 'node'): string => trim((string) ($rows($field, "{$field}_value AS v", $id, $entity)[0]['v'] ?? ''));
+    $image = static function (int $id, string $entity = 'node') use ($rows): ?array {
+      $i = $rows('field_image', 'field_image_fid AS fid, field_image_alt AS alt', $id, $entity)[0] ?? NULL;
+      return $i ? ['fid' => (string) $i['fid'], 'alt' => (string) $i['alt']] : NULL;
+    };
+    $links = [];
+    foreach (['field_links', 'field_links_compact'] as $f) {
+      foreach ($rows($f, "{$f}_url AS href, {$f}_title AS title", $nid) as $l) {
+        if (trim((string) $l['href']) !== '') {
+          $links[] = ['href' => trim((string) $l['href']), 'title' => trim((string) $l['title'])];
+        }
+      }
+    }
+    $link = $rows('field_link', 'field_link_url AS href, field_link_title AS title', $nid)[0] ?? NULL;
+    $items = [];
+    foreach (['field_facts', 'field_callout', 'field_card', 'field_pane'] as $f) {
+      foreach ($rows($f, "{$f}_value AS id", $nid) as $r) {
+        $id = (int) $r['id'];
+        $items[] = [
+          'title' => $value('field_title', $id, 'field_collection_item'),
+          'text' => $value('field_description', $id, 'field_collection_item'),
+          'number' => $value('field_number', $id, 'field_collection_item'),
+          'label' => $value('field_label', $id, 'field_collection_item'),
+          'context' => $value('field_context', $id, 'field_collection_item'),
+          'href' => $value('field_link_url', $id, 'field_collection_item'),
+        ] + ($image($id, 'field_collection_item') ?? ['fid' => '', 'alt' => '']);
+      }
+    }
+    return [
+      'type' => (string) $node['type'],
+      'title' => trim((string) $node['title']),
+      'body' => $value('body', $nid),
+      'footnote' => $value('field_footnote', $nid),
+      'color' => $value('field_color', $nid),
+      'image' => $image($nid),
+      'link' => $link && trim((string) $link['href']) !== '' ? ['href' => trim((string) $link['href']), 'title' => trim((string) $link['title'])] : NULL,
+      'links' => $links,
+      'items' => $items,
+    ];
+  }
+
+  /**
+   * yale.edu's "A closer look for the curious" grid: which tiles come over.
+   *
+   * Michael (chat, 2026-12-14, yale.edu): live D7 draws 9 explore_yale_item
+   * tiles at random from about 126 (with a topic filter and a shuffle). A
+   * YaleSites Tiles block is fixed, so it takes 9: the newest of each topic
+   * in turn (Places, Discoveries, Academics...), so the mix of topics stays.
+   * Only when the views block explore_yale-block is placed (yale.edu).
+   *
+   * @return array[]
+   *   Each: nid, title, label, text, fid, alt, href, link_text, topic.
+   */
+  public static function exploreTiles(int $count = 9): array {
+    $db = self::db();
+    $schema = $db->schema();
+    $theme = (string) self::variable('theme_default');
+    $placed = $db->query("SELECT 1 FROM {block} WHERE theme = :t AND status = 1 AND module = 'views' AND delta = 'explore_yale-block'", [':t' => $theme])->fetchField();
+    foreach (['field_data_field_image', 'field_data_field_link', 'field_data_field_topic', 'taxonomy_term_data'] as $t) {
+      if (!$schema->tableExists($t)) {
+        return [];
+      }
+    }
+    if (!$placed) {
+      return [];
+    }
+    $body = $schema->tableExists('field_data_body') ? "LEFT JOIN {field_data_body} b ON b.entity_id = n.nid AND b.entity_type = 'node' AND b.bundle = 'explore_yale_item' AND b.delta = 0" : '';
+    $label = $schema->tableExists('field_data_field_context') ? "LEFT JOIN {field_data_field_context} c ON c.entity_id = n.nid AND c.entity_type = 'node' AND c.bundle = 'explore_yale_item' AND c.delta = 0" : '';
+    $rows = $db->query("SELECT n.nid, n.title, " . ($label ? 'c.field_context_value' : 'NULL') . " AS label, " . ($body ? 'b.body_value' : 'NULL') . " AS text,
+        i.field_image_fid AS fid, i.field_image_alt AS alt, l.field_link_url AS href, l.field_link_title AS link_text, t.name AS topic
+      FROM {node} n
+      JOIN {field_data_field_image} i ON i.entity_id = n.nid AND i.entity_type = 'node' AND i.bundle = 'explore_yale_item' AND i.delta = 0
+      JOIN {field_data_field_link} l ON l.entity_id = n.nid AND l.entity_type = 'node' AND l.bundle = 'explore_yale_item' AND l.delta = 0
+      LEFT JOIN {field_data_field_topic} tp ON tp.entity_id = n.nid AND tp.entity_type = 'node' AND tp.delta = 0
+      LEFT JOIN {taxonomy_term_data} t ON t.tid = tp.field_topic_tid
+      $body $label
+      WHERE n.type = 'explore_yale_item' AND n.status = 1 ORDER BY n.changed DESC, n.nid DESC")->fetchAll(\PDO::FETCH_ASSOC);
+    return self::roundRobin($rows, $count);
+  }
+
+  /**
+   * Up to $count rows, the first of each topic in turn (rows newest first).
+   *
+   * Topics take turns in the order their newest row appears.
+   */
+  public static function roundRobin(array $rows, int $count): array {
+    $by = [];
+    foreach ($rows as $r) {
+      $by[(string) ($r['topic'] ?? '')][] = $r;
+    }
+    $out = [];
+    while (count($out) < $count && $by) {
+      foreach (array_keys($by) as $topic) {
+        if (count($out) >= $count) {
+          break;
+        }
+        $out[] = array_shift($by[$topic]);
+        if (!$by[$topic]) {
+          unset($by[$topic]);
+        }
+      }
+    }
+    return $out;
+  }
+
   public const SLIDESHOWS = [
     ['deltas' => ['rotating_feature-%', 'Feature-%', 'home_page_rotating_feature-%'], 'type' => 'rotating_feature', 'image' => ['field_feature_image', 'field_feature_background_image'], 'caption' => ['field_caption'], 'link' => ['field_related_story_url', 'field_related_content_url'], 'order' => 'ASC'],
     ['deltas' => ['yale_rotating_feature-%'], 'type' => 'yale_rotating_feature', 'image' => ['field_yrf_feature_image'], 'caption' => ['field_yrf_caption'], 'link' => ['field_yrf_related_story_url'], 'order' => 'ASC'],
@@ -1166,6 +1695,16 @@ final class D7Context {
    */
   public static function homepageSlides(int $nid = 0, string $type = 'page'): array {
     $db = self::db();
+    // Michael (chat, 2026-12-14, yale.edu): a homepage node that picks a
+    // feature by reference leads with that feature (FEATURE_REFS).
+    if ($nid && ($features = self::referencedFeatures($nid))) {
+      return $features;
+    }
+    // Michael (chat, 2026-12-15, funding.yale.edu): the Fellowships family's
+    // homepage node carries its own slider.
+    if ($nid && ($own = self::homeSliderSlides($nid))) {
+      return $own;
+    }
     // Round 10 (changlab): a slideshow node that is the homepage leads with
     // its own first image.
     if ($nid && $type === 'slideshow' && $db->schema()->tableExists('field_data_field_slideshow_image')) {

@@ -49,6 +49,18 @@ class ExtraFields extends ProcessPluginBase {
     // Hub feedback (2026-10-27): person nodes become profiles too.
     $profile = $entity === 'user' || !empty($this->configuration['profile']);
     $out = ['top' => '', 'bottom' => '', 'tags' => [], 'category' => []];
+    // Michael (chat, 2026-12-15, funding.yale.edu): the Fellowships family's
+    // homepage fields are its banner and panels (HtmlToLayoutBuilder), not
+    // lines or a Gallery under the body.
+    if ($entity === 'node' && $nid !== '' && $nid !== NULL) {
+      try {
+        if (D7Context::homePanels((int) $nid) !== NULL) {
+          return $out;
+        }
+      }
+      catch (\Exception) {
+      }
+    }
     // Courses ruling (2026-10-25): on pages, only the D7 types mapped to
     // pages get their extra fields (a course's term, instructor, times);
     // D7 basic pages and homepage nodes keep their own handling.
@@ -126,6 +138,16 @@ class ExtraFields extends ProcessPluginBase {
         }
         try {
           $out['bottom'] .= self::paragraphsHtml($f['name'], (int) $nid);
+        }
+        catch (\Exception) {
+        }
+        continue;
+      }
+      // Michael (chat, 2026-12-14, yale.edu): a page's picked sections are
+      // built as blocks in place (HtmlToLayoutBuilder::sectionParts()).
+      if ($page_mode && $f['type'] === 'entityreference' && in_array($f['name'], D7Context::SECTION_FIELDS, TRUE) && D7Context::sectionSite()) {
+        try {
+          $out['bottom'] .= self::sectionMarkers($f['name'], (int) $nid);
         }
         catch (\Exception) {
         }
@@ -296,6 +318,14 @@ class ExtraFields extends ProcessPluginBase {
     }
     $flush();
     return $html;
+  }
+
+  /**
+   * A yale.edu page's picked sections, in order, as section markers.
+   */
+  public static function sectionMarkers(string $field, int $nid): string {
+    $refs = D7Context::db()->query("SELECT {$field}_target_id FROM {field_data_{$field}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol();
+    return implode('', array_map(static fn($r) => '<p>[[spike:section:' . (int) $r . ']]</p>', $refs));
   }
 
   /**

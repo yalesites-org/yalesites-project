@@ -351,9 +351,10 @@ if ($phase === 'pre') {
   }
 
   // --- Site information.
-  $name = trim((string) $var('site_name'));
+  $d7_name = trim((string) $var('site_name'));
+  $name = HtmlToLayoutBuilder::siteName($d7_name);
   if ($name !== '') {
-    $set('system.site', 'name', $name, 'D7 site_name');
+    $set('system.site', 'name', $name, $name === $d7_name ? 'D7 site_name' : "D7 site_name \"$d7_name\": the YaleSites brand bar already says Yale University (yale.edu ruling)");
   }
   $slogan = trim((string) $var('site_slogan'));
   if ($slogan !== '') {
@@ -942,8 +943,16 @@ if ($phase === 'post') {
         $columns[] = $col;
       }
       else {
+        $social_promo = HtmlToLayoutBuilder::isSocialPromoBlock((string) $b->title, (string) $d7->query('SELECT info FROM {block_custom} WHERE bid = :d', [':d' => $b->delta])->fetchField(), (string) $b->region);
+        if ($social_promo && $xp->query('//img')->length) {
+          $out['notes'][] = "Footer block {$b->delta} (" . ($title ?: $b->region) . ') is a social account promo: its images were left out of the footer logos (the footer shows the social icons).';
+        }
         foreach ($xp->query('//img') as $img) {
           $parent = $img->parentNode;
+          if ($social_promo) {
+            $parent->nodeName === 'a' ? $parent->parentNode->removeChild($parent) : $parent->removeChild($img);
+            continue;
+          }
           $logos[] = [
             'src' => $img->getAttribute('src'),
             'alt' => $img->getAttribute('alt'),
@@ -1101,6 +1110,36 @@ if ($phase === 'post') {
         'field_media_image' => ['target_id' => $file->id(), 'alt' => (string) $logo['alt']],
       ]);
       $media->save();
+      // Michael (hub note, 2026-12-15, funding.yale.edu): a wide wordmark
+      // (2.5:1 or wider) is the footer's School Logo, the horizontal slot;
+      // the square logo slots crop it ("hips").
+      $size = @getimagesize($fs->realpath($uri) ?: $uri);
+      if (!isset($school_logo) && $size && $size[1] > 0 && $size[0] >= 2.5 * $size[1]) {
+        $school_logo = ['media' => (string) $media->id(), 'url' => $logo['url'] ? $fix_url($logo['url']) : '/'];
+        // The School Logo slot crops to 3:1; a wider wordmark (funding's is
+        // 270x28) is set on a clear 3:1 canvas so all of it shows.
+        $real = $fs->realpath($uri);
+        if ($real && $size[0] > 3 * $size[1] && ($src = @imagecreatefromstring((string) file_get_contents($real)))) {
+          $ch = (int) ceil($size[0] / 3);
+          $canvas = imagecreatetruecolor($size[0], $ch);
+          imagealphablending($canvas, FALSE);
+          imagesavealpha($canvas, TRUE);
+          imagefill($canvas, 0, 0, imagecolorallocatealpha($canvas, 0, 0, 0, 127));
+          imagealphablending($canvas, TRUE);
+          imagecopy($canvas, $src, 0, intdiv($ch - $size[1], 2), 0, 0, $size[0], $size[1]);
+          if (preg_match('/\.png$/i', $real)) {
+            imagepng($canvas, $real);
+          }
+          else {
+            imagealphablending($canvas, FALSE);
+            imagefill($canvas, 0, 0, imagecolorallocate($canvas, 255, 255, 255));
+            imagecopy($canvas, $src, 0, intdiv($ch - $size[1], 2), 0, 0, $size[0], $size[1]);
+            imagejpeg($canvas, $real, 92);
+          }
+          $out['notes'][] = 'Footer School Logo: ' . basename($uri) . " padded to 3:1 so the slot's crop keeps all of it";
+        }
+        continue;
+      }
       $logo_values[] = ['logo' => (string) $media->id(), 'logo_url' => $logo['url'] ? $fix_url($logo['url']) : ''];
     }
     if (count($logo_values) > 2) {
@@ -1108,6 +1147,10 @@ if ($phase === 'post') {
     }
     if ($logo_values) {
       $set('ys_core.footer_settings', 'content.logos', $logo_values, 'images in D7 footer blocks and homepage logos');
+    }
+    if (isset($school_logo)) {
+      $set('ys_core.footer_settings', 'content.school_logo', $school_logo['media'], 'a wide D7 footer wordmark goes in the horizontal School Logo slot (hub note 2026-12-15)');
+      $set('ys_core.footer_settings', 'content.school_logo_url', $school_logo['url'], 'the wordmark\'s link');
     }
   }
   else {
@@ -2390,17 +2433,46 @@ if ($phase === 'post') {
   $utility_storage = \Drupal::entityTypeManager()->getStorage('menu_link_content');
   if (!$utility_storage->loadByProperties(['menu_name' => 'utility-navigation'])) {
     $theme_d7 = (string) $var('theme_default');
-    $header_menus = $d7->query("SELECT delta FROM {block} WHERE theme = :t AND status = 1 AND visibility = 0 AND (pages = '' OR pages IS NULL)
-      AND (region LIKE 'header%' OR region LIKE 'topper%' OR region LIKE '%utility%') AND ((module = 'menu' AND delta <> 'main-menu') OR (module = 'system' AND delta IN ('secondary-menu')))", [':t' => $theme_d7])->fetchCol();
+    // Michael (chat, Dec 14, yale.edu): a menu_block module block in the
+    // header counts too (yale.edu's Calendars · Give · News · Directories).
+    // Its menu is in menu_block_<delta>_parent ("menu-name:0"); only
+    // top-level blocks of a menu, never the main menu.
+    $header_blocks = $d7->query("SELECT module, delta FROM {block} WHERE theme = :t AND status = 1 AND visibility = 0 AND (pages = '' OR pages IS NULL)
+      AND (region LIKE 'header%' OR region LIKE 'topper%' OR region LIKE '%utility%') AND ((module = 'menu' AND delta <> 'main-menu') OR (module = 'system' AND delta IN ('secondary-menu')) OR module = 'menu_block')
+      ORDER BY weight, bid", [':t' => $theme_d7])->fetchAll();
+    $header_menus = [];
+    foreach ($header_blocks as $hb) {
+      $menu = $hb->module === 'menu_block' ? HtmlToLayoutBuilder::menuBlockMenu((string) $var("menu_block_{$hb->delta}_parent"), (string) $var("menu_block_{$hb->delta}_level")) : (string) $hb->delta;
+      if ($menu !== NULL && $menu !== 'main-menu' && !in_array($menu, $header_menus, TRUE)) {
+        $header_menus[] = $menu;
+      }
+    }
     $main_paths = array_flip(array_map('strtolower', $d7->query("SELECT link_path FROM {menu_links} WHERE menu_name = 'main-menu' AND hidden = 0")->fetchCol()));
     $added = [];
+    $seen_titles = [];
     foreach ($header_menus as $menu) {
       $menu = $menu === 'secondary-menu' ? (string) ($var('menu_secondary_links_source') ?: 'user-menu') : $menu;
       if ($menu === 'user-menu') {
         continue;
       }
-      foreach ($d7->query('SELECT link_path, link_title FROM {menu_links} WHERE menu_name = :m AND hidden = 0 AND depth = 1 ORDER BY weight, mlid', [':m' => $menu])->fetchAll() as $i => $l) {
-        if (count($added) >= 5 || isset($main_paths[strtolower((string) $l->link_path)])) {
+      $links = $d7->query('SELECT link_path, link_title FROM {menu_links} WHERE menu_name = :m AND hidden = 0 AND depth = 1 ORDER BY weight, mlid', [':m' => $menu])->fetchAll();
+      $links = array_values(array_filter($links, static function ($l) use ($main_paths, &$seen_titles) {
+        $key = strtolower(trim((string) $l->link_title));
+        if (isset($main_paths[strtolower((string) $l->link_path)]) || isset($seen_titles[$key])) {
+          return FALSE;
+        }
+        return $seen_titles[$key] = TRUE;
+      }));
+      // A second header menu comes over whole or not at all: yale.edu's
+      // "Info for..." audience menu would otherwise lose 4 of its 5 links.
+      if ($added && count($added) + count($links) > 5) {
+        if ($links) {
+          $out['notes'][] = sprintf('Header menu "%s" (%d links) didn\'t fit the utility bar next to the first one: left out.', $menu, count($links));
+        }
+        continue;
+      }
+      foreach ($links as $i => $l) {
+        if (count($added) >= 5) {
           continue;
         }
         $path = (string) $l->link_path;

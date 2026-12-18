@@ -82,7 +82,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * Embed hosts YaleSites' ys_embed sources accept (YouTube/Vimeo go to video).
    */
   private const EMBED_HOSTS = [
-    'google.com', 'calendar.google.com', 'forms.office.com', 'forms.microsoft.com', 'qualtrics.com',
+    'google.com', 'calendar.google.com', 'forms.office.com', 'forms.microsoft.com',
+    // Overnight Dec 15 (gap-qualtrics, proposed): the editor guide says Yale
+    // no longer supports Qualtrics, so a survey is flagged, not embedded.
     'powerbi.com', 'soundcloud.com', 'jwplayer.com', 'jwplatform.com', 'instagram.com', 'twitter.com',
     'x.com', 'bsky.app', 'localist.com', 'events.yale.edu', '25live.collegenet.com', 'github.com',
   ];
@@ -320,8 +322,30 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $this->report("Embedded D7 node not carried over: [[nid:{$m[1]}]]");
       return '';
     }, $html);
+    // Overnight Dec 15 (gap-faq-accordion): question runs become accordions
+    // on pages only; a news post's Q&A is an interview.
+    BlockGaps::$faqAllowed = $bundle === 'page';
     $parts = self::splitHtml($html, $this->destDir(), (string) $row->getSourceProperty('title'));
+    BlockGaps::$faqAllowed = TRUE;
     array_map([$this, 'report'], self::splitNotes());
+    $parts = $this->expandSections($parts, (string) $row->getSourceProperty('title'));
+    // AI block picker pilot (yalesites-org/d7-migration#14; Michael, chat
+    // 2026-12-15, option A): a page's parts are written out for the picker,
+    // and a page the picker has checked picks for takes its parts instead.
+    if ($bundle === 'page' && $nid !== '') {
+      $parts = $this->aiPickerParts((int) $nid, (string) $row->getSourceProperty('title'), $parts, (bool) $sidebar);
+    }
+    // Michael (chat, 2026-12-14, yale.edu): the sections a homepage node
+    // picks by reference follow the banner (custom-site rule).
+    if ($is_front && $nid !== '' && $bundle === 'page') {
+      try {
+        array_push($parts, ...$this->homepageRefParts((int) $nid));
+        array_push($parts, ...$this->homePanelParts((int) $nid));
+      }
+      catch (\Exception $e) {
+        $this->report('Homepage sections not built: ' . mb_substr($e->getMessage(), 0, 120));
+      }
+    }
     // Board (POC round 2, konezny): the D7 news image showed on the page;
     // YaleSites posts only use the teaser image in listings, so it leads the body.
     $lead_fid = NULL;
@@ -395,7 +419,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $flat = [];
     foreach ($parts as $part) {
       if ($part['type'] === 'band') {
-        $color = $this->sectionTheme((string) $part['color']);
+        // Michael (chat, 2026-12-15): a band may name its Section Theme.
+        $color = isset($part['theme']) ? (string) $part['theme'] : $this->sectionTheme((string) $part['color']);
         foreach ($part['parts'] as $inner) {
           $flat[] = $inner + ['_theme' => $color, '_band' => TRUE];
         }
@@ -537,6 +562,59 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $this->report("Vague link text (vague-links): {$this->vagueLinks} on this page");
     }
     return $bundle === 'page' ? $this->pageSections($content_sections, $is_front, $banner) : $this->bundleSections($bundle, $content_sections, $bundle === 'profile' ? $this->profileButtons($row) : []);
+  }
+
+  /**
+   * AI block picker pilot (yalesites-org/d7-migration#14): export, then apply.
+   *
+   * Every page's parts go to public://d7_source/ai_sections.jsonl, one line
+   * a page, with a hash of the parts and whether the page is Yale-only
+   * (cas_only.json). poc/ai_picker/picker.py reads that file, asks the AI
+   * about public pages only, checks each pick against the block's fields,
+   * and writes public://d7_source/ai_picks.json: for a page with a usable
+   * pick, its full new parts list (the same part shapes blocksFor() builds,
+   * made only from this page's own parts). The picks apply only while the
+   * page's parts still hash the same; otherwise the page keeps its rules
+   * and says why. No picks file (the rules-only run): parts pass through.
+   */
+  private function aiPickerParts(int $nid, string $title, array $parts, bool $sidebar = FALSE): array {
+    static $picks = NULL, $cas = NULL, $out = NULL;
+    $fs = \Drupal::service('file_system');
+    if ($picks === NULL) {
+      $path = $fs->realpath('public://d7_source/ai_picks.json');
+      $picks = $path && is_file($path) ? (json_decode((string) file_get_contents($path), TRUE) ?: []) : [];
+      $path = $fs->realpath('public://d7_source/cas_only.json');
+      $cas = array_column(($path && is_file($path) ? json_decode((string) file_get_contents($path), TRUE) : []) ?: [], 'src');
+      $out = $fs->realpath('public://d7_source') . '/ai_sections.jsonl';
+    }
+    $hash = hash('sha256', (string) json_encode($parts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR));
+    $yale_only = in_array("node/$nid", $cas, TRUE);
+    // Parts holding objects (a loaded media entity) don't survive the trip
+    // through JSON: such a page is exported for counting but never replaced.
+    $plain = json_decode((string) json_encode($parts, JSON_PARTIAL_OUTPUT_ON_ERROR), TRUE) === $parts;
+    @file_put_contents($out, json_encode([
+      'nid' => $nid,
+      'title' => $title,
+      'hash' => $hash,
+      'cas_only' => $yale_only,
+      'plain' => $plain,
+      // A page with a sidebar puts its content beside it, where only some
+      // blocks are allowed (TWO_COLUMN_SAFE): the picker sticks to those.
+      'sidebar' => $sidebar,
+      'parts' => $parts,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR) . "\n", FILE_APPEND);
+    $pick = $picks[(string) $nid] ?? NULL;
+    if (!$pick || $yale_only || !$plain) {
+      return $parts;
+    }
+    if (($pick['hash'] ?? '') !== $hash) {
+      $this->report('AI block picks not applied: the page changed since they were made (rerun the picker)');
+      return $parts;
+    }
+    foreach ($pick['notes'] ?? [] as $note) {
+      $this->report('AI block pick: ' . $note);
+    }
+    return $pick['parts'];
   }
 
   /**
@@ -747,7 +825,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         $fields = [
           'type' => 'resource',
-          'title' => mb_substr($e['title'] !== '' ? $e['title'] : strip_tags($e['html']), 0, 250),
+          'title' => mb_substr($e['title'] !== '' ? $e['title'] : self::citationHtmlTitle($e['html']), 0, 250),
           'field_publish_date' => $e['year'] . '-01-01',
           // Round 2 (cie.research): a parse that took an abstract for the
           // venue overflowed the 255-character field and stopped the whole
@@ -786,6 +864,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     // Text before the list stays first; lines that didn't parse follow the list.
     return ($plan['intro_html'] ?? '') . $markers . ($plan['rest_html'] ?? '');
+  }
+
+  /**
+   * A citation's plain-text title from its HTML, for a Resource title.
+   *
+   * Overnight Dec 16 (odonnelllab-research-yale-edu): strip_tags() alone
+   * kept the D7 entities ("O&rsquo;Donnell", "&nbsp;"), and the plain-text
+   * title showed them as visible text. They are decoded, and runs of spaces
+   * (non-breaking ones included) read as one space, as on the D7 page.
+   */
+  public static function citationHtmlTitle(string $html): string {
+    return self::trimSpace(preg_replace('/[\s\x{00a0}]+/u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
   }
 
   /**
@@ -2143,6 +2233,677 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    *   'logos' (each src, alt, url), 'yale' (count of Yale's own logos left
    *   out) and 'html' ('' when only rules and empty paragraphs are left).
    */
+  /**
+   * The menu a D7 menu_block block shows, when it starts at the menu's top.
+   *
+   * Michael (chat, 2026-12-14, yale.edu): header links in a menu_block block
+   * are utility navigation like a plain menu block's. The block's settings
+   * live in variables: parent "menu-name:mlid" and level. Only a block that
+   * shows a menu from its first level (parent mlid 0, level 1) stands for
+   * that menu; a submenu block doesn't.
+   *
+   * @param string $parent
+   *   The unserialized menu_block_<delta>_parent variable.
+   * @param string $level
+   *   The unserialized menu_block_<delta>_level variable ('' when unset).
+   *
+   * @return string|null
+   *   The menu machine name, or NULL.
+   */
+  public static function menuBlockMenu(string $parent, string $level = ''): ?string {
+    if (!preg_match('/^([a-z0-9_\-]+):(\d+)$/', trim($parent), $m) || $m[2] !== '0') {
+      return NULL;
+    }
+    return in_array(trim($level), ['', '1'], TRUE) ? $m[1] : NULL;
+  }
+
+  /**
+   * The YaleSites site name for a D7 site name.
+   *
+   * Michael (chat, 2026-12-14, yale.edu): YaleSites' brand bar above the
+   * header already says "Yale University", so a site named just that shows
+   * it twice. The university's own site is "Yale" (its D7 header showed only
+   * the Yale wordmark).
+   */
+  public static function siteName(string $d7_name): string {
+    $name = trim(preg_replace('/\s+/u', ' ', $d7_name));
+    return preg_match('/^yale\s+university$/i', $name) ? 'Yale' : $name;
+  }
+
+  /**
+   * Whether a D7 footer block is a social account promo (its images aren't logos).
+   *
+   * Michael (chat, 2026-12-14, yale.edu): the "Yale on Instagram" footer tile
+   * (a campus photo) became a footer logo. The YaleSites footer shows the
+   * social icons, so a block whose title, description or region names a
+   * social network keeps its images out of the footer logos.
+   */
+  public static function isSocialPromoBlock(string $title, string $info = '', string $region = ''): bool {
+    $networks = 'instagram|facebook|twitter|linkedin|youtube|flickr|tiktok|pinterest|threads|bluesky|mastodon|snapchat|tumblr|vimeo';
+    $title = $title === '<none>' ? '' : $title;
+    return (bool) preg_match('/\b(' . $networks . ')\b/i', "$title $info")
+      || (bool) preg_match('/(^|_)(ig|insta|instagram|social|fb|twitter)(_|$)/i', $region);
+  }
+
+  /**
+   * Parts for the sections a D7 homepage node picks (FEATURE_REFS field).
+   *
+   * The first home_page_feature is the banner (homepageSlides); the others
+   * are reported until a rule covers them.
+   */
+  private function homepageRefParts(int $nid): array {
+    $parts = [];
+    $banner_done = FALSE;
+    foreach (D7Context::referencedSections($nid) as $s) {
+      if ($s['type'] === 'home_page_feature' && !$banner_done) {
+        $banner_done = TRUE;
+        continue;
+      }
+      if ($s['type'] === 'single_image_callout' && ($part = $this->imageCalloutPart((int) $s['nid']))) {
+        $parts[] = $part;
+        continue;
+      }
+      if ($s['type'] === 'explore_news') {
+        array_push($parts, ...$this->newsSectionParts((int) $s['nid'], (string) $s['title']));
+        continue;
+      }
+      $this->report(sprintf('Homepage section not migrated yet: "%s" (%s)', $s['title'], $s['type']));
+    }
+    array_push($parts, ...$this->exploreGridParts());
+    return $parts;
+  }
+
+  /**
+   * The Fellowships family's homepage panels as parts (homePanels()).
+   *
+   * Michael (chat, 2026-12-15, funding.yale.edu): the mission statement in a
+   * gray section with D7's button, the three icon columns in a three-column
+   * section, the path boxes as Custom Cards. Only boxes the live page shows.
+   */
+  private function homePanelParts(int $nid): array {
+    try {
+      $panels = D7Context::homePanels($nid);
+    }
+    catch (\Exception) {
+      return [];
+    }
+    if (!$panels) {
+      return [];
+    }
+    // The live page holds the theme's button and the boxes it shows.
+    try {
+      D7Context::liveBlockIds($nid);
+    }
+    catch (\Exception) {
+    }
+    $live = D7Context::homeLive(D7Context::liveHtml($nid));
+    // Michael (hub note, 2026-12-15, funding.yale.edu): D7's mission panel
+    // had a world map behind it, set in the site's own CSS. It comes over as
+    // the image of a Content Spotlight, map on the right.
+    if ($live !== NULL && ($media = $this->panelBackgroundMedia((string) D7Context::liveHtml($nid), 'front_mission'))) {
+      $live['mission_media'] = (string) $media->id();
+    }
+    return self::homePanelPlan($panels, $live, fn(string $m) => $this->report($m));
+  }
+
+  /**
+   * The background image the live D7 CSS gives #$id, as media, or NULL.
+   *
+   * The image is cropped to its picture: D7 faded a wide strip to white, and
+   * the spotlight's crop would otherwise show only the white part.
+   */
+  private function panelBackgroundMedia(string $html, string $id): ?object {
+    $host = (string) \Drupal::state()->get('ys_migrate_spike.host', '');
+    if ($html === '' || $host === '' || !preg_match_all('#<link[^>]+href="([^"]+\.css[^"]*)"#i', $html, $m)) {
+      return NULL;
+    }
+    $url = NULL;
+    foreach ($m[1] as $css) {
+      $css = html_entity_decode($css);
+      $css = str_starts_with($css, '//') ? 'https:' . $css : (str_starts_with($css, '/') ? "https://$host$css" : $css);
+      if (strtolower((string) parse_url($css, PHP_URL_HOST)) !== strtolower($host)) {
+        continue;
+      }
+      try {
+        $body = (string) \Drupal::httpClient()->get($css, ['timeout' => 20, 'headers' => ['User-Agent' => 'YaleSites D7 migration POC (read-only)']])->getBody();
+      }
+      catch (\Exception) {
+        continue;
+      }
+      if (preg_match('/#' . preg_quote($id, '/') . '\s*\{[^}]*background(?:-image)?\s*:[^;}]*url\(\s*[\'"]?([^\'")]+)/i', $body, $u)) {
+        $url = str_starts_with($u[1], '/') ? "https://$host{$u[1]}" : $u[1];
+        break;
+      }
+    }
+    if (!$url) {
+      return NULL;
+    }
+    try {
+      $bytes = (string) \Drupal::httpClient()->get($url, ['timeout' => 30, 'headers' => ['User-Agent' => 'YaleSites D7 migration POC (read-only)']])->getBody();
+    }
+    catch (\Exception) {
+      $this->report("Homepage panel background image could not be fetched: $url");
+      return NULL;
+    }
+    $img = @imagecreatefromstring($bytes);
+    if (!$img) {
+      return NULL;
+    }
+    if (!imageistruecolor($img)) {
+      imagepalettetotruecolor($img);
+    }
+    imagealphablending($img, FALSE);
+    imagesavealpha($img, TRUE);
+    $box = self::inkBox($img);
+    if ($box) {
+      $crop = imagecrop($img, ['x' => $box[0], 'y' => $box[1], 'width' => $box[2], 'height' => $box[3]]);
+      if ($crop) {
+        imagealphablending($crop, FALSE);
+        imagesavealpha($crop, TRUE);
+        ob_start();
+        imagepng($crop);
+        $bytes = (string) ob_get_clean();
+      }
+    }
+    $name = preg_replace('/\.[a-z0-9]+$/i', '', basename((string) parse_url($url, PHP_URL_PATH))) . '.png';
+    $staged = 'public://d7_source/inline/' . $name;
+    $dir = dirname($staged);
+    \Drupal::service('file_system')->prepareDirectory($dir, FileSystemInterface::CREATE_DIRECTORY);
+    file_put_contents($staged, $bytes);
+    $this->report("Homepage panel background image (from the D7 site's CSS) became the spotlight image, cropped to its picture: " . basename($url));
+    return $this->mediaForSrc('/sites/default/files/inline/' . $name, '');
+  }
+
+  /**
+   * The x, y, width, height of an image's non-white part, or NULL.
+   */
+  public static function inkBox(\GdImage $img): ?array {
+    $w = imagesx($img);
+    $h = imagesy($img);
+    [$x0, $y0, $x1, $y1] = [$w, $h, -1, -1];
+    for ($y = 0; $y < $h; $y += 2) {
+      for ($x = 0; $x < $w; $x += 2) {
+        $c = imagecolorsforindex($img, imagecolorat($img, $x, $y));
+        // Seen over white: D7's map is a faint, half-transparent picture.
+        $clear = $c['alpha'] / 127;
+        if (min($c['red'], $c['green'], $c['blue']) * (1 - $clear) + 255 * $clear < 250) {
+          $x0 = min($x0, $x);
+          $y0 = min($y0, $y);
+          $x1 = max($x1, $x);
+          $y1 = max($y1, $y);
+        }
+      }
+    }
+    if ($x1 < 0 || ($x1 - $x0) < 40) {
+      return NULL;
+    }
+    return [$x0, $y0, $x1 - $x0 + 1, $y1 - $y0 + 1];
+  }
+
+  /**
+   * Parts for homePanels() output; $live is homeLive() or NULL.
+   */
+  public static function homePanelPlan(array $panels, ?array $live, ?callable $report = NULL): array {
+    $report ??= static function (string $m): void {};
+    $plain = static fn(string $s): string => self::trimSpace(html_entity_decode(strip_tags($s), ENT_QUOTES | ENT_HTML5));
+    $parts = [];
+    $title = $plain((string) $panels['mission']['title']);
+    $body = trim((string) $panels['mission']['body']);
+    if ($title !== '' || $body !== '') {
+      $html = ($title !== '' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . $body;
+      $inner = [['type' => 'text', 'html' => $html]];
+      if (!empty($live['mission_media'])) {
+        // Hub note (2026-12-15): the D7 map behind the mission sits on the
+        // right of a Content Spotlight inside the gray section.
+        $inner = [[
+          'type' => 'spotlight',
+          'position' => 'right',
+          'heading' => $title,
+          'html' => $body,
+          'links' => !empty($live['button']) ? [['href' => $live['button']['href'], 'title' => $live['button']['title']]] : [],
+          'media_id' => $live['mission_media'],
+          'src' => '',
+          'alt' => '',
+        ]];
+        $report('Homepage mission became a Content Spotlight with the D7 map image on the right');
+      }
+      elseif (!empty($live['button'])) {
+        $inner[] = ['type' => 'button', 'href' => $live['button']['href'], 'title' => $live['button']['title']];
+      }
+      elseif ($live === NULL) {
+        $report('Homepage mission button not carried over: the live D7 page could not be read');
+      }
+      // D7 draws the mission on a light gray panel.
+      // Section Theme "two" is the theme's Gray 100 (SECTION_THEME_SLOTS).
+      $parts[] = ['type' => 'band', 'color' => '#f2f2f2', 'theme' => 'two', 'parts' => $inner];
+      $report('Homepage mission statement became a gray section' . (!empty($live['button']) ? ' with its button ("' . $live['button']['title'] . '")' : ''));
+    }
+    $cells = [];
+    foreach ($panels['columns'] as $c) {
+      $html = '';
+      if ($plain($c['title']) !== '') {
+        $html .= '<h3>' . htmlspecialchars($plain($c['title']), ENT_NOQUOTES) . '</h3>';
+      }
+      if ($plain($c['subtitle']) !== '') {
+        $html .= '<p><em>' . htmlspecialchars($plain($c['subtitle']), ENT_NOQUOTES) . '</em></p>';
+      }
+      if ($plain($c['text']) !== '') {
+        $html .= '<p>' . htmlspecialchars($plain($c['text']), ENT_NOQUOTES) . '</p>';
+      }
+      $href = preg_replace('#^https?://[^/]+(?=/)#i', '', trim((string) $c['link']));
+      if ($href !== '') {
+        $html .= '<p><a href="' . htmlspecialchars($href, ENT_QUOTES) . '">Learn More</a></p>';
+      }
+      $cells[] = [['type' => 'text', 'html' => $html]];
+    }
+    if (count($cells) >= 2) {
+      $parts[] = ['type' => 'columns', 'cells' => $cells];
+      $report(sprintf('Homepage icon columns became a %d-column section (their icons were left out)', count($cells)));
+    }
+    elseif ($cells) {
+      $parts[] = $cells[0][0];
+    }
+    $cards = $panels['cards'];
+    if ($live !== NULL) {
+      $cards = array_slice($cards, 0, (int) $live['cards']);
+    }
+    if ($cards) {
+      $parts[] = ['type' => 'cards', 'cards' => array_map(static fn($c) => [
+        'heading' => $plain((string) $c['title']),
+        'text' => $plain((string) $c['teaser']),
+        'href' => (string) $c['alias'],
+        'title' => 'Learn more',
+        'fid' => (string) $c['fid'],
+      ] + (!empty($c['src']) ? ['img' => ['src' => (string) $c['src'], 'alt' => '']] : []), $cards)];
+      $report(sprintf('Homepage path boxes became Custom Cards (%d)', count($cards)));
+    }
+    return $parts;
+  }
+
+  /**
+   * The yale.edu homepage photo callout as a Content Spotlight part.
+   *
+   * Michael (chat, 2026-12-14, yale.edu "Making a difference for America"):
+   * label, heading, sentence and button beside a photo become a Content
+   * Spotlight, photo on the right, the label as its overline.
+   */
+  private function exploreGridParts(): array {
+    $tiles = D7Context::exploreTiles(9);
+    if (!$tiles) {
+      return [];
+    }
+    $items = [];
+    foreach ($tiles as $t) {
+      $href = preg_replace('#^https?://(www\.)?yale\.edu(?=/|$)#i', '', trim((string) $t['href'])) ?: '/';
+      $items[] = [
+        'heading' => trim(html_entity_decode((string) $t['title'], ENT_QUOTES | ENT_HTML5)),
+        'text' => self::trimSpace(html_entity_decode(strip_tags((string) $t['text']), ENT_QUOTES | ENT_HTML5)),
+        'href' => $href,
+        'title' => self::trimSpace((string) $t['link_text']) ?: 'Learn more',
+        'fid' => (string) $t['fid'],
+      ];
+    }
+    $this->report(sprintf('Homepage "closer look" grid: D7 drew 9 tiles at random from its explore items; the Tiles block holds a fixed 9, the newest of each topic in turn (%s). The topic filter, shuffle and the tiles\' small labels were left out.', implode(', ', array_map(static fn($t) => $t['title'], $tiles))));
+    return [
+      // The grid's heading lives in the D7 theme, not in content.
+      ['type' => 'text', 'html' => '<p><strong>The parts that make Yale whole</strong></p><h2>A closer look for the curious</h2>'],
+      ['type' => 'tiles', 'tiles' => $items],
+    ];
+  }
+
+  /**
+   * Top-level section parts swapped for the parts they build.
+   *
+   * Michael (chat, 2026-12-14, yale.edu Leadership & Organization: "people
+   * should be profiles", the core people-list rule): a run of sections that
+   * are people (sectionProfile()) is a Profile list of their Profiles. Each
+   * joins an affiliation term named for the heading above the run, and the
+   * list filters on it, one list per group like a people list page.
+   */
+  private function expandSections(array $parts, string $page_title = ''): array {
+    $out = [];
+    $heading = '';
+    $run = [];
+    $listed = [];
+    $flush = function () use (&$out, &$run, &$heading, &$listed, $page_title): void {
+      if (!$run) {
+        return;
+      }
+      // One group per heading on this page: the page's title keeps two pages'
+      // "University Cabinet" (or two unheaded lists) from sharing a term.
+      $page = trim(html_entity_decode(strip_tags($page_title), ENT_QUOTES | ENT_HTML5));
+      $group = $heading !== '' ? ($page !== '' ? "$page: $heading" : $heading) : ($page !== '' ? $page : 'People');
+      $tid = $this->term('affiliation', mb_substr($group, 0, 255));
+      $nodes = $this->entityTypeManager->getStorage('node');
+      $photos = 0;
+      foreach ($nodes->loadMultiple($run) as $profile) {
+        $have = array_column($profile->get('field_affiliation')->getValue(), 'target_id');
+        if (!in_array($tid, $have)) {
+          $profile->get('field_affiliation')->appendItem(['target_id' => $tid]);
+          $profile->save();
+        }
+        $photos += $profile->hasField('field_media') && !$profile->get('field_media')->isEmpty() ? 1 : 0;
+      }
+      $mode = $photos * 2 >= count($run) ? 'card' : 'list_item';
+      // The list filters on the group, so a later run under the same heading
+      // (after a non-person entry) is already in it: no second list.
+      if (isset($listed[$tid])) {
+        $this->report(sprintf('yale.edu people sections under "%s": %d more joined the same Profile list', $group, count($run)));
+        $run = [];
+        return;
+      }
+      $listed[$tid] = TRUE;
+      $out[] = ['type' => 'list', 'bundle' => 'profiles', 'heading' => '', 'filter' => $tid . ':' . $mode, 'delta' => '', 'limit' => 0, 'more' => NULL];
+      $this->report(sprintf('yale.edu people sections under "%s": %d linked to their Profiles, shown as a Profile list (affiliation "%s")', $group, count($run), $group));
+      $run = [];
+    };
+    $note_heading = static function (array $p) use (&$heading): void {
+      if (($p['type'] ?? '') === 'text' && preg_match_all('#<h[23][^>]*>(.*?)</h[23]>#is', (string) $p['html'], $m)) {
+        $heading = trim(html_entity_decode(strip_tags(end($m[1])), ENT_QUOTES | ENT_HTML5));
+      }
+    };
+    foreach ($parts as $p) {
+      if (($p['type'] ?? '') === 'section' && ($pid = $this->sectionProfile((int) $p['nid']))) {
+        $run[] = $pid;
+        continue;
+      }
+      $flush();
+      if (($p['type'] ?? '') === 'section') {
+        foreach ($this->sectionParts((int) $p['nid']) as $q) {
+          $note_heading($q);
+          $out[] = $q;
+        }
+        continue;
+      }
+      $note_heading($p);
+      $out[] = $p;
+    }
+    $flush();
+    return $out;
+  }
+
+  /**
+   * The YaleSites Profile id a yale.edu people section stands for, or NULL.
+   *
+   * A related links section whose "View Biography" link is a D7 person
+   * page (core rule: D7 person pages are Profiles), or a person node picked
+   * directly. Its other links (an office) are left out, logged.
+   */
+  private function sectionProfile(int $d7_nid): ?int {
+    try {
+      $person = D7Context::sectionPerson($d7_nid);
+      if ($person === NULL) {
+        return NULL;
+      }
+      $pid = $person['person'] ? \Drupal::database()->query('SELECT destid1 FROM {migrate_map_spike_person_nodes} WHERE sourceid1 = :n', [':n' => $person['person']])->fetchField() : NULL;
+      if (!$pid) {
+        // Their biography lives elsewhere (a school's site): a Profile that
+        // links out to it, the core people-list rule for a list entry.
+        $e = ['name' => $person['title'], 'title' => $person['position'], 'link' => $person['bio_link']];
+        $profile = $this->existingProfile($e);
+        if (!$profile) {
+          $fields = self::personFields($e) + ['type' => 'profile', 'status' => 1, 'moderation_state' => 'published', 'uid' => 1];
+          if ($person['fid'] !== '' && ($media_id = $this->migratedMediaId($person['fid']))) {
+            $fields['field_media'] = ['target_id' => $media_id];
+          }
+          $profile = $this->entityTypeManager->getStorage('node')->create($fields);
+          $profile->set('layout_builder__layout', $this->bundleSections('profile', []));
+          $profile->save();
+          $this->report(sprintf('yale.edu people section "%s": new Profile, linking out to their biography', $person['title']));
+        }
+        $pid = $profile->id();
+      }
+    }
+    catch (\Exception $e) {
+      $this->report("yale.edu people section $d7_nid not linked to a Profile: " . mb_substr($e->getMessage(), 0, 100));
+      return NULL;
+    }
+    if (!$pid) {
+      return NULL;
+    }
+    foreach ($person['other_links'] as $l) {
+      $this->report(sprintf('yale.edu people section "%s": link "%s" left out (the Profile holds the person)', $person['title'], $l));
+    }
+    return (int) $pid;
+  }
+
+  /**
+   * A yale.edu section node as YaleSites parts.
+   *
+   * Michael (chat, 2026-12-14, yale.edu): custom-site rule.
+   * - related links (wide, compact, full, sidebar): Quick Links (heading,
+   *   text, links, image). One whose "View Biography" link is a D7 person
+   *   page is that person's Profile instead (expandSections()). A body with its own layout (stat columns, tables,
+   *   images) goes through the body rules instead, then the links.
+   * - yale_facts: Facts (heading, text plus footnote, number and label per
+   *   fact, background image), then its link as a button.
+   * - bold_visual_callout: Callout over the image (heading, text, link).
+   * - text_callout: Callout; its heading is the body's first heading.
+   * - callout_pair: Custom Cards (live, its pairs are image-on-top cards).
+   * - card_pair: Tiles (live, its pairs are text over the image); the small
+   *   label over each title is left out.
+   * - announcement: Callout (its label is the heading, its title the text).
+   * - accordion: Accordion.
+   * - text_region and anything else: the body through the body rules.
+   * Titles show as headings only where the theme printed them
+   * (D7Context::SECTION_TITLED).
+   */
+  private function sectionParts(int $d7_nid): array {
+    try {
+      $s = D7Context::sectionComponent($d7_nid);
+    }
+    catch (\Exception $e) {
+      $this->report("yale.edu section $d7_nid not read: " . mb_substr($e->getMessage(), 0, 100));
+      return [];
+    }
+    if (!$s) {
+      return [];
+    }
+    $own = static fn(string $href): string => preg_replace('#^https?://(www\.)?yale\.edu(?=/|$)#i', '', trim($href)) ?: '/';
+    $title = trim(html_entity_decode($s['title'], ENT_QUOTES | ENT_HTML5));
+    $heading = in_array($s['type'], D7Context::SECTION_TITLED, TRUE) ? $title : '';
+    $body = trim($s['body']);
+    if ($body !== '' && !preg_match('/^\s*</', $body)) {
+      $body = '<p>' . $body . '</p>';
+    }
+    $media = $s['image'] ? $this->migratedMediaId($s['image']['fid']) : NULL;
+    $links = array_map(static fn($l) => ['href' => $own($l['href']), 'title' => $l['title'] ?: 'Learn more'], $s['links']);
+    if ($s['link']) {
+      $links[] = ['href' => $own($s['link']['href']), 'title' => $s['link']['title'] ?: 'Learn more'];
+    }
+    $heading_part = $heading !== '' ? [['type' => 'text', 'html' => '<h2>' . htmlspecialchars($heading, ENT_NOQUOTES) . '</h2>']] : [];
+    $body_parts = fn(): array => $body !== '' ? self::splitHtml($body, $this->destDir()) : [];
+    $laid_out = (bool) preg_match('/<(table|img|iframe)\b|class="div\d?ColTable/i', $body);
+    $note = fn(string $what) => $this->report(sprintf('yale.edu section "%s" (%s) became %s', $title, $s['type'], $what));
+
+    switch ($s['type']) {
+      case 'related_links':
+      case 'related_links_wide':
+      case 'related_links_compact':
+      case 'related_links_sidebar':
+        if ($laid_out || (!$links && !$media)) {
+          $note('its body, through the body rules' . ($links ? ', then a Quick Links of its links' : ''));
+          return array_merge($heading_part, $body_parts(), $links ? [['type' => 'quick_links', 'heading' => '', 'html' => '', 'links' => $links, 'media_id' => NULL]] : []);
+        }
+        $note('a Quick Links block');
+        return [['type' => 'quick_links', 'heading' => $heading, 'html' => $body, 'links' => $links, 'media_id' => $media]];
+
+      case 'yale_facts':
+        $facts = array_values(array_filter($s['items'], static fn($i) => $i['number'] !== '' || $i['label'] !== ''));
+        $text = $body . ($s['footnote'] !== '' ? '<p><small>' . strip_tags($s['footnote'], '<em><strong><a>') . '</small></p>' : '');
+        $note('a Facts block (' . count($facts) . ' facts)');
+        $parts = [[
+          'type' => 'facts',
+          'heading' => $heading,
+          'html' => $text,
+          'items' => array_map(static fn($i) => ['number' => strip_tags($i['number']), 'label' => strip_tags($i['label'])], $facts),
+          'media_id' => $media,
+        ]];
+        foreach ($links as $l) {
+          $parts[] = ['type' => 'button', 'href' => $l['href'], 'title' => $l['title']];
+        }
+        return $parts;
+
+      case 'bold_visual_callout':
+      case 'text_callout':
+        $item_heading = $heading;
+        if ($s['type'] === 'text_callout' && preg_match('#<h[2-4][^>]*>(.*?)</h[2-4]>#is', $body, $hm)) {
+          $item_heading = trim(html_entity_decode(strip_tags($hm[1]), ENT_QUOTES | ENT_HTML5));
+          $body = str_replace($hm[0], '', $body);
+        }
+        $first = $links[0] ?? ['href' => '', 'title' => ''];
+        $note('a Callout' . ($media ? ' over its image' : ''));
+        if (count($links) > 1) {
+          $this->report(sprintf('yale.edu section "%s": a Callout holds one link; %d more left out', $title, count($links) - 1));
+        }
+        return [[
+          'type' => 'callout',
+          'items' => [['heading' => $item_heading, 'html' => $body, 'href' => $first['href'], 'title' => $first['title']]],
+          'media_id' => $s['type'] === 'bold_visual_callout' ? $media : NULL,
+        ]];
+
+      case 'callout_pair':
+        $note('Custom Cards (' . count($s['items']) . ')');
+        return [[
+          'type' => 'cards',
+          'cards' => array_map(static fn($i) => [
+            'heading' => html_entity_decode(strip_tags($i['title']), ENT_QUOTES | ENT_HTML5),
+            'text' => self::trimSpace(html_entity_decode(strip_tags($i['text']), ENT_QUOTES | ENT_HTML5)),
+            'href' => $own($i['href']),
+            'title' => 'Learn more',
+            'fid' => (string) $i['fid'],
+          ], $s['items']),
+        ]];
+
+      case 'card_pair':
+        $note('Tiles (' . count($s['items']) . ')' . (array_filter(array_column($s['items'], 'context')) ? '; the small label over each title was left out' : ''));
+        return [[
+          'type' => 'tiles',
+          'tiles' => array_map(static fn($i) => [
+            'heading' => html_entity_decode(strip_tags($i['title']), ENT_QUOTES | ENT_HTML5),
+            'text' => self::trimSpace(html_entity_decode(strip_tags($i['text']), ENT_QUOTES | ENT_HTML5)),
+            'href' => $own($i['href']),
+            'title' => 'Learn more',
+            'fid' => (string) $i['fid'],
+          ], $s['items']),
+        ]];
+
+      case 'announcement':
+        $first = $links[0] ?? ['href' => '', 'title' => ''];
+        $label = trim(html_entity_decode(strip_tags((string) D7Context::db()->query("SELECT field_context_value FROM {field_data_field_context} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => $d7_nid])->fetchField()), ENT_QUOTES | ENT_HTML5));
+        $note('a Callout');
+        return [[
+          'type' => 'callout',
+          'items' => [['heading' => $label, 'html' => '<p>' . htmlspecialchars($title, ENT_NOQUOTES) . '</p>' . $body, 'href' => $first['href'], 'title' => $first['title']]],
+          'media_id' => NULL,
+        ]];
+
+      case 'accordion':
+        $note('an Accordion (' . count($s['items']) . ' panes)');
+        return array_merge($body_parts(), [[
+          'type' => 'accordion',
+          'items' => array_map(static fn($i) => ['heading' => html_entity_decode(strip_tags($i['title']), ENT_QUOTES | ENT_HTML5), 'html' => $i['text']], $s['items']),
+        ]]);
+
+      case 'text_region':
+        return $body_parts();
+    }
+    $this->report(sprintf('yale.edu section "%s" (%s) has no rule yet: its title and body came over as text', $title, $s['type']));
+    return array_merge([['type' => 'text', 'html' => '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>']], $body_parts());
+  }
+
+  private function imageCalloutPart(int $d7_nid): ?array {
+    $c = D7Context::imageCallout($d7_nid);
+    $media_id = $c ? $this->migratedMediaId((string) $c['fid']) : NULL;
+    if (!$c || !$media_id) {
+      return NULL;
+    }
+    $html = trim($c['text']);
+    if ($html !== '' && !preg_match('/^\s*</', $html)) {
+      $html = '<p>' . $html . '</p>';
+    }
+    // Links to the site's own pages stay on the new site.
+    $links = array_map(static function ($l) {
+      $l['href'] = preg_replace('#^https?://(www\.)?yale\.edu(?=/|$)#i', '', $l['href']) ?: '/';
+      return $l;
+    }, $c['links']);
+    return [
+      'type' => 'spotlight',
+      // yale.edu draws the photo on the right, the words in a box on the left.
+      'position' => 'right',
+      'heading' => $c['title'],
+      'overline' => $c['label'],
+      'html' => $html,
+      'links' => $links,
+      'media_id' => $media_id,
+      'src' => '',
+      'alt' => (string) $c['alt'],
+    ];
+  }
+
+  /**
+   * The yale.edu Yale News section: posts that link out, in a 50/50.
+   *
+   * Michael (chat, 2026-12-14, yale.edu): each story is a Post whose
+   * external source is the story, in a "Yale News" post category. The
+   * section is the D7 heading, then a 50/50: a post card of the lead story
+   * on the left, a post list of the next four on the right (skipping the
+   * lead), and a "More from Yale News" button. D7's topic dropdown is
+   * left out (logged). Posts sort newest first with ties broken newest
+   * node first, so the lead story is created last to stay on top.
+   */
+  private function newsSectionParts(int $d7_nid, string $heading): array {
+    $stories = D7Context::newsStories($d7_nid);
+    if (!$stories) {
+      $this->report("Homepage news section \"$heading\" has no stories: left out");
+      return [];
+    }
+    $tid = $this->term('post_category', 'Yale News');
+    $made = 0;
+    foreach (array_reverse($stories) as $story) {
+      $fields = [
+        'type' => 'post',
+        'title' => mb_substr($story['title'] !== '' ? $story['title'] : $story['url'], 0, 250),
+        'field_publish_date' => $story['date'],
+        'field_external_source' => ['uri' => $story['url']],
+        'field_category' => [['target_id' => $tid]],
+        'status' => 1,
+        'moderation_state' => 'published',
+        'uid' => 1,
+      ];
+      if (!empty($story['fid']) && ($media_id = $this->migratedMediaId((string) $story['fid']))) {
+        $fields['field_teaser_media'] = ['target_id' => $media_id];
+      }
+      try {
+        $node = $this->entityTypeManager->getStorage('node')->create($fields);
+        $node->set('layout_builder__layout', $this->bundleSections('post', []));
+        $node->save();
+        $made++;
+      }
+      catch (\Throwable $t) {
+        $this->report('Yale News story not saved as a post (' . mb_substr($t->getMessage(), 0, 80) . '): ' . $story['title']);
+      }
+    }
+    $this->report(sprintf('Homepage news section "%s": %d stories became posts that link out (post category "Yale News"), shown as a 50/50 (lead card, then a list of the rest). The "Explore more news" topic dropdown was left out.', $heading, $made));
+    $rest = count($stories) - 1;
+    $right = $rest > 0 ? [[
+      // A 50/50 column takes the card or condensed post block, not the list
+      // (first build, Dec 14: the list moved out under the section).
+      'type' => 'list', 'bundle' => 'post_list', 'heading' => '', 'filter' => (string) $tid, 'slot' => 'condensed', 'delta' => '',
+      'limit' => $rest, 'offset' => 1,
+      'more' => ['href' => 'https://news.yale.edu/', 'text' => 'More from Yale News'],
+    ],
+    ] : [];
+    return [
+      ['type' => 'text', 'html' => '<h2>' . htmlspecialchars($heading, ENT_NOQUOTES) . '</h2>'],
+      ['type' => 'columns', 'cells' => [
+        [['type' => 'list', 'bundle' => 'post_list', 'heading' => '', 'filter' => (string) $tid, 'delta' => '', 'limit' => 1, 'more' => NULL]],
+        $right,
+      ],
+      ],
+    ];
+  }
+
   public static function footerLogos(string $html, string $own_host = '', ?callable $measure = NULL): array {
     $none = ['logos' => [], 'yale' => 0, 'html' => $html];
     if (!preg_match('/<img\b/i', $html)) {
@@ -3182,6 +3943,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $this->report(sprintf('D7 views accordion of a custom type came over as an Accordion (%d items): %s', count($acc['items']), $title ?: $b->delta));
           continue;
         }
+        // Michael (chat, 2026-12-15, funding.yale.edu): the Fellowships
+        // family's path boxes are Custom Cards (homePanelParts()).
+        if (str_starts_with((string) $b->delta, 'front_page-') && D7Context::homePanels($nid) !== NULL) {
+          continue;
+        }
         $items = D7Context::liveBlockMedia($nid, $css);
         if ($items['videos'] || $items['images']) {
           $title = trim((string) $b->title);
@@ -3915,6 +4681,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         // keeps the photo clear and puts the words in a box.
         if ($plan['type'] === 'grand_hero') {
           $fields['field_style_position'] = 'contained';
+          // Michael (hub note, 2026-12-15, funding.yale.edu: "shorter
+          // banner"): a D7 slider image is a wide banner crop, so its Grand
+          // Hero is Short, like the always-Short Image Banner (2026-12-02).
+          $fields['field_style_variation'] = 'reduced';
+        }
+        // yale.edu (Dec 14): a feature's small label above its heading
+        // ("SHARK TALES") has no place on the banner.
+        $label = self::trimSpace(strip_tags((string) ($slide['label'] ?? '')));
+        if ($label !== '') {
+          $this->report("Homepage feature label \"$label\" not carried over: the banner has no label above its heading");
         }
         $this->report(sprintf('Homepage slide with its own text became %s (homepage-slide-text ruling): %s', $plan['type'] === 'cta_banner' ? 'an Action Banner' : 'a Grand Hero', $plan['reason']));
         return $this->block($plan['type'], $plan['type'] === 'cta_banner' ? 'Action Banner' : 'Grand Hero', $fields);
@@ -3987,7 +4763,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $out['reason'] = 'a wide text strip';
       return $out;
     }
-    $action = $link !== '' && $link_text !== '' && preg_match(self::ACTION_LINK, $link_text);
+    // Michael (chat, 2026-12-15, funding.yale.edu): a slide whose image is the
+    // point (the Fellowships family's scholar banners) is a Grand Hero even
+    // with a "Learn more" link.
+    $action = empty($slide['image_leads']) && $link !== '' && $link_text !== '' && preg_match(self::ACTION_LINK, $link_text);
     if ($action && $title !== '' && $words($title) <= 10 && $words($text) <= 30) {
       return [
         'type' => 'cta_banner',
@@ -4231,6 +5010,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         'wrapped' => ['type' => 'flat_wrapped'] + $part,
         'gallery' => ['type' => 'flat_gallery'] + $part,
         'accordion' => ['type' => 'flat_accordion'] + $part,
+        'quote_callout' => ['type' => 'flat_quote_callout'] + $part,
+        'audio' => ['type' => 'flat_audio'] + $part,
         default => $part,
       };
       $type = $part['type'];
@@ -4300,9 +5081,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
 
       case 'spotlight':
         // Michael (chat 2026-12-03): image beside text with a link.
-        if ($media = $this->mediaForSrc($part['src'], $part['alt'])) {
+        // yale.edu homepage (Dec 14): a callout part brings its media id and
+        // its label, which is the spotlight's overline.
+        $spot_media = !empty($part['media_id']) ? (string) $part['media_id'] : (($m = $this->mediaForSrc($part['src'], $part['alt'])) ? (string) $m->id() : NULL);
+        if ($spot_media) {
           $fields = [
-            'field_media' => ['target_id' => $media->id()],
+            'field_media' => ['target_id' => $spot_media],
             'field_heading' => $part['heading'],
             'field_style_position' => $part['position'] === 'right' ? 'image-right' : 'image-left',
           ];
@@ -4312,8 +5096,22 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           foreach (array_values($part['links']) as $i => $l) {
             $fields[$i ? 'field_link_two' : 'field_link'] = [['uri' => self::linkUri($l['href']), 'title' => $l['title']]];
           }
-          $blocks[] = $this->block('content_spotlight', 'Content Spotlight', $fields);
-          $this->report('D7 image beside text with a link became a Content Spotlight: ' . $part['heading']);
+          if (!empty($part['overline'])) {
+            $fields['field_overline'] = $part['overline'];
+          }
+          // Overnight Dec 15 (gap-spotlight-portrait, proposed): a clearly tall
+          // image (a headshot) uses Spotlight - Portrait, so it isn't
+          // cropped into a landscape frame.
+          $spot_entity = $this->entityTypeManager->getStorage('media')->load($spot_media);
+          $spot_img = $spot_entity && $spot_entity->hasField('field_media_image') ? $spot_entity->get('field_media_image') : NULL;
+          if ($spot_img && BlockGaps::portrait((int) $spot_img->width, (int) $spot_img->height)) {
+            $blocks[] = $this->block('content_spotlight_portrait', 'Content Spotlight Portrait', $fields);
+            $this->report('D7 tall image beside text with a link became a Spotlight - Portrait (gap-spotlight-portrait, proposed): ' . $part['heading']);
+          }
+          else {
+            $blocks[] = $this->block('content_spotlight', 'Content Spotlight', $fields);
+            $this->report('D7 image beside text with a link became a Content Spotlight: ' . $part['heading']);
+          }
         }
         else {
           $this->report("Content Spotlight image not found among migrated media: {$part['src']}");
@@ -4357,6 +5155,80 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         break;
 
+      case 'tiles':
+        // yale.edu homepage grid (Michael, chat 2026-12-14).
+        $items = [];
+        foreach ($part['tiles'] as $t) {
+          $fields = [
+            'field_heading' => ['value' => self::plainHeading($t['heading']), 'format' => 'heading_html'],
+            'field_text' => ['value' => $t['text'] !== '' ? '<p>' . htmlspecialchars($t['text'], ENT_NOQUOTES) . '</p>' : '', 'format' => 'heading_html'],
+            'field_link' => ['uri' => self::linkUri($t['href']), 'title' => $t['title']],
+          ];
+          if ($t['fid'] !== '' && ($media_id = $this->migratedMediaId($t['fid']))) {
+            $fields['field_media'] = ['target_id' => $media_id];
+          }
+          $items[] = $this->paragraph('tile', $fields);
+        }
+        $blocks[] = $this->block('tiles', 'Tiles', ['field_tiles' => $items]);
+        break;
+
+      case 'section':
+        // A section left inside columns: build it where it sits.
+        foreach ($this->sectionParts((int) $part['nid']) as $p) {
+          array_push($blocks, ...$this->blocksFor($p, $in_columns));
+        }
+        break;
+
+      case 'quick_links':
+        $fields = [
+          'field_heading' => ['value' => self::plainHeading($part['heading']), 'format' => 'heading_html'],
+          'field_links' => array_map(static fn($l) => ['uri' => self::linkUri($l['href']), 'title' => $l['title']], $part['links']),
+        ];
+        if ($part['html'] !== '') {
+          $fields['field_text'] = ['value' => $part['html'], 'format' => 'basic_html'];
+        }
+        if (!empty($part['media_id'])) {
+          $fields['field_media'] = ['target_id' => $part['media_id']];
+        }
+        $blocks[] = $this->block('quick_links', 'Quick Links', $fields);
+        break;
+
+      case 'facts':
+        $items = [];
+        foreach ($part['items'] as $f) {
+          $items[] = $this->paragraph('facts_item', [
+            'field_heading' => ['value' => htmlspecialchars($f['number'], ENT_NOQUOTES), 'format' => 'heading_html'],
+            'field_text' => ['value' => '<p>' . htmlspecialchars($f['label'], ENT_NOQUOTES) . '</p>', 'format' => 'heading_html'],
+          ]);
+        }
+        $fields = [
+          'field_heading' => ['value' => self::plainHeading($part['heading']), 'format' => 'heading_html'],
+          'field_facts_items' => $items,
+        ];
+        if ($part['html'] !== '') {
+          $fields['field_text'] = ['value' => $part['html'], 'format' => 'basic_html'];
+        }
+        if (!empty($part['media_id'])) {
+          $fields['field_media'] = ['target_id' => $part['media_id']];
+        }
+        $blocks[] = $this->block('facts', 'Facts', $fields);
+        break;
+
+      case 'callout':
+        $items = [];
+        foreach ($part['items'] as $c) {
+          $items[] = $this->paragraph('callout_item', [
+            'field_heading' => ['value' => self::plainHeading($c['heading']), 'format' => 'heading_html'],
+            'field_text' => ['value' => $c['html'], 'format' => 'basic_html'],
+          ] + ($c['href'] !== '' ? ['field_link' => ['uri' => self::linkUri($c['href']), 'title' => $c['title'] ?: 'Learn more']] : []));
+        }
+        $fields = ['field_callout' => $items];
+        if (!empty($part['media_id'])) {
+          $fields['field_overlay_background_image'] = ['target_id' => $part['media_id']];
+        }
+        $blocks[] = $this->block('callout', 'Callout', $fields);
+        break;
+
       case 'cards':
         $items = [];
         foreach ($part['cards'] as $c) {
@@ -4364,7 +5236,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             'field_heading' => ['value' => self::plainHeading($c['heading']), 'format' => 'heading_html'],
             'field_text' => ['value' => $c['text'] !== '' ? '<p>' . htmlspecialchars($c['text'], ENT_NOQUOTES) . '</p>' : '', 'format' => 'heading_html'],
             'field_link' => ['uri' => self::linkUri($c['href']), 'title' => $c['title']],
-          ] + (!empty($c['img']) && ($media = $this->mediaForSrc($c['img']['src'], $c['img']['alt'])) ? ['field_image' => ['target_id' => $media->id()]] : []));
+          ] + (!empty($c['fid']) && ($fid_media = $this->migratedMediaId((string) $c['fid'])) ? ['field_image' => ['target_id' => $fid_media]] : [])
+            + (!empty($c['img']) && ($media = $this->mediaForSrc($c['img']['src'], $c['img']['alt'])) ? ['field_image' => ['target_id' => $media->id()]] : []));
         }
         $blocks[] = $this->block('custom_cards', 'Custom Cards', ['field_cards' => $items]);
         break;
@@ -4437,10 +5310,14 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         // Section rules board (Michael, 2026-12-03, lists): in a column or a
         // sidebar, the card or condensed list block (the View block only fits
         // a one-column section).
-        $slot = $this->listSlot !== '' ? $this->listSlot : ($in_columns ? 'card' : '');
+        $slot = $this->listSlot !== '' ? $this->listSlot : (!empty($part['slot']) ? (string) $part['slot'] : ($in_columns ? 'card' : ''));
         // Ruling 5 (Michael, Dec 6): "Posts - List listing block", D7's count.
         if ($mode === 'list' && $this->listSlot === '' && ($list_bundle = self::columnListBundle((string) $part['bundle'], 'list_item'))) {
-          $blocks[] = $this->block($list_bundle, ucfirst(str_replace('_', ' ', $list_bundle)), ['field_view_params' => ['params' => self::viewParams($part['bundle'], $tid, 'list_item', $period, (int) ($part['limit'] ?? 0))]] + $heading);
+          $list_params = self::viewParams($part['bundle'], $tid, 'list_item', $period, (int) ($part['limit'] ?? 0));
+          if (!empty($part['offset'])) {
+            $list_params = json_encode(['offset' => (int) $part['offset']] + json_decode($list_params, TRUE));
+          }
+          $blocks[] = $this->block($list_bundle, ucfirst(str_replace('_', ' ', $list_bundle)), ['field_view_params' => ['params' => $list_params]] + $heading);
           if (!empty($part['more'])) {
             $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['more']['href']), 'title' => $part['more']['text']]]]);
           }
@@ -4448,7 +5325,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           break;
         }
         if ($slot !== '' && ($list_bundle = self::columnListBundle((string) $part['bundle'], $slot))) {
-          $blocks[] = $this->block($list_bundle, ucfirst(str_replace('_', ' ', $list_bundle)), ['field_view_params' => ['params' => self::slotViewParams((string) $part['bundle'], (string) $tid, $slot, $period, (int) ($part['limit'] ?? 0))]] + $heading);
+          $slot_params = self::slotViewParams((string) $part['bundle'], (string) $tid, $slot, $period, (int) ($part['limit'] ?? 0));
+          if (!empty($part['offset'])) {
+            $slot_params = json_encode(['offset' => (int) $part['offset']] + json_decode($slot_params, TRUE));
+          }
+          $blocks[] = $this->block($list_bundle, ucfirst(str_replace('_', ' ', $list_bundle)), ['field_view_params' => ['params' => $slot_params]] + $heading);
           if (!empty($part['more'])) {
             $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['more']['href']), 'title' => $part['more']['text']]]]);
           }
@@ -4472,6 +5353,50 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $fields['field_caption'] = ['value' => '<p>' . htmlspecialchars($part['cite'], ENT_NOQUOTES) . '</p>', 'format' => 'heading_html'];
         }
         $blocks[] = $this->block('pull_quote', 'Pull Quote', $fields);
+        break;
+
+      case 'quote_callout':
+      case 'flat_quote_callout':
+        // Overnight Dec 15 (gap-quote-callout, proposed): a pull quote with
+        // a portrait or square photo beside it is one Quote Callout. A wide
+        // photo, a missing one, or a spot the block doesn't fit keeps the
+        // pull quote and the image as they were.
+        $qc_media = $type === 'quote_callout' ? $this->mediaForSrc($part['image']['src'], $part['image']['alt'] ?? '') : NULL;
+        $qc_img = $qc_media && $qc_media->hasField('field_media_image') ? $qc_media->get('field_media_image') : NULL;
+        if ($qc_img && BlockGaps::portraitish((int) $qc_img->width, (int) $qc_img->height)) {
+          $fields = [
+            'field_text' => ['value' => '<p>' . htmlspecialchars($part['text'], ENT_NOQUOTES) . '</p>', 'format' => 'heading_html'],
+            'field_media' => ['target_id' => $qc_media->id()],
+            'field_style_alignment' => $part['position'] === 'right' ? 'right' : 'left',
+          ];
+          if ($part['cite'] !== '') {
+            $fields['field_caption'] = ['value' => '<p>' . htmlspecialchars($part['cite'], ENT_NOQUOTES) . '</p>', 'format' => 'heading_html'];
+          }
+          $blocks[] = $this->block('quote_callout', 'Quote Callout', $fields);
+          $this->report('Pull quote beside a photo became a Quote Callout (gap-quote-callout, proposed)');
+          break;
+        }
+        $quote = ['type' => 'quote', 'text' => $part['text'], 'cite' => $part['cite']];
+        $pair = $part['position'] === 'right' ? [$quote, $part['image']] : [$part['image'], $quote];
+        foreach ($pair as $p) {
+          array_push($blocks, ...$this->blocksFor($p, $in_columns));
+        }
+        break;
+
+      case 'audio':
+      case 'flat_audio':
+        // Overnight Dec 15 (gap-audio, proposed).
+        $audio_uri = self::srcToUri($part['src'], $this->destDir());
+        $audio = $type === 'audio' && $audio_uri ? $this->mediaFromStaged($audio_uri, 'audio', 'field_media_audio_file', '') : NULL;
+        if ($audio) {
+          $blocks[] = $this->block('audio', 'Audio', ['field_media' => ['target_id' => $audio->id()]]);
+          $this->report('Self-hosted audio became an Audio Player (gap-audio, proposed): ' . basename($part['src']));
+          break;
+        }
+        $file = rawurldecode(basename($part['src'])) ?: 'audio file';
+        $this->report('Self-hosted audio could not be copied, kept as a note: ' . $part['src']);
+        $blocks[] = $this->textBlock('<p><strong>Audio to re-upload:</strong> ' . htmlspecialchars($file, ENT_NOQUOTES)
+          . '. This audio file was stored on the old site; add it here with an Audio block.</p>');
         break;
 
       case 'notice':
@@ -4710,7 +5635,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       array_push($pieces, ...self::walk($child, $dest_dir));
     }
-    return self::redundantImageLinks(self::mergeText($pieces));
+    // Block playbook gap rules (overnight Dec 15, #12, proposed): FAQ
+    // accordions, quote callouts and media grids. See BlockGaps.
+    return BlockGaps::apply(self::redundantImageLinks(self::mergeText($pieces)), self::$splitNotes);
   }
 
   /**
@@ -4847,6 +5774,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $src = $node->getAttribute('src');
       foreach ($node->getElementsByTagName('source') as $source) {
         $src = $src ?: $source->getAttribute('src');
+      }
+      // Overnight Dec 15 (gap-audio, proposed): self-hosted audio goes into
+      // an Audio Player instead of a "video to re-host" note.
+      if ($tag === 'audio' && preg_match('/\.(mp3|wav|aac)(\?.*)?$/i', (string) $src)) {
+        return [['type' => 'audio', 'src' => preg_replace('/[?#].*$/', '', (string) $src)]];
       }
       return [['type' => 'unsupported', 'tag' => $tag, 'detail' => 'self-hosted file ' . preg_replace('/#.*$/', '', (string) $src)]];
     }
@@ -4990,6 +5922,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       ];
     }
     // Batch-2 calls board: a reference card of a profile (letterPerson()).
+    // yale.edu inside pages (Michael, chat 2026-12-14): a picked section.
+    if ($tag === 'p' && preg_match('/^\[\[spike:section:(\d+)\]\]$/', trim($node->textContent), $m)) {
+      return [['type' => 'section', 'nid' => (int) $m[1]]];
+    }
     if ($tag === 'p' && preg_match('/^\[\[spike:reference:(\d+)\]\]$/', trim($node->textContent), $m)) {
       return [['type' => 'reference', 'nid' => (int) $m[1]]];
     }
@@ -6071,8 +7007,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         return NULL;
       }
     }
+    $linked = FALSE;
+    foreach ($imgs as $i) {
+      for ($up = $i->parentNode; $up instanceof \DOMElement && $up !== $el->parentNode; $up = $up->parentNode) {
+        if (strtolower($up->tagName) === 'a') {
+          $linked = TRUE;
+          break 2;
+        }
+      }
+    }
     return [
       'type' => 'gallery',
+      'linked' => $linked,
       'images' => array_map(
       static fn(\DOMElement $i) => [
         'src' => (string) $i->getAttribute('src'),

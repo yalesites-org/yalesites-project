@@ -29,6 +29,21 @@ use Drupal\menu_link_content\Plugin\migrate\source\MenuLink;
 class SpikeMenuLink extends MenuLink {
 
   /**
+   * The D7 menus to read, with main-menu swapped for D7's own main menu.
+   *
+   * Michael (hub note, 2026-12-15, funding.yale.edu: "where is the site
+   * menu?"): D7's "Source for the Main links" setting can name a custom menu
+   * (funding's "Main Site Navigation"). The header showed that menu, so the
+   * YaleSites main menu comes from it, not from the unused main-menu.
+   */
+  public static function mainMenuSource(array $menus, string $source): array {
+    if ($source === '' || $source === 'main-menu') {
+      return $menus;
+    }
+    return array_values(array_unique(array_map(static fn(string $m): string => $m === 'main-menu' ? $source : $m, $menus)));
+  }
+
+  /**
    * {@inheritdoc}
    */
   public function query() {
@@ -37,7 +52,7 @@ class SpikeMenuLink extends MenuLink {
       ->condition('ml.menu_name', 'shortcut-set-%', 'NOT LIKE')
       ->condition('ml.router_path', ['admin/build/menu-customize/%', 'admin/structure/menu/manage/%'], 'NOT IN');
     if (isset($this->configuration['menu_name'])) {
-      $query->condition('ml.menu_name', (array) $this->configuration['menu_name'], 'IN');
+      $query->condition('ml.menu_name', self::mainMenuSource((array) $this->configuration['menu_name'], (string) $this->variableGet('menu_main_links_source', 'main-menu')), 'IN');
     }
     // Michael (hub feedback 2026-10-27, privacy and bell lab): a "Home" link
     // to the front page is dropped; the site title already links home. One
