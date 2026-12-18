@@ -24,6 +24,12 @@ services:
   ys_layouts.reusable_block_detacher:
     class: Drupal\ys_layouts\ReusableBlockDetacher
     arguments: ['@entity.repository', '@entity_type.manager']
+  # Refuses, on the add-block form, blocks the "Add block" picker leaves out of
+  # a region (e.g. Accordion in a 70/30 narrow column). layout_builder_restrictions
+  # only filters the picker's list, so a direct add-block address got past it.
+  ys_layouts.block_region_restriction:
+    class: Drupal\ys_layouts\BlockRegionRestriction
+    arguments: ['@plugin.manager.block', '@?plugin.manager.layout_builder_restriction']
   # Restricts the detach route (and its contextual link) to placements of
   # reusable content blocks.
   ys_layouts.detach_reusable_block_access:

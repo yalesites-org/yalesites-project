@@ -4,6 +4,8 @@ namespace Drupal\Tests\ys_layouts\Unit;
 
 use Drupal\Tests\UnitTestCase;
 use Drupal\Tests\ys_core\Traits\LayoutBuilderEntityContextTestTrait;
+use Drupal\Core\Field\FieldItemInterface;
+use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\node\NodeInterface;
 use Drupal\ys_layouts\Plugin\Block\EventMetaBlock;
 use Drupal\ys_localist\MetaFieldsManager;
@@ -66,6 +68,7 @@ class EventMetaBlockTest extends UnitTestCase {
       'event_audience' => [],
       'event_topics' => [],
       'description' => 'A description.',
+      'speaker' => 'Ada Lovelace',
       'room' => NULL,
       'location_details' => ['#markup' => '<p>Side door.</p>'],
       'external_website_url' => NULL,
@@ -135,6 +138,54 @@ class EventMetaBlockTest extends UnitTestCase {
     $this->assertSame('/events/fall-concert', $build['#canonical_url']);
     $this->assertSame('https://example.com/event.ics', $build['#ics_url']);
     $this->assertSame(['#markup' => '<p>Side door.</p>'], $build['#location_details']);
+    $this->assertSame('Ada Lovelace', $build['#speaker']);
+  }
+
+  /**
+   * Share icons show only when an editor explicitly turned them on.
+   *
+   * @param string|null $stored
+   *   The stored field value, or NULL when the field item is empty.
+   * @param bool $expected
+   *   Whether the share icons should show.
+   *
+   * @covers ::build
+   * @dataProvider sharingValueProvider
+   */
+  public function testBuildSharesOnlyWhenExplicitlyTurnedOn(?string $stored, bool $expected): void {
+    $item = NULL;
+    if ($stored !== NULL) {
+      $item = $this->createMock(FieldItemInterface::class);
+      $item->method('getValue')->willReturn(['value' => $stored]);
+    }
+    $list = $this->createMock(FieldItemListInterface::class);
+    $list->method('first')->willReturn($item);
+    $node = $this->createMock(NodeInterface::class);
+    $node->method('bundle')->willReturn('event');
+    $node->method('hasField')->with('field_show_social_media_sharing')->willReturn(TRUE);
+    $node->method('get')->with('field_show_social_media_sharing')->willReturn($list);
+    $request = new Request();
+    $request->attributes->set('node', $node);
+    $this->requestStack->method('getCurrentRequest')->willReturn($request);
+    $this->metaFieldsManager->method('getEventData')->willReturn($this->eventFieldData);
+
+    $build = $this->buildBlock()->build();
+
+    $this->assertSame($expected, $build['#show_social_media_sharing_links']);
+  }
+
+  /**
+   * Provides stored sharing values and whether icons should show.
+   *
+   * @return array
+   *   Test cases.
+   */
+  public static function sharingValueProvider(): array {
+    return [
+      'never set (event saved before the field existed)' => [NULL, FALSE],
+      'on' => ['1', TRUE],
+      'off' => ['0', FALSE],
+    ];
   }
 
   /**
