@@ -122,3 +122,15 @@ form_error_focus:
   dependencies:
     - core/drupal
     - core/once
+
+# Replaces the YaleSites core patch for CKEditor 5 lists (3274635). Attached to
+# core/ckeditor5.list by ys_core_library_info_alter(). Depends on core's own
+# CKEditor 5 Drupal integration so it loads after it and can replace its
+# editorStyleFix behavior.
+ckeditor5_list_styles:
+  js:
+    js/ckeditor5-list-styles.js: {}
+  dependencies:
+    - core/drupal
+    - core/once
+    - ckeditor5/internal.drupal.ckeditor5

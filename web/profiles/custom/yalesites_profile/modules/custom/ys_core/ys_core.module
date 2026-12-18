@@ -21,6 +21,7 @@ use Drupal\menu_link_content\Entity\MenuLinkContent;
 use Drupal\node\Entity\Node;
 use Drupal\node\NodeInterface;
 use Drupal\Component\Utility\NestedArray;
+use Drupal\ys_core\CkEditor5ListStyles;
 use Drupal\ys_core\Editoria11yRouteSuppressor;
 use Drupal\ys_core\FormErrorDescription;
 use Drupal\ys_core\ItemCountErrorPlacement;
@@ -2209,4 +2210,27 @@ function ys_core_preprocess_select(&$variables) {
  */
 function ys_core_preprocess_textarea(&$variables) {
   FormErrorDescription::preprocessControl($variables);
+}
+
+/**
+ * Implements hook_editor_js_settings_alter().
+ *
+ * Limits the numbered list styles to the ones the theme styles. This replaces
+ * the core patch that set listStyleTypes in ListPlugin.php.
+ */
+function ys_core_editor_js_settings_alter(array &$settings): void {
+  CkEditor5ListStyles::limitNumberedStyles($settings);
+}
+
+/**
+ * Implements hook_library_info_alter().
+ *
+ * Loads the YaleSites list style behaviors wherever core loads the CKEditor 5
+ * list plugin, so they reach every editor that has a list button, including
+ * the ones inside Layout Builder dialogs.
+ */
+function ys_core_library_info_alter(array &$libraries, string $extension): void {
+  if ($extension === 'core' && isset($libraries['ckeditor5.list'])) {
+    $libraries['ckeditor5.list']['dependencies'][] = 'ys_core/ckeditor5_list_styles';
+  }
 }
