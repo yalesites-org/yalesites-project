@@ -161,7 +161,8 @@
         "Limit image styles on preview page": "patches/contrib/focal_point/2830678-46.patch"
       },
       "drupal/gin": {
-        "fix description toggle for CKEditor fields https://www.drupal.org/project/gin/issues/3316265": "patches/contrib/gin/3316265-mr-227.patch"
+        "fix description toggle for CKEditor fields https://www.drupal.org/project/gin/issues/3316265": "patches/contrib/gin/3316265-mr-227.patch",
+        "Declare core/drupal as a dependency of gin_description_toggle so it does not run before drupal.js on core 11.5 with JS aggregation off (YaleSites-Internal#2573)": "patches/contrib/gin/gin-description-toggle-library-dependencies.patch"
       },
       "drupal/gin_lb": {
         "Keep the views-exposed-form class so Views AJAX exposed filters work in Layout Builder; remove once a gin_lb release includes it (YaleSites-Internal#1791) https://www.drupal.org/project/gin_lb/issues/3563771": "patches/contrib/gin_lb/3563771-mr-121.diff",

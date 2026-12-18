@@ -1,0 +1,12 @@
+diff --git a/gin.libraries.yml b/gin.libraries.yml
+--- a/gin.libraries.yml
++++ b/gin.libraries.yml
+@@ -173,6 +173,8 @@
+       dist/css/components/description_toggle.css: { minified: false }
+   js:
+     dist/js/description_toggle.js: { minified: false }
++  dependencies:
++    - core/drupal
+ 
+ escape_admin:
+   js:
