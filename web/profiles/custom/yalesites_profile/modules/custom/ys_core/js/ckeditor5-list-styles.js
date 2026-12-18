@@ -32,6 +32,17 @@
     ["ul[type='square'] ul:not([type]) ul:not([type])", 'square'],
   ];
 
+  // A numbered list with an explicit type. The type attribute only sets a
+  // presentational hint, so a theme rule such as Atomic's unscoped
+  // `ol { list-style-type: decimal }` beats it wherever the theme's CSS reaches
+  // the editor: the Layout Builder block modal and the off-canvas panel.
+  // These rules are more specific than any bare element rule.
+  const TYPED_NUMBERED = [
+    ["ol[type='1']", 'decimal'],
+    ["ol[type='a']", 'lower-alpha'],
+    ["ol[type='i']", 'lower-roman'],
+  ];
+
   // Untyped numbered lists inside a dialog, where core's fence resets list
   // styles back to browser defaults. Each rule has one more selector segment
   // than the one before it, so the deeper rule wins by specificity.
@@ -255,7 +266,7 @@
       // Applies in any editor, whichever dialog (if any) wraps it.
       addStyle(
         'ys-ckeditor5-nested-list-sequence',
-        toCss(NESTED_SEQUENCE, '.ck-content '),
+        toCss([...TYPED_NUMBERED, ...NESTED_SEQUENCE], '.ck-content '),
       );
       addOffCanvasSequence();
 
