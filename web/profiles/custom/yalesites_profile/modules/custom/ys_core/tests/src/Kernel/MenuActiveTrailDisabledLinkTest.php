@@ -97,10 +97,16 @@ class MenuActiveTrailDisabledLinkTest extends YsKernelTestBase {
   }
 
   /**
-   * The service is ours, not core's.
+   * The service is ours, not core's, and stays lazy behind our proxy class.
    */
   public function testServiceClass(): void {
-    $this->assertInstanceOf(YaleSitesMenuActiveTrail::class, $this->container->get('menu.active_trail'));
+    $proxy_class = '\Drupal\ys_core\ProxyClass\Menu\YaleSitesMenuActiveTrail';
+    $service = $this->container->get('menu.active_trail');
+    $this->assertInstanceOf($proxy_class, $service);
+
+    // The proxy loads the real service on first use; it must be ours.
+    $load = new \ReflectionMethod($service, 'lazyLoadItself');
+    $this->assertInstanceOf(YaleSitesMenuActiveTrail::class, $load->invoke($service));
   }
 
   /**
