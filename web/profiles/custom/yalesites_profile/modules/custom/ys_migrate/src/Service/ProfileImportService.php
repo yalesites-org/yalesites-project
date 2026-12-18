@@ -127,7 +127,7 @@ class ProfileImportService extends CsvImportServiceBase {
   public function processImport(array $data, $skip_duplicates, array $options = []) {
     $created = 0;
     $published = 0;
-    $skipped = 0;
+    $duplicates = [];
     $errors = [];
 
     foreach ($data as $index => $row) {
@@ -137,7 +137,7 @@ class ProfileImportService extends CsvImportServiceBase {
         if ($skip_duplicates && !empty($profile_data['email'])) {
           $existing = $this->findExistingProfile($profile_data['email']);
           if ($existing) {
-            $skipped++;
+            $duplicates[] = $profile_data['display_name'];
             continue;
           }
         }
@@ -156,7 +156,7 @@ class ProfileImportService extends CsvImportServiceBase {
     return [
       'created' => $created,
       'published' => $published,
-      'skipped' => $skipped,
+      'duplicates' => $duplicates,
       'errors' => $errors,
     ];
   }

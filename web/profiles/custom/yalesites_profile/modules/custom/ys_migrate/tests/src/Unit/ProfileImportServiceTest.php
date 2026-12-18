@@ -329,7 +329,8 @@ class ProfileImportServiceTest extends UnitTestCase {
     $result = $service->processImport([['row' => 1], ['row' => 2]], TRUE);
 
     $this->assertSame(1, $result['created']);
-    $this->assertSame(1, $result['skipped']);
+    // Named by display name, as the preview names them.
+    $this->assertSame(['Existing'], $result['duplicates']);
     $this->assertSame([], $result['errors']);
   }
 
@@ -370,7 +371,7 @@ class ProfileImportServiceTest extends UnitTestCase {
     $result = $service->processImport([['row' => 1]], FALSE);
 
     $this->assertSame(1, $result['created']);
-    $this->assertSame(0, $result['skipped']);
+    $this->assertSame([], $result['duplicates']);
   }
 
   /**

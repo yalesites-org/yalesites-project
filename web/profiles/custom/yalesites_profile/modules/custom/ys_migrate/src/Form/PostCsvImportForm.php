@@ -244,7 +244,7 @@ class PostCsvImportForm extends FormBase {
     $unknown = $this->csvValidator->getUnknownPostColumns($validation_result['headers']);
     if (!empty($unknown)) {
       $this->messenger->addWarning($this->t(
-        'These columns are not recognised and will be ignored: @columns',
+        'These columns are not recognized and will be ignored: @columns',
         ['@columns' => implode(', ', $unknown)]
       ));
     }

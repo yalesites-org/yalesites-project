@@ -1057,7 +1057,7 @@ class EventImportServiceTest extends UnitTestCase {
     ], FALSE);
 
     $this->assertSame(2, $result['created']);
-    $this->assertSame(0, $result['skipped']);
+    $this->assertSame([], $result['duplicates']);
     $this->assertSame([], $result['errors']);
     $this->assertSame(['Had Image'], $result['needs_images']);
   }
@@ -1126,7 +1126,7 @@ class EventImportServiceTest extends UnitTestCase {
     ], TRUE);
 
     $this->assertSame(0, $result['created']);
-    $this->assertSame(1, $result['skipped']);
+    $this->assertSame(['Already Here'], $result['duplicates']);
     $this->assertSame([], $result['errors']);
   }
 

@@ -13,9 +13,9 @@ The Profile CSV Import tool includes a "Download CSV Template" link that redirec
 The Profile, Resource, Post and Event importers end the same way. `CsvImportBatch::buildSummary()` shows one line that says what the import did, using the importer's own noun:
 
 - **Created:** "Created 3 draft posts." or "Created 3 posts and published them." The count comes from each saved node, so it reports what content moderation did rather than what the form asked for. Resources and profiles always land as drafts: both run under the editorial workflow, which overrides the `status` that `ProfileImportService` sets.
-- **Duplicates:** "2 rows were duplicates and were skipped."
+- **Duplicates:** "2 rows were duplicates and were skipped: Spring Gala, Fall Lecture." Each skipped row is named by its title, or by its Display Name for profiles: the labels each service's `previewImport()` returns.
 - **Failures:** "1 row failed." Each failed row is then listed as its own error, with its row number.
-- **Nothing created:** the line starts "No new posts.", for example "No new posts. 5 rows were duplicates and were skipped." A file with headers but no rows says just that.
+- **Nothing created:** the line starts "No new posts.", for example "No new posts. 2 rows were duplicates and were skipped: Spring Gala, Fall Lecture." A file with headers but no rows says just that.
 
 The line is a status message, or a warning when any row failed. Screen readers don't read out a message that is already on the page when it loads, so `js/import-summary.js` passes the line to `Drupal.announce()`. Each import form attaches it as the `ys_migrate/import_summary` library, because the batch returns the editor to the form.
 

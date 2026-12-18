@@ -397,7 +397,7 @@ class EventImportService extends CsvImportServiceBase {
     $publish = !empty($options['publish']) && $this->canPublish();
     $created = 0;
     $published = 0;
-    $skipped = 0;
+    $duplicates = [];
     $errors = [];
     $needs_images = [];
 
@@ -406,7 +406,7 @@ class EventImportService extends CsvImportServiceBase {
         $event_data = $this->prepareEventData($row);
 
         if ($skip_duplicates && $this->findExistingEvent($event_data['title'], $event_data['start'], $event_data['event_id'])) {
-          $skipped++;
+          $duplicates[] = $event_data['title'];
           continue;
         }
 
@@ -430,7 +430,7 @@ class EventImportService extends CsvImportServiceBase {
     return [
       'created' => $created,
       'published' => $published,
-      'skipped' => $skipped,
+      'duplicates' => $duplicates,
       'errors' => $errors,
       'needs_images' => $needs_images,
     ];
