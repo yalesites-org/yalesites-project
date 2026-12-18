@@ -186,7 +186,7 @@ class ResourceExportRoundTripTest extends UnitTestCase {
 
     $result = $this->resourceImport->processImport($data, TRUE);
     $this->assertSame(0, $result['created']);
-    $this->assertSame(1, $result['skipped']);
+    $this->assertSame([$stored_title], $result['duplicates']);
   }
 
   /**
