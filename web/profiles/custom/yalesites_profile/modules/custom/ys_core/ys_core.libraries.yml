@@ -44,12 +44,16 @@ header_footer_settings:
 block_form:
   js:
     js/block-form.js: {}
+  dependencies:
+    - core/drupal
 gcse:
   css:
     theme:
       css/gcse.css: {}
   js:
     js/gcse.js: {}
+  dependencies:
+    - core/drupal
 grand_hero_form:
   version: 1.x
   js:
