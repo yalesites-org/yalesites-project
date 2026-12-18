@@ -46,6 +46,13 @@
       <file>./web/core//tests/TestSuites/BuildTestSuite.php</file>
     </testsuite>
   </testsuites>
+  <extensions>
+    <!-- Core 11.5 reads the deprecation ignore file from this extension. -->
+    <bootstrap class="Drupal\TestTools\Extension\DeprecationBridge\DeprecationHandler">
+      <parameter name="enableProjectIgnores" value="true"/>
+      <parameter name="projectIgnoreFile" value="core/.deprecation-ignore.txt"/>
+    </bootstrap>
+  </extensions>
   <listeners>
     <listener class="\Drupal\Tests\Listeners\DrupalListener">
     </listener>
