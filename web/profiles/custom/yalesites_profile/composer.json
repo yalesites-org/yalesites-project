@@ -145,6 +145,9 @@
         "renderPlain on a node render array causes RuntimeException if the node renders a view programmatically": "patches/drupal-core/3350137-9.patch",
         "Ajax exposed filters not working for multiple instances": "patches/drupal-core/3163299-140.patch"
       },
+      "drupal/chosen": {
+        "Declare core/drupal, core/jquery and core/once on chosen.bef so it loads after them with aggregation off (YaleSites-Internal#2573)": "patches/contrib/chosen/chosen-bef-library-dependencies.patch"
+      },
       "drupal/ai": {
         "Don't duplicate a title configured as contextual content (YaleSites-Internal#1617, drupal.org #3547137)": "patches/contrib/ai/ai-3547137-title-duplication.patch"
       },
