@@ -7842,7 +7842,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($bundle === 'image' && $alt === '') {
       // Issue 11 (Michael, 2026-12-18): alt Claude wrote in the runner's prep
       // step, used only when D7 had none.
-      $alt = ImageAlt::missingAlt(substr($staged, strlen('public://d7_source/')), basename($uri), fn(string $m) => $this->report($m));
+      $alt = ImageAlt::missingAlt(ImageAlt::stagedRel($staged), basename($uri), fn(string $m) => $this->report($m));
     }
     $value = ['target_id' => $file->id()] + ($bundle === 'image' ? ['alt' => $alt] : []);
     $media = $this->entityTypeManager->getStorage('media')->create([

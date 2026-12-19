@@ -212,4 +212,17 @@ class ImageAltTest extends UnitTestCase {
     }
   }
 
+  /**
+   * Issue 11: the staged alt key comes only from a staged file's URI.
+   *
+   * @covers ::stagedRel
+   */
+  public function testStagedRelOnlyForStagedFiles(): void {
+    $this->assertSame('homepage/a b.jpg', ImageAlt::stagedRel('public://d7_source/homepage/a b.jpg'));
+    // Not under d7_source: no key, so no staged alt can match by accident.
+    $this->assertSame('', ImageAlt::stagedRel('public://d7/homepage/a.jpg'));
+    $this->assertSame('', ImageAlt::stagedRel('public://inline/abc.png'));
+    $this->assertSame('', ImageAlt::stagedRel('public://d7_sourcefoo/a.jpg'));
+  }
+
 }
