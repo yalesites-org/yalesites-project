@@ -301,6 +301,7 @@ if ($phase === 'pre') {
   $people_affiliation = [];
   $faq_recovered = [];
   $link_out = [];
+  $catalog = [];
   foreach (TypeMap::recoveryRules($types, $type_fields, $recovery_taken) as $rtype => $rule) {
     if ($rule === 'people') {
       $map[$rtype] = 'profile';
@@ -326,6 +327,19 @@ if ($phase === 'pre') {
         ? sprintf('Feed copy D7 type "%s" (%d published) came over as posts%s (feed copies ruling).', $rtype, $types[$rtype], $link_field !== NULL ? ", each linking out to its original (\"$link_field\")" : '; it has no link field, so they don\'t link out')
         : sprintf('News-like D7 type "%s" (%d published) came over as posts%s (news-like ruling).', $rtype, $types[$rtype], $link_field !== NULL ? "; items that are only a link go straight to it (\"$link_field\" as External Source)" : '');
     }
+    // Catalog records ruling (Michael, 2026-12-18): the courses rule made
+    // general. One page per item at its D7 URL, its fields as lines under the
+    // description, and its D7 list page a content collection (post phase).
+    elseif ($rule === 'catalog') {
+      $map[$rtype] = 'page';
+      $catalog[$rtype] = TypeMap::affiliationName($rtype, (string) ($type_labels[$rtype] ?? ''));
+      $body_field = TypeMap::recoveryBody($type_fields[$rtype] ?? []);
+      if ($body_field !== NULL && $body_field !== 'body') {
+        $page_body[$rtype] = $body_field;
+      }
+      $out['notes'][] = sprintf('Catalog D7 type "%s" (%d published) came over as pages, each at its D7 URL, with its fields as lines under the description (catalog records ruling).',
+        $rtype, $types[$rtype]);
+    }
     // Page-like ruling (Michael, 2026-12-18): ordinary pages at their D7
     // URLs, with no cap on extra fields (they are lines under the body).
     elseif ($rule === 'page') {
@@ -341,6 +355,7 @@ if ($phase === 'pre') {
   \Drupal::state()->set('ys_migrate_spike.people_affiliation', $people_affiliation);
   \Drupal::state()->set('ys_migrate_spike.faq_types', $faq_recovered);
   \Drupal::state()->set('ys_migrate_spike.link_out', $link_out);
+  \Drupal::state()->set('ys_migrate_spike.catalog_types', $catalog);
   \Drupal::state()->set('ys_migrate_spike.page_body', $page_body);
   \Drupal::state()->set('ys_migrate_spike.listed_types', $listed);
   \Drupal::state()->set('ys_migrate_spike.type_map', $map + ['news' => 'post']);
@@ -1372,7 +1387,8 @@ if ($phase === 'post') {
   // one FAQ page per site, grouped by the D7 FAQ category when there is one):
   // a page of Accordions of the site's published FAQ nodes, and each FAQ's
   // own D7 URL redirects to it. A Yale-only FAQ stays off the public page.
-  $faq_types_all = array_map('strval', $d7->query("SELECT DISTINCT type FROM {node} WHERE status = 1 AND type LIKE '%faq%'")->fetchCol());
+  $faq_types_all = array_values(array_unique(array_merge(array_map('strval', $d7->query("SELECT DISTINCT type FROM {node} WHERE status = 1 AND type LIKE '%faq%'")->fetchCol()),
+    array_map('strval', array_keys((array) \Drupal::state()->get('ys_migrate_spike.faq_types', []))))));
   // The FAQ page's node id once it exists.
   $faq_built = 0;
   $faq_cas_file = \Drupal::service('file_system')->realpath('public://d7_source/cas_only.json');
@@ -1550,6 +1566,7 @@ if ($phase === 'post') {
     $link->delete();
   }
   $course_links = [];
+  $catalog_links = [];
   // d7-hotlinks-never-ship (batch-3 calls board, 2026-11-02): a main menu
   // link written as an absolute URL to the D7 domain (Forscher's
   // https://forscherlab.yale.edu/publications) is a site path, so the Views
@@ -1674,6 +1691,14 @@ if ($phase === 'post') {
         $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 FAQ list /$path: a YaleSites page there now holds an Accordion of {$faq['count']} FAQs ({$faq['moved']} old FAQ URLs redirect to it)." . $faq['note'];
         continue;
       }
+    }
+    // Catalog records ruling (2026-12-18): a link to a catalog type's D7
+    // list goes to that type's collection page, made below.
+    $catalog_types = (array) \Drupal::state()->get('ys_migrate_spike.catalog_types', []);
+    $view_types = $catalog_types ? D7Context::viewDisplayTypes("{$row->name}-{$row->id}") : [];
+    if (!$kind && count($view_types) === 1 && isset($catalog_types[$view_types[0]])) {
+      $catalog_links[$view_types[0]][$path] = $link;
+      continue;
     }
     // Courses ruling: a link to D7's course list goes to the "Courses"
     // collection's landing page, made below.
@@ -2382,6 +2407,110 @@ if ($phase === 'post') {
     $out['set']['collection:courses'] = ['value' => $in, 'why' => sprintf('Courses ruling: %d D7 course(s) are pages in the "%s" content collection (%s)', $in, $root->label(), $where)];
     $out['notes'][] = sprintf('Courses (courses ruling): %d D7 course(s) are pages, each at its D7 URL, in the "%s" content collection at %s%s. Course details D7 showed (term, instructor, times, links) are lines under each description.',
       $in, $root->label(), $where, $made ? ', a new page listing every published course' : ', an existing page');
+  }
+
+  // --- Catalog records (Michael, unmigrated-content audit 2026-12-18): the
+  // courses rule made general. Each catalog type's items are pages at their
+  // D7 URLs; when D7 had a list page for the type, a content collection
+  // there lists them all (an existing migrated page there is the landing
+  // page as it is) and menu links to that list open it.
+  $book = \Drupal::service('book.manager');
+  foreach ((array) \Drupal::state()->get('ys_migrate_spike.catalog_types', []) as $ctype => $clabel) {
+    $ctype = (string) $ctype;
+    $cnew = [];
+    foreach ($d7->query('SELECT nid FROM {node} WHERE type = :t ORDER BY nid', [':t' => $ctype])->fetchCol() as $cnid) {
+      if ($new = $lookup('migrate_map_spike_pages', $cnid)) {
+        $cnew[(int) $cnid] = (int) $new;
+      }
+    }
+    if (!$cnew) {
+      continue;
+    }
+    $clinks = $catalog_links[$ctype] ?? [];
+    $cpages = array_filter(D7Context::typeViewPages([$ctype]), static fn($p) => !str_starts_with((string) $p, 'admin/'), ARRAY_FILTER_USE_KEY);
+    $candidates = D7Context::coursesRootOrder(array_merge(array_keys($clinks), array_keys($cpages)));
+    if (!$candidates) {
+      $out['notes'][] = sprintf('Catalog "%s" (catalog records ruling): %d item(s) came over as pages at their D7 URLs; D7 had no list page for them, so no collection page was made.', $clabel, count($cnew));
+      continue;
+    }
+    $croot = NULL;
+    $croot_path = '';
+    foreach ($candidates as $candidate) {
+      $existing = $alias_manager->getPathByAlias("/$candidate");
+      if ($existing === "/$candidate") {
+        $croot_path = $candidate;
+        break;
+      }
+      if (preg_match('#^/node/(\d+)$#', $existing, $em) && !in_array((int) $em[1], $cnew, TRUE)
+        && ($page = $nodes->load($em[1])) && $page->bundle() === 'page' && !$book->loadBookLink((int) $em[1], FALSE)) {
+        $croot = $page;
+        $croot_path = $candidate;
+        break;
+      }
+    }
+    $items = [];
+    foreach ($cnew as $new) {
+      $item = $nodes->load($new);
+      if ($item && $item->isPublished()) {
+        $items[] = ['title' => $item->label(), 'path' => ltrim($alias_manager->getAliasByPath("/node/$new"), '/'), 'group' => ''];
+      }
+    }
+    $made = FALSE;
+    if (!$croot && !$items) {
+      $out['notes'][] = sprintf('Catalog "%s" (catalog records ruling): %d item(s) came over as pages, none published, so no collection page was made.', $clabel, count($cnew));
+      continue;
+    }
+    if (!$croot) {
+      $first_link = $clinks ? $clinks[D7Context::coursesRootOrder(array_keys($clinks))[0]] : NULL;
+      $ctitle = $first_link && trim((string) $first_link->label()) !== '' ? trim((string) $first_link->label())
+        : (trim((string) ($cpages[$croot_path] ?? '')) !== '' ? trim((string) $cpages[$croot_path]) : (string) $clabel);
+      $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+        'type' => 'text',
+        'info' => $ctitle,
+        'reusable' => FALSE,
+        'field_text' => ['value' => D7Context::courseListHtml($items), 'format' => 'basic_html'],
+      ]);
+      $block->save();
+      $croot = $nodes->create(['type' => 'page', 'title' => $ctitle, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
+      $croot->set('layout_builder__layout', array_merge($default_sections, [
+        new Section('layout_onecol', ['label' => 'Content Section'], [
+          new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+            'id' => 'inline_block:text',
+            'label' => $ctitle,
+            'provider' => 'layout_builder',
+            'label_display' => FALSE,
+            'view_mode' => 'full',
+            'block_revision_id' => $block->getRevisionId(),
+            'context_mapping' => [],
+          ]),
+        ], ['layout_builder_lock' => ['lock' => []]]),
+      ]));
+      if ($croot->hasField('field_collection_nav_position')) {
+        $croot->set('field_collection_nav_position', 'in_content');
+      }
+      if ($croot_path !== '') {
+        $croot->set('path', ['alias' => "/$croot_path", 'pathauto' => 0]);
+      }
+      $croot->save();
+      $made = TRUE;
+    }
+    $book->saveBookLink(['nid' => (int) $croot->id(), 'bid' => (int) $croot->id(), 'pid' => 0, 'weight' => 0], TRUE);
+    $in = 0;
+    foreach ($cnew as $new) {
+      if (!$book->loadBookLink($new, FALSE)) {
+        $book->saveBookLink(['nid' => $new, 'bid' => (int) $croot->id(), 'pid' => (int) $croot->id(), 'weight' => 0], TRUE);
+        $in++;
+      }
+    }
+    foreach ($clinks as $lpath => $link) {
+      $link->set('link', ['uri' => 'entity:node/' . $croot->id()] + ($link->get('link')->first()?->getValue() ?? []));
+      $link->save();
+      $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 list /$lpath: it now opens the \"{$croot->label()}\" collection page (catalog records ruling).";
+    }
+    $where = $croot_path !== '' ? "/$croot_path" : '/node/' . $croot->id();
+    $out['set']["collection:$ctype"] = ['value' => $in, 'why' => sprintf('Catalog records ruling: %d D7 %s item(s) are pages in the "%s" content collection (%s)', $in, $ctype, $croot->label(), $where)];
+    $out['notes'][] = sprintf('Catalog "%s" (catalog records ruling): %d item(s) are pages, each at its D7 URL, in the "%s" content collection at %s%s.',
+      $clabel, $in, $croot->label(), $where, $made ? ', a new page listing every published item' : ', an existing page');
   }
 
   // --- Share buttons on posts, when D7 showed ShareThis (board, konezny).

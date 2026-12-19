@@ -163,12 +163,30 @@ class TypeMap extends ProcessPluginBase {
   private const NOT_PAGE = '/front|home|block|schedule|webform|rotating|slide|carousel/';
 
   /**
+   * Names that belong to another kind of content than a catalog record.
+   *
+   * Unmigrated-content audit (2026-12-18): publications and documents
+   * (yalesites-org/d7-migration#42), media and event-like items
+   * (yalesites-org/d7-migration#44), homepage fragments (outcome line),
+   * data collections and timelines, forums and system types (archive, owner
+   * told), book authors and honorary degrees. None of them become catalog
+   * pages.
+   */
+  private const NOT_CATALOG = '/pub|paper|book|biblio|resource|file|document|pdf|report|material|polic|attachment|collection|download|lesson|teaching|journal|abstract|upload|guide'
+    . '|video|image|photo|gallery|podcast|media|audio|flyer|poster|colorbox|recording|slideshow'
+    . '|event|lecture|seminar|talk|conferenc|colloq|series|session'
+    . '|carousel|slide|rotating|home|front|callout|hero|banner|feature|promo|quote|related_links|card|panel|links|parallax|cover|grid|pillar|numbers|signage|block|accordion|social'
+    . '|timeline|record|_schedule$|affiliation|sentence|annotation|reagent|near_miss|attendee|skill_story|^api$|^lca_$|^reporting_issues$|^research_item$'
+    . '|forum|poll|webform|web_form|redirect|importer|enabler|^something$|book_author|honorary/';
+
+  /**
    * The recovery rule for each D7 type no earlier rule took.
    *
    * Unmigrated-content audit (Michael's rulings, 2026-12-18): types the
    * converter had no rule for, by kind. A type lands in exactly one rule, in
    * this order: people (profiles), FAQ (one Accordion page), feed copies and
-   * news-like types (posts), page-like types (pages).
+   * news-like types (posts), page-like types (pages), then catalog records
+   * (pages plus a list, the courses rule made general) for the rest.
    *
    * @param array $types
    *   Published D7 node counts by type.
@@ -178,8 +196,8 @@ class TypeMap extends ProcessPluginBase {
    *   Types an earlier rule already handles (mapped, left out, listed).
    *
    * @return array<string, string>
-   *   Type => rule ("people", "faq", "feed", "news" or "page"), for the
-   *   types a rule takes.
+   *   Type => rule ("people", "faq", "feed", "news", "page" or "catalog"),
+   *   for the types a rule takes.
    */
   public static function recoveryRules(array $types, array $fields, array $taken = []): array {
     $rules = [];
@@ -204,7 +222,8 @@ class TypeMap extends ProcessPluginBase {
       return 'people';
     }
     // FAQ, news-like, feed copy and page-like rulings (Michael, 2026-12-18).
-    if (str_contains($type, 'faq')) {
+    // The audit counts glossaries and myths-and-facts lists as FAQ items too.
+    if (preg_match('/faq|glossary|myths/', $type)) {
       return 'faq';
     }
     if (preg_match(self::FEED_WORDS, $type)) {
@@ -218,6 +237,10 @@ class TypeMap extends ProcessPluginBase {
     // pages come too; the Yale-only and role-limited rules keep them closed.
     if (preg_match(self::PAGE_WORDS, $type) && !preg_match(self::NOT_PAGE, $type)) {
       return 'page';
+    }
+    // Catalog records ruling (Michael, 2026-12-18): the general fallback.
+    if (!preg_match(self::NOT_CATALOG, $type)) {
+      return 'catalog';
     }
     return NULL;
   }
