@@ -281,19 +281,66 @@ class HtmlToLayoutBuilderTest extends UnitTestCase {
    * Reviewed (rotc History): a floated image becomes a Wrapped Image block.
    *
    * The paragraph it sits in and the paragraphs after it wrap around the
-   * image, up to the next heading.
+   * image, up to the next heading. Issue 28 (Michael, 2026-12-18): the heading
+   * right above the image's paragraph goes in the wrap too.
    *
    * @covers ::splitHtml
    */
   public function testFloatedImageBecomesWrappedImage(): void {
     $html = '<h3>A Record of Honor</h3><p>Founding of the Republic and<img alt="" src="/sites/default/files/images/OnDuty.jpg" style="width: 192px; float: right;" /> continues to this day.</p><p>Since Hale.</p><h3>Next</h3><p>Later.</p>';
     $parts = HtmlToLayoutBuilder::splitHtml($html);
-    $this->assertSame(['text', 'wrapped', 'text'], array_column($parts, 'type'));
-    $this->assertSame('<h3>A Record of Honor</h3>', $parts[0]['html']);
-    $this->assertSame('right', $parts[1]['position']);
-    $this->assertSame('/sites/default/files/images/OnDuty.jpg', $parts[1]['src']);
-    $this->assertSame('<p>Founding of the Republic and continues to this day.</p><p>Since Hale.</p>', $parts[1]['html']);
-    $this->assertSame('<h3>Next</h3><p>Later.</p>', $parts[2]['html']);
+    $this->assertSame(['wrapped', 'text'], array_column($parts, 'type'));
+    $this->assertSame('right', $parts[0]['position']);
+    $this->assertSame('/sites/default/files/images/OnDuty.jpg', $parts[0]['src']);
+    $this->assertSame('<h3>A Record of Honor</h3>', $parts[0]['lead']);
+    $this->assertSame('<h3>A Record of Honor</h3><p>Founding of the Republic and continues to this day.</p><p>Since Hale.</p>', $parts[0]['html']);
+    $this->assertSame('<h3>Next</h3><p>Later.</p>', $parts[1]['html']);
+  }
+
+  /**
+   * Issue 28: a bold name label right above a floated photo joins the wrap.
+   *
+   * @covers ::splitHtml
+   */
+  public function testBoldLabelAboveFloatJoinsTheWrap(): void {
+    $html = '<p>Alumni say:</p><p><strong>Julie Gonzales</strong></p><p><img src="/sites/default/files/julie.jpg" style="width: 120px; float: left;" />The major gave me tools.</p>';
+    $parts = HtmlToLayoutBuilder::splitHtml($html);
+    $this->assertSame(['text', 'wrapped'], array_column($parts, 'type'));
+    $this->assertSame('<p>Alumni say:</p>', $parts[0]['html']);
+    $this->assertSame('<p><strong>Julie Gonzales</strong></p><p>The major gave me tools.</p>', $parts[1]['html']);
+  }
+
+  /**
+   * Issue 28 (Michael, 2026-12-18): only the heading directly above.
+   *
+   * With paragraphs between the heading and the image's paragraph, the
+   * heading and those paragraphs stay above the wrap, as D7 shows them.
+   *
+   * @covers ::splitHtml
+   */
+  public function testHeadingWithTextAboveFloatStaysOut(): void {
+    $html = '<h2>Spring 2027</h2><p>On view in February.</p><p><img src="/sites/default/files/pf.png" style="width: 200px; float: left;" /><a href="/more">More information</a>.</p>';
+    $parts = HtmlToLayoutBuilder::splitHtml($html);
+    $this->assertSame(['text', 'wrapped'], array_column($parts, 'type'));
+    $this->assertSame('<h2>Spring 2027</h2><p>On view in February.</p>', $parts[0]['html']);
+    $this->assertArrayNotHasKey('lead', $parts[1]);
+  }
+
+  /**
+   * Issue 28 with the hebrew ruling: an image alone before the next heading.
+   *
+   * The image wraps the next heading and its text, as before; the heading
+   * above stays above, since in D7 the image sits beside the next one.
+   *
+   * @covers ::splitHtml
+   */
+  public function testLoneFloatBeforeNextHeadingLeavesTheHeadingAbove(): void {
+    $html = '<h2>About</h2><p><img src="/sites/default/files/a.jpg" style="width: 300px; float: right;" /></p><h2>People</h2><p>Our team.</p>';
+    $parts = HtmlToLayoutBuilder::splitHtml($html);
+    $this->assertSame(['text', 'wrapped'], array_column($parts, 'type'));
+    $this->assertSame('<h2>About</h2>', $parts[0]['html']);
+    $this->assertSame('<h2>People</h2><p>Our team.</p>', $parts[1]['html']);
+    $this->assertArrayNotHasKey('lead', $parts[1]);
   }
 
   /**

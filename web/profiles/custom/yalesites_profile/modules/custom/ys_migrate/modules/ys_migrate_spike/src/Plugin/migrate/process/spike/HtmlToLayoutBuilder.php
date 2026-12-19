@@ -4370,9 +4370,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         break;
 
       case 'flat_wrapped':
+        // Issue 28: a heading pulled into the wrap stays above the image here.
+        $lead = (string) ($part['lead'] ?? '');
+        $rest = $lead !== '' && str_starts_with($part['html'], $lead) ? trim(substr($part['html'], strlen($lead))) : $part['html'];
+        if ($lead !== '' && $rest !== $part['html']) {
+          $blocks[] = $this->textBlock($lead);
+        }
         array_push($blocks, ...$this->blocksFor(['type' => 'image', 'src' => $part['src'], 'alt' => $part['alt'], 'caption' => $part['caption'] ?? ''], TRUE));
-        if ($part['html'] !== '') {
-          $blocks[] = $this->textBlock($part['html']);
+        if ($rest !== '') {
+          $blocks[] = $this->textBlock($rest);
         }
         break;
 
@@ -4641,6 +4647,27 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $text = '';
     };
+    // Michael (chat 2026-12-18, issue 28): a heading or bold label right above
+    // a floated image's paragraph goes in the Wrapped Image with it, so it
+    // sits beside the photo as in D7. Kept as 'lead' so a column fallback
+    // (flat_wrapped) can still put it above the image.
+    $close = static function (array $wrap) use (&$text, &$parts, $flush): void {
+      $lead = $wrap['lead'] ?? '';
+      unset($wrap['lead']);
+      $wrap['html'] = trim($wrap['html']);
+      if ($lead !== '' && $wrap['absorbed']) {
+        // The image wrapped the next heading (hebrew ruling): in D7 it floats
+        // beside that heading, so the lead stays above as text.
+        $text = $lead;
+        $flush();
+      }
+      elseif ($lead !== '') {
+        $wrap['lead'] = $lead;
+        $wrap['html'] = $lead . $wrap['html'];
+      }
+      unset($wrap['absorbed']);
+      $parts[] = $wrap;
+    };
     $wrap = NULL;
     foreach ($pieces as $piece) {
       if ($wrap !== NULL) {
@@ -4648,29 +4675,33 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         // next heading or non-text piece.
         // POC round 2 (board, hebrew Subpage 1): an image floated just before a
         // heading wraps that heading and its text, instead of wrapping nothing.
-        if ($piece['type'] === 'text' && (!preg_match('/^\s*<h[2-6]/', $piece['html']) || trim(strip_tags($wrap['html'])) === '')) {
+        if ($piece['type'] === 'text' && (!($heading = (bool) preg_match('/^\s*<h[2-6]/', $piece['html'])) || trim(strip_tags($wrap['html'])) === '')) {
+          $wrap['absorbed'] = $wrap['absorbed'] || ($heading && trim(strip_tags($wrap['html'])) === '');
           $wrap['html'] .= $piece['html'];
           continue;
         }
-        $wrap['html'] = trim($wrap['html']);
-        $parts[] = $wrap;
+        $close($wrap);
         $wrap = NULL;
       }
       if ($piece['type'] === 'text') {
         $text .= $piece['html'];
         continue;
       }
+      $lead = '';
+      if ($piece['type'] === 'wrapped' && preg_match(self::WRAP_LEAD, $text, $m, PREG_OFFSET_CAPTURE) && self::trimSpace(html_entity_decode(strip_tags($m[1][0]))) !== '') {
+        $lead = trim($m[1][0]);
+        $text = substr($text, 0, $m[0][1]);
+      }
       $flush();
       if ($piece['type'] === 'wrapped') {
-        $wrap = $piece;
+        $wrap = $piece + ['lead' => $lead, 'absorbed' => FALSE];
         continue;
       }
       unset($piece['float']);
       $parts[] = $piece;
     }
     if ($wrap !== NULL) {
-      $wrap['html'] = trim($wrap['html']);
-      $parts[] = $wrap;
+      $close($wrap);
     }
     $flush();
     return $parts;
@@ -4953,6 +4984,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     return $out;
   }
+
+  /**
+   * A heading or bold-only label paragraph at the very end of a text run.
+   *
+   * Issue 28: it moves into the Wrapped Image that follows it.
+   */
+  private const WRAP_LEAD = '#(<h([2-6])\b[^>]*>(?:(?!</?h[2-6]\b).)*</h\2>|<p\b[^>]*>\s*<(strong|b)>[^<]{1,80}</\3>\s*</p>)\s*$#s';
 
   /**
    * Widest an image D7 draws can be and still come over Small.
