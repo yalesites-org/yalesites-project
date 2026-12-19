@@ -78,6 +78,11 @@ class ExtraFields extends ProcessPluginBase {
       return $out;
     }
     $skip = array_merge(['body'], (array) ($this->configuration['skip'] ?? []));
+    // Publications ruling (2026-12-18): a term field the publications rule
+    // reads as authors (Tropical Resources' "Authors") isn't a topic.
+    if (!empty($this->configuration['resource_picks'])) {
+      $skip = array_merge($skip, array_map('strval', (array) ((\Drupal::state()->get('ys_migrate_spike.resource_types', [])[(string) $type] ?? [])['authors'] ?? [])));
+    }
     $page_mode = !empty($this->configuration['page_types_only']);
     if ($page_mode) {
       // The field a page-like type keeps its text in is the body (PageBody).

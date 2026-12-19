@@ -25,6 +25,7 @@
 use Drupal\Core\Cache\Cache;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExtraFields;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PersonNode;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ResourceInfo;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap;
 use Drupal\layout_builder\Section;
 use Drupal\Core\File\FileExists;
@@ -302,6 +303,7 @@ if ($phase === 'pre') {
   $faq_recovered = [];
   $link_out = [];
   $catalog = [];
+  $resource_types = [];
   foreach (TypeMap::recoveryRules($types, $type_fields, $recovery_taken) as $rtype => $rule) {
     if ($rule === 'people') {
       $map[$rtype] = 'profile';
@@ -340,6 +342,35 @@ if ($phase === 'pre') {
       $out['notes'][] = sprintf('Catalog D7 type "%s" (%d published) came over as pages, each at its D7 URL, with its fields as lines under the description (catalog records ruling).',
         $rtype, $types[$rtype]);
     }
+    // Publications ruling (Michael, 2026-12-18, yalesites-org/d7-migration#42):
+    // a Resource per item with Publication Info from the type's own fields
+    // (TypeMap::resourcePicks); a Bibliography module entry also reads the
+    // module's tables (spike_resources source). Fields with no Resource home
+    // are listed.
+    elseif ($rule === 'resource') {
+      $map[$rtype] = 'resource';
+      $resource_types[$rtype] = TypeMap::resourcePicks($type_fields[$rtype] ?? []);
+      $unhomed = TypeMap::unhomed($type_fields[$rtype] ?? [], $resource_types[$rtype]);
+      if ($rtype === 'biblio' && $d7->schema()->tableExists('biblio')) {
+        $sample = (array) ($d7->query('SELECT * FROM {biblio} LIMIT 1')->fetchAssoc() ?: []);
+        foreach (array_keys($sample) as $col) {
+          if (in_array($col, ResourceInfo::BIBLIO_MAPPED, TRUE) || in_array($col, ResourceInfo::BIBLIO_SYSTEM, TRUE) || !preg_match('/^[a-z0-9_]+$/', (string) $col)) {
+            continue;
+          }
+          if ($d7->query("SELECT 1 FROM {biblio} b JOIN {node} n ON n.vid = b.vid WHERE n.status = 1 AND b.$col IS NOT NULL AND b.$col <> '' AND b.$col <> '0' LIMIT 1")->fetchField()) {
+            $unhomed[] = (string) $col;
+          }
+        }
+        if ($d7->query('SELECT 1 FROM {biblio} b JOIN {node} n ON n.vid = b.vid WHERE n.status = 1 AND b.biblio_type > 0 LIMIT 1')->fetchField()) {
+          $unhomed[] = 'publication type (biblio_type)';
+        }
+        if ($d7->schema()->tableExists('biblio_keyword') && $d7->query('SELECT 1 FROM {biblio_keyword} LIMIT 1')->fetchField()) {
+          $unhomed[] = 'keywords (biblio_keyword)';
+        }
+      }
+      $out['notes'][] = sprintf('Publication D7 type "%s" (%d published) came over as resources, with Publication Info where D7 had it (publications ruling)%s.',
+        $rtype, $types[$rtype], $unhomed ? '; fields with no Resource home, not carried over: ' . implode(', ', $unhomed) : '');
+    }
     // Page-like ruling (Michael, 2026-12-18): ordinary pages at their D7
     // URLs, with no cap on extra fields (they are lines under the body).
     elseif ($rule === 'page') {
@@ -352,6 +383,25 @@ if ($phase === 'pre') {
         $rtype, $types[$rtype], $body_field === NULL ? ', with no body field' : ($body_field !== 'body' ? ", with \"$body_field\" as the body" : ''));
     }
   }
+  // Publications ruling (Michael, 2026-12-18): a type whose items a Resource
+  // type names as its authors (JIE's book_author) folds into those
+  // Resources as their authors; no items of its own.
+  $folded_authors = [];
+  foreach ($resource_types as $rtype => $picks) {
+    foreach ((array) ($picks['authors'] ?? []) as $af) {
+      if (($type_fields[$rtype][$af] ?? '') !== 'entityreference' || !preg_match('/^[a-z0-9_]+$/', (string) $af) || !$d7->schema()->tableExists("field_data_$af")) {
+        continue;
+      }
+      $refs = $d7->query("SELECT n.type, COUNT(DISTINCT n.nid) FROM {field_data_$af} f JOIN {node} n ON n.nid = f.{$af}_target_id
+        WHERE f.entity_type = 'node' AND f.bundle = :b AND f.deleted = 0 GROUP BY n.type", [':b' => $rtype])->fetchAllKeyed();
+      foreach (TypeMap::foldedAuthorTypes($refs, array_merge(array_map('strval', array_keys($map)), array_map('strval', array_keys($left_out)))) as $atype) {
+        $folded_authors[$atype] = $rtype;
+        $out['notes'][] = sprintf('D7 type "%s" (%d published) folded into "%s": the %d people named on them are their authors, not items of their own (publications ruling).',
+          $atype, $types[$atype] ?? 0, $rtype, $refs[$atype]);
+      }
+    }
+  }
+  \Drupal::state()->set('ys_migrate_spike.resource_types', $resource_types);
   \Drupal::state()->set('ys_migrate_spike.people_affiliation', $people_affiliation);
   \Drupal::state()->set('ys_migrate_spike.faq_types', $faq_recovered);
   \Drupal::state()->set('ys_migrate_spike.link_out', $link_out);
@@ -376,7 +426,7 @@ if ($phase === 'pre') {
     }
   }
   $out['notes'] = array_merge($out['notes'], $webforms);
-  $handled = array_merge(['page', 'event', 'publications', 'rotating_feature', 'rotating_header_image', 'slideshow'], array_keys($map), array_keys($left_out), array_keys($listed), array_keys($faq_recovered), $webforms ? ['webform'] : []);
+  $handled = array_merge(['page', 'event', 'publications', 'rotating_feature', 'rotating_header_image', 'slideshow'], array_keys($map), array_keys($left_out), array_keys($listed), array_keys($faq_recovered), array_keys($folded_authors), $webforms ? ['webform'] : []);
   foreach ($types as $type => $n) {
     if (!in_array($type, $handled, TRUE) && !isset($map[$type])) {
       $out['notes'][] = "D7 content type not migrated: $type ($n published)";
@@ -758,6 +808,21 @@ if ($phase === 'post') {
     foreach (D7Context::PUBLICATION_YEAR_FIELDS as $f) {
       if ($d7->schema()->tableExists("field_data_$f")) {
         $years += array_flip($d7->query("SELECT entity_id FROM {field_data_$f} WHERE entity_type = 'node' AND {$f}_value IS NOT NULL AND {$f}_value <> ''")->fetchCol());
+      }
+    }
+    // Publications ruling (2026-12-18): the year field the publications
+    // rule picked for each type it took, and the Bibliography module's year.
+    foreach ((array) \Drupal::state()->get('ys_migrate_spike.resource_types', []) as $rtype => $picks) {
+      $f = (string) ($picks['year'] ?? '');
+      if ($f !== '' && preg_match('/^[a-z0-9_]+$/', $f) && $d7->schema()->tableExists("field_data_$f") && $d7->schema()->fieldExists("field_data_$f", "{$f}_value")) {
+        foreach ($d7->query("SELECT entity_id, {$f}_value FROM {field_data_$f} WHERE entity_type = 'node' AND bundle = :b AND delta = 0", [':b' => $rtype])->fetchAllKeyed() as $enid => $v) {
+          if (ResourceInfo::year((string) $v) !== '') {
+            $years[$enid] = TRUE;
+          }
+        }
+      }
+      if ($rtype === 'biblio' && $d7->schema()->tableExists('biblio')) {
+        $years += array_flip($d7->query('SELECT b.nid FROM {biblio} b JOIN {node} n ON n.vid = b.vid WHERE b.biblio_year > 0 AND b.biblio_year < 9998')->fetchCol());
       }
     }
     $cleared = 0;
@@ -1627,6 +1692,14 @@ if ($phase === 'post') {
       $row = $d7->query("SELECT v.name, v.base_table, d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid
         WHERE d.display_plugin = 'page' AND d.display_options LIKE :p", [':p' => '%s:' . (strlen(dirname($path)) + 2) . ':"' . dirname($path) . '/%"%'])->fetchObject() ?: NULL;
     }
+    // Publications ruling (Michael, 2026-12-18): the Bibliography module's
+    // own list page (its "biblio_base" path, "biblio" by default) is a
+    // publications list.
+    $pub_types = (array) \Drupal::state()->get('ys_migrate_spike.resource_types', []);
+    $biblio_list = !$row && isset($pub_types['biblio']) && $path === trim((string) ($var('biblio_base') ?: 'biblio'), '/');
+    if ($biblio_list) {
+      $row = (object) ['name' => 'biblio', 'base_table' => 'node', 'id' => 'page', 'display_options' => ''];
+    }
     // A view defined in code (a Yale D7 feature module, as instrumentation's
     // news) has no views_display row. When D7 had no node at the path and its
     // last word names a list kind, the path is that view's page (hub feedback
@@ -1699,6 +1772,17 @@ if ($phase === 'post') {
     if (!$kind && count($view_types) === 1 && isset($catalog_types[$view_types[0]])) {
       $catalog_links[$view_types[0]][$path] = $link;
       continue;
+    }
+    // Publications ruling (Michael, 2026-12-18): a list of only the types
+    // the publications rule took is a Resource View with Year and Category
+    // filters, as is the Bibliography module's list.
+    $pub_view_types = $pub_types ? D7Context::viewDisplayTypes("{$row->name}-{$row->id}") : [];
+    $pub_list = $biblio_list || ($pub_view_types && !array_diff($pub_view_types, array_map('strval', array_keys($pub_types))));
+    if ($pub_list && in_array($kind, [NULL, 'resources'], TRUE)) {
+      $kind = 'resources';
+    }
+    else {
+      $pub_list = FALSE;
     }
     // Courses ruling: a link to D7's course list goes to the "Courses"
     // collection's landing page, made below.
@@ -2096,6 +2180,9 @@ if ($phase === 'post') {
       // with author and year are a Portrait Grid of the same (proposed).
       [$res_mode, $res_fields] = D7Context::resourceListShows($lopts);
       $views = ['' => HtmlToLayoutBuilder::resourceViewParams('', $per_page, 'field_publish_date:DESC', in_array($lopts['pager']['type'] ?? '', ['full', 'mini'], TRUE), $res_mode, $res_fields)];
+      if ($pub_list) {
+        $views[''] = HtmlToLayoutBuilder::withYearAndCategory($views['']);
+      }
     }
     // --- Rule gaps (Michael, 2026-12-03, list-search): a D7 keyword search
     // or taxonomy filter visitors could use turns on the list's search box or

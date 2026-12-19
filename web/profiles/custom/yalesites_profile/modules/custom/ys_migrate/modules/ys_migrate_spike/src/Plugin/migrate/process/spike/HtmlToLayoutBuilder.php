@@ -7492,6 +7492,22 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Resource View params with the Year and Category filters turned on.
+   *
+   * Publications ruling (Michael, 2026-12-18, yalesites-org/d7-migration#42):
+   * an old publications list page is a Resources View visitors can filter
+   * by Year and Category.
+   */
+  public static function withYearAndCategory(string $params): string {
+    $p = json_decode($params, TRUE) ?: [];
+    $p['exposed_filter_options'] = array_merge((array) ($p['exposed_filter_options'] ?? []), [
+      'show_year_filter' => 'show_year_filter',
+      'show_category_filter' => 'show_category_filter',
+    ]);
+    return json_encode($p);
+  }
+
+  /**
    * How a menu-linked D7 Views page's list comes over, for this display.
    *
    * Parity scan (2026-11-03, Green Chemistry): the list kind is chosen per D7

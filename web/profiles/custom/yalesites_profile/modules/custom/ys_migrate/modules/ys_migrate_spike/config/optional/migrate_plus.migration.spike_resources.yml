@@ -4,8 +4,12 @@ migration_group: ys_spike
 migration_tags: ['Drupal 7', 'spike']
 dependencies: { enforced: { module: [ys_migrate_spike] } }
 source:
-  plugin: d7_node
-  node_type: publications
+  # Publications ruling (Michael, 2026-12-18, yalesites-org/d7-migration#42):
+  # "publications" plus the types the publications rule took, each with its
+  # Publication Info as resource_* properties (SpikeResources). For those
+  # types the resource_* values come first; "publications" keeps its own
+  # field lists below.
+  plugin: spike_resources
   constants: { langcode: en, zero: 0, basic_html: basic_html, jan1: '-01-01' }
 process:
   langcode: constants/langcode
@@ -27,7 +31,8 @@ process:
   # Round 5: D7's summary, or the start of the body like D7 listings showed.
   # Rule gaps (Michael, 2026-12-03, meta-teaser): the D7 search description
   # after the hand-written teaser fields; a custom page title to metatags.
-  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['body/0/summary', 'body/0/value'], meta_after: 0 }
+  _body: { plugin: null_coalesce, source: [resource_body, 'body/0/value'] }
+  'field_teaser_text/value': { plugin: spike_teaser_text, source: ['body/0/summary', '@_body'], meta_after: 0 }
   field_metatags: { plugin: spike_meta_title, source: nid }
   'field_teaser_text/format': constants/basic_html
   # Round 3 (forscherlab): Yale D7 publications come in two field sets,
@@ -43,41 +48,67 @@ process:
   # Day round 12: greenchemistry's 'Link to publication', wgss's 'Publisher or Journal'.
   _link: { plugin: null_coalesce, source: ['field_doi_link/0/url', 'field_link_to_external_story/0/url', 'field_link_to_publication/0/url', 'field_pub_external_link/0/url', 'field_link_to_publisher/0/url'] }
   _issue: { plugin: null_coalesce, source: ['field_issue/0/value', 'field_issue_number/0/value'] }
+  _pub_year: { plugin: null_coalesce, source: [resource_year, '@_year'] }
+  _pub_journal: { plugin: null_coalesce, source: [resource_journal, '@_journal'] }
+  _pub_link: { plugin: null_coalesce, source: [resource_link, '@_link'] }
+  _pub_issue: { plugin: null_coalesce, source: [resource_issue, '@_issue'] }
+  _pub_volume: { plugin: null_coalesce, source: [resource_volume, 'field_volume/0/value'] }
+  _pub_pages: { plugin: null_coalesce, source: [resource_pages, 'field_pages/0/value'] }
   # No D7 year means no date: site_settings.php clears YaleSites' "now"
   # default after the migration (round 2 showed the migration date).
   field_publish_date:
-    - { plugin: skip_on_empty, source: '@_year', method: process }
-    - { plugin: concat, source: ['@_year', constants/jan1] }
+    - { plugin: skip_on_empty, source: '@_pub_year', method: process }
+    - { plugin: concat, source: ['@_pub_year', constants/jan1] }
+  # Publications ruling: the date shows as a year.
+  field_date_format:
+    - { plugin: skip_on_empty, source: resource_date_format, method: process }
+  # A document-like item links out only when it has no file.
   'field_external_source/uri':
-    - { plugin: skip_on_empty, source: '@_link', method: process }
-  field_journal_publication_name: '@_journal'
-  field_journal_publication_issue: '@_issue'
+    - { plugin: null_coalesce, source: [resource_external, '@_link'] }
+    - { plugin: skip_on_empty, method: process }
+  field_journal_publication_name: '@_pub_journal'
+  field_journal_publication_issue: '@_pub_issue'
+  'field_abstract/value':
+    - { plugin: skip_on_empty, source: resource_abstract, method: process }
+  'field_abstract/format': constants/basic_html
+  # ISBN or DOI as the Document Control Number.
+  field_cf_dcn: { plugin: spike_resource_dcn, source: resource_dcn }
   # Board 2026-10-24 (Michael): authors are always authors. A name matching a
   # migrated profile is an Affiliated Author, any other a Non-Affiliated one.
   # Day round 12: every author, not just the first (greenchemistry's authors
   # field holds one per value; wgss keeps co-authors in their own field).
   # Day round 18 (history): field_author_non_faculty_.
-  _authors: { plugin: get, source: [field_authors, field_author, field_co_author_co_editor, field_author_text, field_author_non_faculty_] }
+  _legacy_authors: { plugin: get, source: [field_authors, field_author, field_co_author_co_editor, field_author_text, field_author_non_faculty_] }
+  _authors: { plugin: null_coalesce, source: [resource_authors, '@_legacy_authors'] }
   # Day round 14: a D7 'Professor' reference names a faculty author directly.
   field_authors: { plugin: spike_resource_authors, source: '@_authors', part: affiliated, professor: field_professor }
   field_nonaffiliated_authors: { plugin: spike_resource_authors, source: '@_authors', part: nonaffiliated }
   _authors_text: { plugin: spike_resource_authors, source: '@_authors', part: text, professor: field_professor }
-  'field_citation/value':
+  _built_citation:
     plugin: spike_citation
     source:
       - '@_authors_text'
-      - '@_year'
-      - '@_journal'
-      - 'field_volume/0/value'
-      - '@_issue'
-      - 'field_pages/0/value'
-      - '@_link'
+      - '@_pub_year'
+      - '@_pub_journal'
+      - '@_pub_volume'
+      - '@_pub_issue'
+      - '@_pub_pages'
+      - '@_pub_link'
+  # D7's own citation text when the type had one.
+  'field_citation/value': { plugin: null_coalesce, source: [resource_citation, '@_built_citation'] }
   'field_citation/format': constants/basic_html
-  field_media: { plugin: migration_lookup, migration: spike_documents, source: 'field_upload_pdf/0/fid', no_stub: true }
-  field_teaser_media: { plugin: migration_lookup, migration: spike_media, source: 'field_publication_image/0/fid', no_stub: true }
+  _file: { plugin: null_coalesce, source: [resource_file, 'field_upload_pdf/0/fid'] }
+  _image: { plugin: null_coalesce, source: [resource_image, 'field_publication_image/0/fid'] }
+  field_media:
+    - { plugin: skip_on_empty, source: '@_file', method: process }
+    - { plugin: migration_lookup, migration: spike_documents, no_stub: true }
+  field_teaser_media:
+    - { plugin: skip_on_empty, source: '@_image', method: process }
+    - { plugin: migration_lookup, migration: spike_media, no_stub: true }
   # Rule gaps (Michael, 2026-12-03, terms): D7 terms as real terms, each
-  # vocabulary to Tags or Category (ExtraFields::termTarget).
-  _extra: { plugin: spike_extra_fields, source: [nid, type] }
+  # vocabulary to Tags or Category (ExtraFields::termTarget). Term fields
+  # the publications rule read as authors stay authors.
+  _extra: { plugin: spike_extra_fields, source: [nid, type], resource_picks: true }
   field_tags:
     - { plugin: get, source: '@_extra/tags' }
     - { plugin: skip_on_empty, method: process }
@@ -96,11 +127,11 @@ process:
       value_key: name
   layout_builder__layout:
     plugin: spike_html_to_layout_builder
-    source: 'body/0/value'
+    source: '@_body'
     file_dest_dir: d7
     bundle: resource
     # Day round 12 (wgss): D7 showed the book cover on the publication page.
-    lead_image: 'field_publication_image/0/fid'
+    lead_image: '@_image'
 destination:
   plugin: entity:node
   default_bundle: resource

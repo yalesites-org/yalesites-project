@@ -32,13 +32,17 @@ class UnmappedCatalogTypesTest extends UnitTestCase {
   /**
    * Other kinds never become catalog pages.
    *
-   * Publications and media wait for their own tickets; fragments, data
-   * collections, timelines, forums and system types are ruled out.
+   * Publications are Resources (yalesites-org/d7-migration#42); media waits
+   * for its own ticket; fragments, data collections, timelines, forums and
+   * system types are ruled out.
    *
    * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::recoveryRule
    */
   public function testOtherKindsAreNotCatalog(): void {
-    foreach (['biblio', 'publication', 'book', 'books', 'elti_resource', 'file_upload', 'research_item', 'multimedia', 'video', 'podcast',
+    foreach (['biblio', 'publication', 'book', 'books', 'elti_resource', 'file_upload', 'research_item'] as $type) {
+      $this->assertSame('resource', TypeMap::recoveryRule($type), $type);
+    }
+    foreach (['multimedia', 'video', 'podcast',
       'image_upload', 'family_event', 'lectures_colloquium', 'talks', 'feature_carousel', 'yale_rotating_feature', 'home_page_slideshow',
       'panel', 'links', 'ogc_records_retention', 'paper_record', 'school_or_department_affiliation', 'civil_rights_timeline', 'timeline',
       'course_schedule', 'api', 'lca_', 'reporting_issues', 'forum', 'poll', 'redirect_node', 'web_form', 'data_importer', 'bulk_enabler',

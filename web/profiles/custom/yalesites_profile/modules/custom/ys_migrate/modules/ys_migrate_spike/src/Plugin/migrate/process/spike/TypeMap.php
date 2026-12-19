@@ -180,13 +180,33 @@ class TypeMap extends ProcessPluginBase {
     . '|forum|poll|webform|web_form|redirect|importer|enabler|^something$|book_author|honorary/';
 
   /**
+   * Publication, book, bibliography and document-like type names.
+   *
+   * Unmigrated-content audit (Michael, 2026-12-18, publications,
+   * yalesites-org/d7-migration#42): book, publication, biblio, books,
+   * book_reviews, research_item, and document-like types (elti_resource,
+   * training_materials, file_upload, policy, private_files).
+   */
+  private const RESOURCE_WORDS = '/pub|paper|book|biblio|resource|file|document|pdf|material|polic|attachment|collection|download|lesson|teaching|journal|abstract|upload|guide|^research_item$/';
+
+  /**
+   * Resource-like names that belong to another kind.
+   *
+   * JIE's book authors fold into the books (siteSettings), data records and
+   * timelines stay in the archive, media and event-like items have their own
+   * ticket (yalesites-org/d7-migration#44), and homepage pieces are fragments.
+   */
+  private const NOT_RESOURCE = '/author|record|timeline|_schedule$|video|image|photo|gallery|podcast|media|audio|poster|flyer|event|lecture|seminar|talk|conferenc|colloq|series|session|carousel|slide|rotating|home|front|callout|hero|banner|promo|block|webform|web_form/';
+
+  /**
    * The recovery rule for each D7 type no earlier rule took.
    *
    * Unmigrated-content audit (Michael's rulings, 2026-12-18): types the
    * converter had no rule for, by kind. A type lands in exactly one rule, in
    * this order: people (profiles), FAQ (one Accordion page), feed copies and
-   * news-like types (posts), page-like types (pages), then catalog records
-   * (pages plus a list, the courses rule made general) for the rest.
+   * news-like types (posts), page-like types (pages), publications and
+   * documents (resources), then catalog records (pages plus a list, the
+   * courses rule made general) for the rest.
    *
    * @param array $types
    *   Published D7 node counts by type.
@@ -196,7 +216,8 @@ class TypeMap extends ProcessPluginBase {
    *   Types an earlier rule already handles (mapped, left out, listed).
    *
    * @return array<string, string>
-   *   Type => rule ("people", "faq", "feed", "news", "page" or "catalog"),
+   *   Type => rule ("people", "faq", "feed", "news", "page", "resource" or
+   *   "catalog"),
    *   for the types a rule takes.
    */
   public static function recoveryRules(array $types, array $fields, array $taken = []): array {
@@ -238,11 +259,140 @@ class TypeMap extends ProcessPluginBase {
     if (preg_match(self::PAGE_WORDS, $type) && !preg_match(self::NOT_PAGE, $type)) {
       return 'page';
     }
+    // Publications ruling (Michael, 2026-12-18): publications, books,
+    // bibliography entries and document-like types are Resources.
+    if (preg_match(self::RESOURCE_WORDS, $type) && !preg_match(self::NOT_RESOURCE, $type)) {
+      return 'resource';
+    }
     // Catalog records ruling (Michael, 2026-12-18): the general fallback.
     if (!preg_match(self::NOT_CATALOG, $type)) {
       return 'catalog';
     }
     return NULL;
+  }
+
+  /**
+   * Which D7 field fills each Resource field, for a type the rule took.
+   *
+   * Publications ruling (Michael, 2026-12-18, yalesites-org/d7-migration#42):
+   * Publication Info from the type's own fields, by name and field type:
+   * authors (Non-Affiliated Authors unless a profile matches), the year,
+   * journal (or publisher), volume, issue, pages, citation, abstract, ISBN
+   * or DOI (Document Control Number), one file (Resource Media), one image
+   * (teaser), a link (External Source when there is no file) and the body.
+   * Term fields are kept as terms (terms ruling); everything else is listed
+   * for the owner (unhomed()).
+   *
+   * @param array $fields
+   *   Field name => D7 field type, for the type.
+   *
+   * @return array
+   *   Role => field name; "authors" and "isbn" are lists, "author_names"
+   *   a list of [first name field, last name field].
+   */
+  public static function resourcePicks(array $fields): array {
+    $text = ['text', 'text_long', 'text_with_summary'];
+    $named = static function (string $re, array $types, string $not = '') use ($fields): array {
+      $out = [];
+      foreach ($fields as $f => $t) {
+        $f = (string) $f;
+        if (in_array($t, $types, TRUE) && preg_match($re, $f) && ($not === '' || !preg_match($not, $f))) {
+          $out[] = $f;
+        }
+      }
+      return $out;
+    };
+    $picks = [];
+    if (isset($fields['body'])) {
+      $picks['body'] = 'body';
+    }
+    elseif ($long = $named('/body|description/', ['text_long', 'text_with_summary'])) {
+      $picks['body'] = $long[0];
+    }
+    $picks['abstract'] = $named('/abstract|summary/', ['text_long', 'text_with_summary'])[0] ?? NULL;
+    // Authors: text, term or node reference fields named for them. A type
+    // with first and last name fields has those people as its authors (a
+    // fellow's publication, a book review's reviewers); a contact isn't one.
+    $picks['authors'] = $named('/author|contributor|edited_by|editor/', [...$text, 'taxonomy_term_reference', 'entityreference'], '/affilia|first|last|status|notes/');
+    $last = $named('/last_?name/', ['text'], '/contact/');
+    foreach ($picks['authors'] ? [] : $named('/first_?name/', ['text'], '/contact/') as $first) {
+      $pair = str_replace('first', 'last', $first);
+      $pair = isset($fields[$pair]) ? $pair : (count($last) === 1 ? $last[0] : NULL);
+      if ($pair !== NULL && in_array($pair, $last, TRUE)) {
+        $picks['author_names'][] = [$first, $pair];
+      }
+    }
+    // The year: a field named for the publication year or date first, then
+    // any year, then any date. Dates of office work (received, notified)
+    // and academic or fellowship years aren't publication dates.
+    $dated = ['number_integer', 'text', 'datetime', 'date', 'datestamp', 'list_text', 'list_integer'];
+    $not_pub = '/received|notified|fellowship|academic|semester|sort|order|bookid/';
+    $picks['year'] = $named('/publi.*(year|date)|year_of_pub|press_year/', $dated, $not_pub)[0]
+      ?? $named('/year/', $dated, $not_pub)[0]
+      ?? $named('/date/', ['datetime', 'date', 'datestamp'], $not_pub)[0] ?? NULL;
+    $picks['journal'] = $named('/journal|publisher|press|routledge/', [...$text, 'entityreference'], '/year|link|url|contact|notes|_issue|website/')[0] ?? NULL;
+    $picks['volume'] = $named('/volume/', ['text', 'number_integer'], '/year/')[0] ?? NULL;
+    $picks['issue'] = $named('/issue/', ['text', 'number_integer'], '/year/')[0] ?? NULL;
+    $picks['pages'] = isset($fields['field_pages']) ? 'field_pages' : NULL;
+    $picks['citation'] = $named('/citation/', $text)[0] ?? NULL;
+    $isbn = $named('/isbn/', ['text']);
+    usort($isbn, static fn($a, $b) => (str_contains($b, '13') <=> str_contains($a, '13')) ?: strcmp($a, $b));
+    $picks['isbn'] = $isbn;
+    $picks['doi'] = $named('/doi/', ['text', 'link_field', 'url'])[0] ?? NULL;
+    // The link: a DOI link, else one named for the item itself, else the
+    // type's only link. Social, video, review and conference links aren't
+    // the item.
+    $links = $named('/./', ['link_field', 'url'], '/facebook|twitter|social|video|conference|review|contact|process_map|instructor/');
+    $item_links = array_values(array_filter($links, static fn($f) => (bool) preg_match('/doi|publi|pub_|book|paper|story|external|source|resource|url|link|website|more_info|arxiv/', $f)));
+    $picks['link'] = $named('/doi/', ['link_field', 'url'])[0] ?? $item_links[0] ?? (count($links) === 1 ? $links[0] : NULL);
+    $files = $named('/./', ['file']);
+    $public = array_values(array_filter($files, static fn($f) => !preg_match('/private|protected/', $f)));
+    $picks['file'] = $public[0] ?? $files[0] ?? NULL;
+    $picks['image'] = $named('/./', ['image'], '/slideshow|gallery/')[0] ?? NULL;
+    return array_filter($picks, static fn($v) => $v !== NULL && $v !== []);
+  }
+
+  /**
+   * The fields of a Resource type that have no Resource home.
+   *
+   * Everything resourcePicks() didn't take, except term fields (kept as
+   * Tags or Category) and the title module's title_field.
+   *
+   * @return string[]
+   *   Field names, in the type's order.
+   */
+  public static function unhomed(array $fields, array $picks): array {
+    $taken = [];
+    array_walk_recursive($picks, static function ($f) use (&$taken) {
+      $taken[] = (string) $f;
+    });
+    $out = [];
+    foreach ($fields as $f => $t) {
+      if (!in_array((string) $f, $taken, TRUE) && $t !== 'taxonomy_term_reference' && $f !== 'title_field') {
+        $out[] = (string) $f;
+      }
+    }
+    return $out;
+  }
+
+  /**
+   * The D7 types a Resource type's author references point at, to fold in.
+   *
+   * Publications ruling (Michael, 2026-12-18): JIE's book_author items are
+   * the books' authors, not items of their own. A referenced type folds when
+   * its name says author and no rule mapped it.
+   *
+   * @param array $referenced
+   *   Referenced D7 type => count of its published items.
+   * @param string[] $mapped
+   *   Types a rule already handles.
+   *
+   * @return string[]
+   *   The types that fold into their books.
+   */
+  public static function foldedAuthorTypes(array $referenced, array $mapped): array {
+    return array_values(array_filter(array_map('strval', array_keys($referenced)),
+      static fn($t) => (bool) preg_match('/author/', $t) && !in_array($t, $mapped, TRUE)));
   }
 
   /**
