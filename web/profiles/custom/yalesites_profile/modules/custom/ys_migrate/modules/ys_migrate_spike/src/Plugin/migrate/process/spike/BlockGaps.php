@@ -341,12 +341,22 @@ final class BlockGaps {
           continue;
         }
         // Paragraphs inside a quote box; a last one that is a dash line is
-        // the speaker.
+        // the speaker. A box with loose text beside its paragraphs is left
+        // alone, so no page text is dropped (Dave, yalesites-org/d7-migration#64).
         $paras = [];
+        $loose = FALSE;
         foreach ($el->childNodes as $c) {
-          if ($c instanceof \DOMElement && in_array(strtolower($c->tagName), ['p', 'div'], TRUE) && ($t = self::nodeText($c)) !== '') {
-            $paras[] = $t;
+          if ($c instanceof \DOMElement && in_array(strtolower($c->tagName), ['p', 'div'], TRUE)) {
+            if (($t = self::nodeText($c)) !== '') {
+              $paras[] = $t;
+            }
           }
+          elseif (trim(str_replace("\xC2\xA0", ' ', $c->textContent)) !== '') {
+            $loose = TRUE;
+          }
+        }
+        if ($paras && $loose) {
+          continue;
         }
         $paras = $paras ?: [$text];
         $cite = '';

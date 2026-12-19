@@ -172,6 +172,18 @@ class BlockGapRulesTest extends UnitTestCase {
     $this->assertSame(['text'], self::types('<div class="quote"><p>Our program trains the next generation of conservation leaders.</p></div>'));
     // A quote with a link keeps its link as text.
     $this->assertSame(['text'], self::types('<p class="pullquote">“Read the <a href="/report">full report</a> for the details.” — Dean</p>'));
+    // Loose text beside a paragraph in a quote box is never dropped
+    // (Dave, yalesites-org/d7-migration#64).
+    foreach ([
+      '<div class="quote">Intro <p>"x." - A</p></div>' => ['Intro', '"x." - A'],
+      '<div class="quote">Our scholars say it best: <p>“The intellectual and physical work has been deeply rewarding.” — Sam Lee</p></div>' => ['Our scholars say it best:', 'deeply rewarding', 'Sam Lee'],
+    ] as $html => $kept) {
+      $parts = HtmlToLayoutBuilder::splitHtml($html);
+      $this->assertSame(['text'], array_column($parts, 'type'), $html);
+      foreach ($kept as $bit) {
+        $this->assertStringContainsString($bit, $parts[0]['html'], $html);
+      }
+    }
     $this->assertFalse(BlockGaps::readsAsQuote('“Speaking of Power”'));
     $this->assertTrue(BlockGaps::readsAsQuote('“We did it.”'));
   }
