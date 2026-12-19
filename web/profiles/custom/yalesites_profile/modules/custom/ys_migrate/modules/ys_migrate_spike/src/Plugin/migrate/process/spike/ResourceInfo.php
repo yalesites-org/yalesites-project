@@ -107,7 +107,7 @@ final class ResourceInfo {
     $journal = isset($picks['journal']) ? ($ref((string) $picks['journal'])[0] ?? '') : '';
     return [
       'authors' => array_values(array_unique($authors)),
-      'year' => self::year($first($picks['year'] ?? NULL)),
+      'year' => self::yearOf($first($picks['year'] ?? NULL)),
       'journal' => $journal,
       'volume' => $first($picks['volume'] ?? NULL),
       'issue' => $first($picks['issue'] ?? NULL),
@@ -181,6 +181,59 @@ final class ResourceInfo {
       return trim("$first $last");
     }
     return $name;
+  }
+
+  /**
+   * The resource_* row properties the migration reads, from values().
+   *
+   * A year shows as a year (Date Format "year_only"); a document-like item
+   * links out (External Source) only when it has no file; no D7 citation is
+   * NULL, so the migration builds one from the parts.
+   *
+   * @return array
+   *   Source property name => value.
+   */
+  public static function rowProperties(array $values): array {
+    $out = [];
+    foreach ($values as $key => $value) {
+      $out["resource_$key"] = $key === 'citation' && $value === '' ? NULL : $value;
+    }
+    $out['resource_date_format'] = ($values['year'] ?? '') !== '' ? 'year_only' : '';
+    $out['resource_external'] = ($values['file'] ?? '') === '' ? (string) ($values['link'] ?? '') : '';
+    return $out;
+  }
+
+  /**
+   * The name a referenced node stands for.
+   *
+   * A person (an author reference) is "First Last" from the node's own name
+   * fields, else its title turned round ("Last, First"); anything else (a
+   * publisher) is its title as it is ("Springer, New York").
+   *
+   * @param string $title
+   *   The node's title.
+   * @param array $parts
+   *   'first' and 'last' from the node's name fields, when it has them.
+   * @param bool $person
+   *   Whether an author field refers to it.
+   */
+  public static function refName(string $title, array $parts, bool $person): string {
+    if (!$person) {
+      return trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($title), ENT_QUOTES | ENT_HTML5)));
+    }
+    $full = trim(($parts['first'] ?? '') . ' ' . ($parts['last'] ?? ''));
+    return $full !== '' && isset($parts['last']) ? $full : self::personName($title);
+  }
+
+  /**
+   * The year in a D7 year field value, a Unix timestamp included.
+   *
+   * Review (Dave, yalesites-org/d7-migration#52): a datestamp field stores
+   * seconds (1552435200), which year() alone reads as no year.
+   */
+  public static function yearOf(string $value): string {
+    $value = trim($value);
+    return preg_match('/^-?\d{9,11}$/', $value) ? self::year(gmdate('Y', (int) $value)) : self::year($value);
   }
 
   /**

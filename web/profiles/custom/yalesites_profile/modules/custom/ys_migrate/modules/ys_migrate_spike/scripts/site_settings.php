@@ -865,7 +865,7 @@ if ($phase === 'post') {
       $f = (string) ($picks['year'] ?? '');
       if ($f !== '' && preg_match('/^[a-z0-9_]+$/', $f) && $d7->schema()->tableExists("field_data_$f") && $d7->schema()->fieldExists("field_data_$f", "{$f}_value")) {
         foreach ($d7->query("SELECT entity_id, {$f}_value FROM {field_data_$f} WHERE entity_type = 'node' AND bundle = :b AND delta = 0", [':b' => $rtype])->fetchAllKeyed() as $enid => $v) {
-          if (ResourceInfo::year((string) $v) !== '') {
+          if (ResourceInfo::yearOf((string) $v) !== '') {
             $years[$enid] = TRUE;
           }
         }

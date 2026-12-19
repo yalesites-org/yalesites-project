@@ -55,14 +55,9 @@ class SpikeResources extends Node {
     if ($type === 'biblio' && $this->getDatabase()->schema()->tableExists('biblio')) {
       $values = ResourceInfo::biblio($this->biblioRow((int) $row->getSourceProperty('nid'), (int) $row->getSourceProperty('vid')), $this->contributors((int) $row->getSourceProperty('nid'), (int) $row->getSourceProperty('vid'))) + $values;
     }
-    foreach ($values as $key => $value) {
-      // No D7 citation: the migration builds one from the parts.
-      $row->setSourceProperty("resource_$key", $key === 'citation' && $value === '' ? NULL : $value);
+    foreach (ResourceInfo::rowProperties($values) as $property => $value) {
+      $row->setSourceProperty($property, $value);
     }
-    // Publication date shown as a year (publications ruling).
-    $row->setSourceProperty('resource_date_format', $values['year'] !== '' ? 'year_only' : '');
-    // A document-like item: its file, or else its link as External Source.
-    $row->setSourceProperty('resource_external', $values['file'] === '' ? $values['link'] : '');
     return $result;
   }
 
@@ -82,10 +77,16 @@ class SpikeResources extends Node {
   private function names(array $picks, array $items): array {
     $nids = [];
     $tids = [];
+    $people = [];
     foreach ([...(array) ($picks['authors'] ?? []), $picks['journal'] ?? ''] as $f) {
       foreach ((array) ($items[$f] ?? []) as $item) {
         if (isset($item['target_id'])) {
           $nids[] = (int) $item['target_id'];
+          // Review (Dave, yalesites-org/d7-migration#52): only an author
+          // reference is a person; a publisher keeps its title as it is.
+          if ($f !== ($picks['journal'] ?? '')) {
+            $people[(int) $item['target_id']] = TRUE;
+          }
         }
         if (isset($item['tid'])) {
           $tids[] = (int) $item['tid'];
@@ -110,8 +111,7 @@ class SpikeResources extends Node {
         }
       }
       foreach ($db->query('SELECT nid, title FROM {node} WHERE nid IN (:n[])', [':n[]' => $nids])->fetchAllKeyed() as $nid => $title) {
-        $full = trim(($parts[$nid]['first'] ?? '') . ' ' . ($parts[$nid]['last'] ?? ''));
-        $names['node'][$nid] = $full !== '' && isset($parts[$nid]['last']) ? $full : ResourceInfo::personName((string) $title);
+        $names['node'][$nid] = ResourceInfo::refName((string) $title, $parts[$nid] ?? [], isset($people[(int) $nid]));
       }
     }
     return $names;

@@ -255,4 +255,64 @@ class PublicationsResourcesTest extends UnitTestCase {
     $this->assertSame(['resource_authors', '@_legacy_authors'], $yml['process']['_authors']['source']);
   }
 
+  /**
+   * A datestamp year field gives the year (review on #52).
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ResourceInfo::values
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ResourceInfo::yearOf
+   */
+  public function testDatestampYear(): void {
+    $picks = TypeMap::resourcePicks(['field_publication_date' => 'datestamp']);
+    $this->assertSame('field_publication_date', $picks['year']);
+    // 2019-03-13 00:00 UTC, as D7 stores a datestamp.
+    $values = ResourceInfo::values($picks, ['field_publication_date' => [['value' => '1552435200']]]);
+    $this->assertSame('2019', $values['year']);
+    $this->assertSame(['2019', '2016', ''], [ResourceInfo::yearOf('1552435200'), ResourceInfo::yearOf('2016'), ResourceInfo::yearOf('')]);
+  }
+
+  /**
+   * The row properties the migration reads: year format, link out, citation.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ResourceInfo::rowProperties
+   */
+  public function testRowProperties(): void {
+    $picks = TypeMap::resourcePicks([
+      'field_year' => 'number_integer',
+      'field_file' => 'file',
+      'field_link' => 'link_field',
+      'field_citation' => 'text_long',
+    ]);
+    // A year, a file and a link: shown as a year, the file wins, no link out.
+    $with = ResourceInfo::rowProperties(ResourceInfo::values($picks, [
+      'field_year' => [['value' => '2019']],
+      'field_file' => [['fid' => '12']],
+      'field_link' => [['url' => 'https://example.org/report']],
+      'field_citation' => [['value' => 'Doe, J. (2019). Report.']],
+    ]));
+    $this->assertSame('year_only', $with['resource_date_format']);
+    $this->assertSame('', $with['resource_external']);
+    $this->assertSame('12', $with['resource_file']);
+    $this->assertSame('<p>Doe, J. (2019). Report.</p>', $with['resource_citation']);
+    // No year, no file, no citation: no date format, the link goes out, and
+    // the citation is NULL so the migration builds one.
+    $without = ResourceInfo::rowProperties(ResourceInfo::values($picks, [
+      'field_link' => [['url' => 'https://example.org/report']],
+    ]));
+    $this->assertSame('', $without['resource_date_format']);
+    $this->assertSame('https://example.org/report', $without['resource_external']);
+    $this->assertArrayHasKey('resource_citation', $without);
+    $this->assertNull($without['resource_citation']);
+  }
+
+  /**
+   * A publisher reference keeps its title; an author's is turned round.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ResourceInfo::refName
+   */
+  public function testReferenceNames(): void {
+    $this->assertSame('Springer, New York', ResourceInfo::refName('Springer, New York', [], FALSE));
+    $this->assertSame('Frank Ackerman', ResourceInfo::refName('Ackerman, Frank', [], TRUE));
+    $this->assertSame('H. Aalderink', ResourceInfo::refName('Aalderink, H.', ['first' => 'H.', 'last' => 'Aalderink'], TRUE));
+  }
+
 }
