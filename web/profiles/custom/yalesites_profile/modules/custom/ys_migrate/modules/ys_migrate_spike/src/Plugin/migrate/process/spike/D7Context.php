@@ -2796,6 +2796,61 @@ final class D7Context {
   }
 
   /**
+   * The block an off-menu list page (offMenuListPages()) holds.
+   *
+   * Approvals board (Michael, 2026-12-19): a people list is a Profiles View
+   * of their Affiliation terms, shaped like the D7 display; a video or
+   * podcast list is a Pages View of that page Category; anything else (the
+   * publication-like types) is a Resource View with Year and Category
+   * filters. Only Resource Views use the resource_view block type.
+   *
+   * @param string $kind
+   *   'profiles', 'video', 'podcast' or 'resources'.
+   * @param string $title
+   *   The page and block title.
+   * @param array $in
+   *   What the run read for it: 'tids' (affiliation term IDs) and 'shape'
+   *   (viewDisplayShape(), NULL when unreadable) for profiles; 'media_tid'
+   *   (page Category term, NULL when none) and 'count' for video/podcast;
+   *   'options' (the D7 display's options over its default's) and
+   *   'per_page' for resources.
+   *
+   * @return array
+   *   ['bundle' => block_content type, 'params' => View params JSON, ''
+   *   when there is nothing to list, 'values' => block_content values].
+   */
+  public static function offMenuListBlock(string $kind, string $title, array $in): array {
+    $bundle = 'view';
+    if ($kind === 'profiles') {
+      $tids = array_map('intval', (array) ($in['tids'] ?? []));
+      sort($tids);
+      $params = HtmlToLayoutBuilder::viewParams('profiles', implode(',', $tids));
+      if (isset($in['shape'])) {
+        try {
+          $params = json_encode(HtmlToLayoutBuilder::applyD7Shape(json_decode($params, TRUE) ?: [], (array) $in['shape']));
+        }
+        catch (\Exception) {
+        }
+      }
+    }
+    elseif (in_array($kind, ['video', 'podcast'], TRUE)) {
+      $params = isset($in['media_tid']) ? HtmlToLayoutBuilder::mediaListParams((string) $in['media_tid'], (int) ($in['count'] ?? 0)) : '';
+    }
+    else {
+      $opts = (array) ($in['options'] ?? []);
+      [$mode, $fields] = self::resourceListShows($opts);
+      $params = HtmlToLayoutBuilder::withYearAndCategory(HtmlToLayoutBuilder::resourceViewParams('', (int) ($in['per_page'] ?? 0), 'field_publish_date:DESC', in_array($opts['pager']['type'] ?? '', ['full', 'mini'], TRUE), $mode, $fields));
+      $bundle = 'resource_view';
+    }
+    $field = $bundle === 'resource_view' ? 'field_view_resource_params' : 'field_view_params';
+    return [
+      'bundle' => $bundle,
+      'params' => $params,
+      'values' => ['type' => $bundle, 'info' => $title, 'reusable' => FALSE, $field => ['params' => $params]],
+    ];
+  }
+
+  /**
    * D7 pages that showed a list of FAQs in their content, as node paths.
    *
    * Michael (approvals board, 2026-12-19, light.yale.edu's three audience

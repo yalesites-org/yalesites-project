@@ -85,6 +85,63 @@ class ApprovalsBoardTest extends UnitTestCase {
   }
 
   /**
+   * Each off-menu list page gets the right block and View params.
+   *
+   * Dave's review of yalesites-org/d7-migration#63: the profiles,
+   * video/podcast and resources branches, and view vs resource_view.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::offMenuListBlock
+   */
+  public function testOffMenuListBlock(): void {
+    // People: a Profiles View of the affiliation terms, sorted, in a view
+    // block, shaped like the D7 display (a full pager of 25 here).
+    $shape = D7Context::shapeFromOptions(['style_plugin' => 'list', 'pager' => ['type' => 'full', 'options' => ['items_per_page' => '25']], 'fields' => ['title' => []]]);
+    $b = D7Context::offMenuListBlock('profiles', 'Speakers', ['tids' => ['12', '3'], 'shape' => $shape]);
+    $this->assertSame('view', $b['bundle']);
+    $p = json_decode($b['params'], TRUE);
+    $this->assertSame(['profile'], $p['filters']['types']);
+    $this->assertSame([3, 12], $p['filters']['terms_include']);
+    $this->assertSame('pager', $p['display']);
+    $this->assertSame(25, $p['limit']);
+    $this->assertSame(['type' => 'view', 'info' => 'Speakers', 'reusable' => FALSE, 'field_view_params' => ['params' => $b['params']]], $b['values']);
+    // Without a readable D7 shape the plain Profiles View stays.
+    $this->assertSame(HtmlToLayoutBuilder::viewParams('profiles', '3,12'), D7Context::offMenuListBlock('profiles', 'Speakers', ['tids' => [12, 3], 'shape' => NULL])['params']);
+
+    // Videos and podcasts: a Pages View of that page Category, paged at 20+.
+    foreach (['video' => '41', 'podcast' => '42'] as $kind => $tid) {
+      $b = D7Context::offMenuListBlock($kind, 'Media', ['media_tid' => $tid, 'count' => 25]);
+      $this->assertSame('view', $b['bundle']);
+      $this->assertSame(HtmlToLayoutBuilder::mediaListParams($tid, 25), $b['params']);
+      $p = json_decode($b['params'], TRUE);
+      $this->assertSame(['page'], $p['filters']['types']);
+      $this->assertSame([(int) $tid], $p['filters']['terms_include']);
+      $this->assertSame('pager', $p['display']);
+      $this->assertArrayHasKey('field_view_params', $b['values']);
+    }
+    // No page Category for it: nothing to list, so no page.
+    $this->assertSame('', D7Context::offMenuListBlock('video', 'Videos', ['media_tid' => NULL, 'count' => 5])['params']);
+
+    // Publications: a Resource View with Year and Category filters, in a
+    // resource_view block, showing what D7 showed per item.
+    $opts = ['pager' => ['type' => 'full'], 'fields' => ['title' => [], 'field_cover' => ['type' => 'image'], 'field_authors' => []]];
+    $b = D7Context::offMenuListBlock('resources', 'Publications', ['options' => $opts, 'per_page' => 10]);
+    $this->assertSame('resource_view', $b['bundle']);
+    $p = json_decode($b['params'], TRUE);
+    $this->assertSame(['resource'], $p['filters']['types']);
+    $this->assertSame('portrait_grid', $p['view_mode']);
+    $this->assertSame(['show_thumbnail' => 'show_thumbnail', 'show_authors' => 'show_authors'], $p['field_options']);
+    $this->assertSame('pager', $p['display']);
+    $this->assertSame(10, $p['limit']);
+    $this->assertSame('field_publish_date:DESC', $p['sort_by']);
+    $this->assertSame('show_year_filter', $p['exposed_filter_options']['show_year_filter']);
+    $this->assertSame('show_category_filter', $p['exposed_filter_options']['show_category_filter']);
+    $this->assertSame(['type' => 'resource_view', 'info' => 'Publications', 'reusable' => FALSE, 'field_view_resource_params' => ['params' => $b['params']]], $b['values']);
+    // No pager on D7: the first page's items only, condensed.
+    $p = json_decode(D7Context::offMenuListBlock('resources', 'Papers', ['options' => [], 'per_page' => 10])['params'], TRUE);
+    $this->assertSame(['limit', 'condensed'], [$p['display'], $p['view_mode']]);
+  }
+
+  /**
    * A tiny in-memory D7 for the FAQ blocks and form uploads.
    */
   private function d7(array $sql): void {

@@ -2615,16 +2615,13 @@ if ($phase === 'post') {
     $otypes = D7Context::viewDisplayTypes((string) $olist['view']);
     $otitle = (string) ($olist['title'] ?? '') !== '' ? (string) $olist['title'] : ucfirst(str_replace(['-', '_'], ' ', basename((string) $opath)));
     $count = 0;
-    $obundle = 'view';
-    $oparams = '';
+    $oin = [];
     if ($olist['kind'] === 'profiles') {
       $names = array_values(array_unique(array_map(static fn($t) => (string) ($off_people[$t] ?? ''), $otypes)));
-      $tids = $names ? array_values(\Drupal::entityQuery('taxonomy_term')->accessCheck(FALSE)->condition('vid', 'affiliation')->condition('name', $names, 'IN')->execute()) : [];
-      $count = $tids ? (int) \Drupal::entityQuery('node')->accessCheck(FALSE)->condition('type', 'profile')->condition('status', 1)->condition('field_affiliation', $tids, 'IN')->count()->execute() : 0;
-      sort($tids);
-      $oparams = HtmlToLayoutBuilder::viewParams('profiles', implode(',', $tids));
+      $oin['tids'] = $names ? array_values(\Drupal::entityQuery('taxonomy_term')->accessCheck(FALSE)->condition('vid', 'affiliation')->condition('name', $names, 'IN')->execute()) : [];
+      $count = $oin['tids'] ? (int) \Drupal::entityQuery('node')->accessCheck(FALSE)->condition('type', 'profile')->condition('status', 1)->condition('field_affiliation', $oin['tids'], 'IN')->count()->execute() : 0;
       try {
-        $oparams = json_encode(HtmlToLayoutBuilder::applyD7Shape(json_decode($oparams, TRUE) ?: [], D7Context::viewDisplayShape((string) $olist['view'])));
+        $oin['shape'] = D7Context::viewDisplayShape((string) $olist['view']);
       }
       catch (\Exception) {
       }
@@ -2633,31 +2630,28 @@ if ($phase === 'post') {
       foreach ($d7->query('SELECT nid FROM {node} WHERE type IN (:t[]) AND status = 1', [':t[]' => $otypes])->fetchCol() as $mnid) {
         $count += $lookup('migrate_map_spike_pages', $mnid) ? 1 : 0;
       }
-      $oparams = isset($media_terms[$olist['kind']]) ? HtmlToLayoutBuilder::mediaListParams((string) $media_terms[$olist['kind']], $count) : '';
+      $oin = ['media_tid' => $media_terms[$olist['kind']] ?? NULL, 'count' => $count];
     }
     else {
       foreach ($d7->query('SELECT nid FROM {node} WHERE type IN (:t[]) AND status = 1', [':t[]' => $otypes])->fetchCol() as $rnid) {
         $count += $lookup('migrate_map_spike_resources', $rnid) ? 1 : 0;
       }
-      $oopts = (@unserialize((string) $d7->query("SELECT d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id = :d", [':v' => $oview, ':d' => $odisplay])->fetchField(), ['allowed_classes' => FALSE]) ?: [])
+      $oin['options'] = (@unserialize((string) $d7->query("SELECT d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id = :d", [':v' => $oview, ':d' => $odisplay])->fetchField(), ['allowed_classes' => FALSE]) ?: [])
         + (@unserialize((string) $d7->query("SELECT d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id = 'default'", [':v' => $oview])->fetchField(), ['allowed_classes' => FALSE]) ?: []);
-      $per_page = 0;
+      $oin['per_page'] = 0;
       try {
-        $per_page = D7Context::viewItemsPerPage((string) $olist['view']);
+        $oin['per_page'] = D7Context::viewItemsPerPage((string) $olist['view']);
       }
       catch (\Exception) {
       }
-      [$res_mode, $res_fields] = D7Context::resourceListShows($oopts);
-      $oparams = HtmlToLayoutBuilder::withYearAndCategory(HtmlToLayoutBuilder::resourceViewParams('', $per_page, 'field_publish_date:DESC', in_array($oopts['pager']['type'] ?? '', ['full', 'mini'], TRUE), $res_mode, $res_fields));
-      $obundle = 'resource_view';
     }
-    if (!$count || $oparams === '') {
+    $oblk = D7Context::offMenuListBlock((string) $olist['kind'], $otitle, $oin);
+    $obundle = $oblk['bundle'];
+    if (!$count || $oblk['params'] === '') {
       $out['notes'][] = sprintf('List page /%s (not in the main menu): none of its items came over published, so no page was made (approvals board, 2026-12-19).', $opath);
       continue;
     }
-    $oblock = \Drupal::entityTypeManager()->getStorage('block_content')->create($obundle === 'resource_view'
-      ? ['type' => 'resource_view', 'info' => $otitle, 'reusable' => FALSE, 'field_view_resource_params' => ['params' => $oparams]]
-      : ['type' => 'view', 'info' => $otitle, 'reusable' => FALSE, 'field_view_params' => ['params' => $oparams]]);
+    $oblock = \Drupal::entityTypeManager()->getStorage('block_content')->create($oblk['values']);
     $oblock->save();
     $opage = $nodes->create(['type' => 'page', 'title' => $otitle, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
     $opage->set('layout_builder__layout', array_merge($default_sections, [
