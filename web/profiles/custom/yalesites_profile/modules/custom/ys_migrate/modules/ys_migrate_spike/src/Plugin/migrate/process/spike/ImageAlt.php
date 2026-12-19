@@ -103,6 +103,17 @@ class ImageAlt extends ProcessPluginBase {
   }
 
   /**
+   * The key the runner staged alt text under, for a staged file URI.
+   *
+   * The path under public://d7_source/, or '' when the URI isn't there (no
+   * staged alt can match, so the alt stays empty and is logged as such).
+   */
+  public static function stagedRel(string $staged): string {
+    $prefix = 'public://d7_source/';
+    return str_starts_with($staged, $prefix) ? substr($staged, strlen($prefix)) : '';
+  }
+
+  /**
    * The runner's staged alt text and Yale-only image list, read once.
    *
    * @return array{alt: array<string, string>, yale_only: string[]}
