@@ -15,6 +15,13 @@ cd "$ROOT" || exit 1
 # Deprecation notices from contrib code are reported but must not fail the build.
 export SYMFONY_DEPRECATIONS_HELPER="${SYMFONY_DEPRECATIONS_HELPER:-weak}"
 
+# Drupal 11.5 reads the deprecation ignore file from the PHPUnit extension
+# config. The helper setting above turns project ignores on, and without a file
+# the bootstrap dies. Point it at core's own list.
+if [ -z "${DRUPAL_DEPRECATION_FILTER_CONFIG:-}" ]; then
+  export DRUPAL_DEPRECATION_FILTER_CONFIG='{"projectIgnoreFile":"core/.deprecation-ignore.txt"}'
+fi
+
 failed=()
 ran=0
 for dir in "$MODULES_DIR"/*/tests/src/Unit "$MODULES_DIR"/*/modules/*/tests/src/Unit; do

@@ -1,0 +1,12 @@
+diff --git a/chosen.libraries.yml b/chosen.libraries.yml
+--- a/chosen.libraries.yml
++++ b/chosen.libraries.yml
+@@ -26,3 +26,8 @@
+ chosen.bef:
+   js:
+     js/chosen-bef.js: {}
++  dependencies:
++    - core/drupal
++    - core/jquery
++    - core/once
++    - chosen/drupal.chosen

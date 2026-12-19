@@ -5,6 +5,7 @@ confirm_type_modal:
     theme:
       css/ys_alert.css: {}
   dependencies:
+    - core/drupal
     - core/drupal.ajax
     - core/drupal.dialog
     - core/drupal.message

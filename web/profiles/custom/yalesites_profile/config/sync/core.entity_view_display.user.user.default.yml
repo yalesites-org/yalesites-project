@@ -13,6 +13,7 @@ bundle: user
 mode: default
 content: {  }
 hidden:
+  created: true
   field_first_name: true
   field_last_name: true
   member_for: true
