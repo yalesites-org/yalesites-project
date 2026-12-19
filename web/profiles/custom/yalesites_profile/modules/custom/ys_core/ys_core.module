@@ -736,6 +736,44 @@ function ys_core_preprocess_region(&$variables) {
  */
 function ys_core_form_user_login_form_alter(&$form, FormStateInterface $form_state, $form_id) {
   $form['#submit'][] = 'ys_core_user_login_form_submit';
+
+  // Say why a local account cannot sign in, before core's generic error.
+  $position = array_search('::validateFinal', $form['#validate'], TRUE);
+  if ($position === FALSE) {
+    $form['#validate'][] = 'ys_core_user_login_local_account_validate';
+  }
+  else {
+    array_splice($form['#validate'], $position, 0, ['ys_core_user_login_local_account_validate']);
+  }
+}
+
+/**
+ * Explains that a local (non-NetID) account cannot sign in with a password.
+ *
+ * LocalAccountAuthentication already refuses the sign-in; this only swaps
+ * core's generic "Unrecognized username or password" for a message naming CAS
+ * and NetID. As with the CAS module's equivalent, it appears only when the
+ * password is right, so it does not reveal which usernames are local accounts.
+ *
+ * @see \Drupal\ys_core\LocalAccountAuthentication
+ */
+function ys_core_user_login_local_account_validate(array &$form, FormStateInterface $form_state): void {
+  if ($form_state->get('uid') || $form_state->get('flood_control_triggered') || $form_state->hasAnyErrors()) {
+    return;
+  }
+  $container = \Drupal::getContainer();
+  if (!$container->has('ys_core.local_account_authentication')) {
+    return;
+  }
+  $guard = $container->get('ys_core.local_account_authentication');
+  $account = $guard->lookupAccount($form_state->getValue('name'));
+  if (!$account || !$guard->isLocalLoginBlocked($account)) {
+    return;
+  }
+  $password = trim((string) $form_state->getValue('pass'));
+  if ($container->get('password')->check($password, $account->getPassword())) {
+    $form_state->setErrorByName('name', t('This account cannot sign in with a password. Sign in with your NetID using the CAS login link, or contact a site administrator.'));
+  }
 }
 
 /**
@@ -744,6 +782,35 @@ function ys_core_form_user_login_form_alter(&$form, FormStateInterface $form_sta
 function ys_core_user_login_form_submit($form, FormStateInterface $form_state) {
   $url = Url::fromRoute('<front>');
   $form_state->setRedirectUrl($url);
+}
+
+/**
+ * Implements hook_mail_alter().
+ *
+ * Stops the core emails that carry a one-time login link for local accounts
+ * that cannot sign in with a password: password reset, the welcome email for an
+ * admin-created account, and the activation email. The link logs the person in
+ * without a password, which would skip CAS and MFA just as a password sign-in
+ * would. The link route is shared with `drush uli`, so the email is suppressed
+ * rather than the route blocked, which keeps platform support access working.
+ *
+ * @see \Drupal\ys_core\LocalAccountAuthentication
+ */
+function ys_core_mail_alter(array &$message): void {
+  $login_link_mails = [
+    'user_password_reset',
+    'user_register_admin_created',
+    'user_register_no_approval_required',
+    'user_status_activated',
+  ];
+  if (!in_array($message['id'], $login_link_mails, TRUE) || empty($message['params']['account'])) {
+    return;
+  }
+  $container = \Drupal::getContainer();
+  if ($container->has('ys_core.local_account_authentication')
+    && $container->get('ys_core.local_account_authentication')->isLocalLoginBlocked($message['params']['account'])) {
+    $message['send'] = FALSE;
+  }
 }
 
 /**
