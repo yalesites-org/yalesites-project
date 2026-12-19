@@ -23,6 +23,12 @@
  * - display: 'swatches' or 'dropdown'.
  * - group_label: The accessible name of the picker (the field title).
  * - palette_options: Array of palette options with keys and labels.
+ * - palette_groups: Optional. Dropdown only. A list of groups, each with a
+ *   'label' and the 'keys' of the palette_options it holds, in order. The
+ *   dropdown shows each label as a heading above its options. Headings are
+ *   not options, so arrow keys skip them, and each group is a named
+ *   role="group" so a screen reader announces an option's group. Without
+ *   groups the list is flat.
  * - global_theme: The current global theme value (e.g., 'one', 'two', etc.).
  * - selected_value: The currently selected palette value.
  * - color_info: Array of color information for each palette option, containing:
@@ -44,6 +50,15 @@
     {% endif %}
   </span>
 {% endmacro %}
+{% macro dropdown_option(key, label, selected_value, color) %}
+  {% import _self as picker %}
+  {% set is_selected = selected_value == key %}
+  {% set swatch_name = (color.token_name ?? '') ?: label %}
+  <div class="palette-dropdown-option" data-palette="{{ key }}" data-selected="{{ is_selected ? 'true' : 'false' }}" role="option" aria-selected="{{ is_selected ? 'true' : 'false' }}" aria-label="{{ swatch_name }}{% if color.hex ?? '' %} - {{ color.hex }}{% endif %}">
+    {{ picker.dropdown_content(color, swatch_name) }}
+    <span class="palette-dropdown-check" aria-hidden="true"></span>
+  </div>
+{% endmacro %}
 {% import _self as picker %}
 {% set option_keys = palette_options|keys %}
 {% set tab_stop = selected_value in option_keys ? selected_value : option_keys|first %}
@@ -59,15 +74,21 @@
       <span class="palette-dropdown-chevron" aria-hidden="true"></span>
     </div>
     <div class="palette-dropdown-list" data-palette-container role="listbox"{% if group_label %} aria-label="{{ group_label }}"{% endif %}>
-      {% for key, label in palette_options %}
-        {% set is_selected = selected_value == key %}
-        {% set color = color_info[key] ?? {} %}
-        {% set swatch_name = (color.token_name ?? '') ?: label %}
-        <div class="palette-dropdown-option" data-palette="{{ key }}" data-selected="{{ is_selected ? 'true' : 'false' }}" role="option" aria-selected="{{ is_selected ? 'true' : 'false' }}" aria-label="{{ swatch_name }}{% if color.hex ?? '' %} - {{ color.hex }}{% endif %}">
-          {{ picker.dropdown_content(color, swatch_name) }}
-          <span class="palette-dropdown-check" aria-hidden="true"></span>
-        </div>
-      {% endfor %}
+      {% if palette_groups %}
+        {% for group in palette_groups %}
+          {% set heading_id = 'palette-group-' ~ loop.index ~ '-' ~ (group.label|clean_id) %}
+          <div class="palette-dropdown-group" role="group" aria-labelledby="{{ heading_id }}">
+            <div class="palette-dropdown-group-heading" id="{{ heading_id }}">{{ group.label }}</div>
+            {% for key in group.keys %}
+              {{ picker.dropdown_option(key, palette_options[key] ?? key, selected_value, color_info[key] ?? {}) }}
+            {% endfor %}
+          </div>
+        {% endfor %}
+      {% else %}
+        {% for key, label in palette_options %}
+          {{ picker.dropdown_option(key, label, selected_value, color_info[key] ?? {}) }}
+        {% endfor %}
+      {% endif %}
     </div>
   </div>
 {% else %}

@@ -308,6 +308,8 @@ function ys_themes_theme($existing, $type, $theme, $path) {
         'display' => 'swatches',
         'group_label' => NULL,
         'palette_options' => [],
+        // Dropdown only: optional headings, as a list of ['label', 'keys'].
+        'palette_groups' => [],
         'global_theme' => 'one',
         'selected_value' => NULL,
         'color_info' => [],

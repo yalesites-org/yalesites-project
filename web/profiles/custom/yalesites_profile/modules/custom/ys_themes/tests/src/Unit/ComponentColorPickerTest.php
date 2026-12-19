@@ -250,6 +250,38 @@ class ComponentColorPickerTest extends UnitTestCase {
   }
 
   /**
+   * Dropdown groups set on the element are handed to the template.
+   *
+   * @covers ::processColorPicker
+   */
+  public function testProcessColorPickerPassesPaletteGroups(): void {
+    $rendered = NULL;
+    $this->renderer->method('render')->willReturnCallback(function (&$element) use (&$rendered) {
+      $rendered = $element;
+      return '<div></div>';
+    });
+
+    $groups = [
+      ['label' => 'From your palette', 'keys' => ['one']],
+      ['label' => 'Same in every palette', 'keys' => ['default']],
+    ];
+    $element = [
+      '#palette_options' => ['default' => 'Default', 'one' => 'One'],
+      '#palette_groups' => $groups,
+      '#global_theme' => 'one',
+      '#selected_value' => 'one',
+      '#color_styles' => [],
+    ];
+    $form_state = $this->createMock(FormStateInterface::class);
+    $complete_form = [];
+
+    $result = $this->widget->processColorPicker($element, $form_state, $complete_form);
+
+    $this->assertSame($groups, $rendered['#palette_groups']);
+    $this->assertArrayNotHasKey('#palette_groups', $result);
+  }
+
+  /**
    * The field title is handed to the template as the swatch group's name.
    *
    * @covers ::processColorPicker

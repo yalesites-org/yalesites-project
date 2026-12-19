@@ -32,11 +32,13 @@ class ComponentColorPickerTemplateTest extends YsKernelTestBase {
    *   The selected palette key.
    * @param string|null $display
    *   The display variant, or NULL to use the theme hook's default.
+   * @param array $groups
+   *   Optional dropdown groups, each ['label' => ..., 'keys' => [...]].
    *
    * @return \DOMXPath
    *   An XPath over the rendered, filtered markup.
    */
-  protected function renderPicker(string $selected_value, ?string $display = NULL): \DOMXPath {
+  protected function renderPicker(string $selected_value, ?string $display = NULL, array $groups = []): \DOMXPath {
     $build = [
       '#theme' => 'component_color_picker',
       '#group_label' => 'Section Theme',
@@ -70,6 +72,9 @@ class ComponentColorPickerTemplateTest extends YsKernelTestBase {
     ];
     if ($display !== NULL) {
       $build['#display'] = $display;
+    }
+    if ($groups) {
+      $build['#palette_groups'] = $groups;
     }
     $html = Xss::filterAdmin((string) $this->container->get('renderer')->renderInIsolation($build));
 
@@ -203,6 +208,46 @@ class ComponentColorPickerTemplateTest extends YsKernelTestBase {
     $name = $xpath->query('//*[@role="combobox"]//*[contains(@class, "palette-dropdown-name")]');
     $this->assertSame('Default - White', trim($name->item(0)->textContent));
     $this->assertSame(0, $xpath->query('//*[@role="option"][@aria-selected="true"]')->length);
+  }
+
+  /**
+   * A grouped dropdown shows each heading once, over only its own options.
+   */
+  public function testGroupedDropdownShowsHeadingsOverTheirOptions(): void {
+    $xpath = $this->renderPicker('one', 'dropdown', [
+      ['label' => 'From your palette', 'keys' => ['one', 'two']],
+      ['label' => 'Same in every palette', 'keys' => ['default']],
+    ]);
+
+    $groups = [];
+    foreach ($xpath->query('//*[@role="listbox"]/*[@role="group"]') as $group) {
+      $heading = $xpath->query('.//*[contains(@class, "palette-dropdown-group-heading")]', $group)->item(0);
+      $this->assertSame($heading->getAttribute('id'), $group->getAttribute('aria-labelledby'), 'The group is named by its heading.');
+      $keys = [];
+      foreach ($xpath->query('.//*[@role="option"]', $group) as $option) {
+        $keys[] = $option->getAttribute('data-palette');
+      }
+      $groups[trim($heading->textContent)] = $keys;
+    }
+    $this->assertSame([
+      'From your palette' => ['one', 'two'],
+      'Same in every palette' => ['default'],
+    ], $groups);
+
+    // Headings are not options, so arrow keys (which walk options) skip them.
+    $this->assertSame(3, $xpath->query('//*[@role="option"]')->length);
+    $this->assertSame(0, $xpath->query('//*[contains(@class, "palette-dropdown-group-heading")][@role="option"]')->length);
+  }
+
+  /**
+   * Without groups the dropdown stays a flat list with no headings.
+   */
+  public function testUngroupedDropdownHasNoHeadings(): void {
+    $xpath = $this->renderPicker('one', 'dropdown');
+
+    $this->assertSame(0, $xpath->query('//*[@role="group"]')->length);
+    $this->assertSame(0, $xpath->query('//*[contains(@class, "palette-dropdown-group-heading")]')->length);
+    $this->assertSame(3, $xpath->query('//*[@role="listbox"]/*[@role="option"]')->length);
   }
 
 }

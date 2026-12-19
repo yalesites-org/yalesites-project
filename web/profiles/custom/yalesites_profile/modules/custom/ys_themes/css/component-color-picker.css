@@ -442,12 +442,11 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
 .palette-dropdown-list {
   display: none;
   box-sizing: border-box;
-  /* Tall enough for all seven section colors (about 316px) with no list scroll. */
-  max-height: 24rem;
+  /* No height limit and no scrollbar of its own: every option shows, and the
+     panel around the list scrolls instead. */
   margin: 0.25rem 0 0;
   padding: 0.25rem;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: visible;
   border: 1px solid var(--gin-border-color-form-element, #8e929c);
   border-radius: var(--gin-border-m, 0.5rem);
   background-color: var(--gin-bg-input, #fff);
@@ -487,13 +486,28 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
   outline-offset: 0;
 }
 
-/* Selected: a light tint of the primary color, an accent bar, bold text, and
-   a check mark, so the state does not rely on color alone. The text keeps the
-   normal text color, which reads on the tint in light and dark mode. (Gin's
-   dialog styles force the option's own color to --gin-color-text anyway.) */
+/* Group headings, for a list that sets them. Not options: arrow keys skip
+   them, and the group's role names it to a screen reader. */
+.palette-dropdown-group-heading {
+  padding: 0.5rem 0.75rem 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--gin-color-text-light, #545560);
+}
+
+.gin--dark-mode .palette-dropdown-group-heading {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* Selected: a light tint of the primary color, bold text, and a check mark,
+   so the state does not rely on color alone. There is no colored bar. The
+   text keeps the normal text color, which reads on the tint in light and dark
+   mode. (Gin's dialog styles force the option's own color to --gin-color-text
+   anyway.) */
 .palette-dropdown-option[aria-selected="true"] {
   background-color: var(--gin-color-primary-light, rgba(0, 115, 230, 0.15));
-  box-shadow: inset 3px 0 0 var(--gin-color-primary, #0073e6);
   font-weight: 600;
 }
 
