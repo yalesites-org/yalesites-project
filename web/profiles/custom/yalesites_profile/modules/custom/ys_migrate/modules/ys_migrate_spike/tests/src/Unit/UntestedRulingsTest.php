@@ -144,27 +144,66 @@ class UntestedRulingsTest extends UnitTestCase {
   }
 
   /**
-   * Menu-basic-unless-dropdowns (batch-3 calls board, 2026-11-02).
+   * Menu-style-from-live-header (d7-migration#13, Michael, 2026-12-15).
    *
-   * A basic header unless the live D7 menu showed dropdowns, and a lone
-   * level-3 link never makes a mega menu (Post Lab).
+   * The header style follows the menu levels the live D7 header shows, not
+   * the stored menu depth. A lone level-3 link still never makes a mega menu
+   * (Post Lab), and a header that can't be checked gets a basic menu.
    */
-  public function testHeaderIsBasicUnlessD7ShowedDropdowns(): void {
+  public function testHeaderFollowsLevelsTheLiveD7HeaderShows(): void {
     $expression = self::scriptExpression('variation');
-    $header = static function (int $depth, int $level3, ?int $dropdowns) use ($expression): string {
+    $header = static function (int $level3, ?int $shown) use ($expression): string {
       return eval("return $expression;");
     };
-    // Post Lab: one level-3 link, never mega, probed or not.
-    $this->assertSame('basic', $header(3, 1, NULL));
-    $this->assertSame('basic', $header(3, 1, 4));
-    // Three levels, but D7 showed no dropdowns (EALL): basic.
-    $this->assertSame('basic', $header(3, 6, 0));
-    // D7 showed dropdowns and the menu has a real third level: mega.
-    $this->assertSame('mega', $header(3, 6, 2));
-    // No probe: the menu depth decides.
-    $this->assertSame('mega', $header(4, 3, NULL));
-    // Two levels fit the basic header whatever D7 showed.
-    $this->assertSame('basic', $header(2, 0, 5));
+    // karate: the live header shows a third level: mega.
+    $this->assertSame('mega', $header(3, 3));
+    // emeritus, titleix: three levels stored, two shown: basic.
+    $this->assertSame('basic', $header(3, 2));
+    // A deep menu shown at two levels: basic, however many level-3 links.
+    $this->assertSame('basic', $header(46, 2));
+    // No dropdowns at all on D7 (EALL): basic.
+    $this->assertSame('basic', $header(6, 1));
+    // Post Lab: one level-3 link, never mega, even when it shows.
+    $this->assertSame('basic', $header(1, 3));
+    // The live header couldn't be checked: basic, however deep the menu.
+    $this->assertSame('basic', $header(125, NULL));
+    // Two stored levels fit the basic header.
+    $this->assertSame('basic', $header(0, 3));
+  }
+
+  /**
+   * Menu-style-from-live-header: the owner log's reason, every branch.
+   *
+   * Runs site_settings.php's reason block as written. Every note must start
+   * with "Menu style: " and the style, which is all poc/handoff.py matches
+   * (menu_style); a wording change there would drop the owner log's line.
+   */
+  public function testMenuStyleReasonCarriesThePrefix(): void {
+    $src = file_get_contents(dirname(__DIR__, 3) . '/scripts/site_settings.php');
+    $start = strpos($src, '  $pages = $level3');
+    $end = strpos($src, '$out[\'notes\'][] = "Menu style: $reason";');
+    $this->assertNotFalse($start, 'The reason block starts at $pages.');
+    $this->assertNotFalse($end, 'The reason ends in a "Menu style: " note.');
+    $block = substr($src, $start, $end - $start) . '$out[\'notes\'][] = "Menu style: $reason";';
+    $note = static function (string $variation, int $level3, ?int $shown) use ($block): string {
+      $out = ['notes' => []];
+      eval($block);
+      return $out['notes'][0];
+    };
+    $cases = [
+      // [variation, level3, shown, expected start, expected text].
+      ['mega', 3, 3, 'Menu style: mega, ', 'shows three menu levels'],
+      ['basic', 125, NULL, 'Menu style: basic, ', "couldn't check"],
+      ['basic', 1, 3, 'Menu style: basic: ', 'only one page is there'],
+      ['basic', 0, 3, 'Menu style: basic: ', 'no pages at a third level'],
+      ['basic', 4, 2, 'Menu style: basic, ', 'two menu levels. The 4 pages at the third level'],
+      ['basic', 1, 1, 'Menu style: basic, ', 'one menu level. The 1 page at the third level'],
+    ];
+    foreach ($cases as [$variation, $level3, $shown, $starts, $says]) {
+      $text = $note($variation, $level3, $shown);
+      $this->assertStringStartsWith($starts, $text);
+      $this->assertStringContainsString($says, $text);
+    }
   }
 
   /**

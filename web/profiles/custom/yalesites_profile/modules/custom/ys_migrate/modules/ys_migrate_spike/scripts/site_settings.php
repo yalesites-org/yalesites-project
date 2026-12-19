@@ -11,9 +11,9 @@
  * pre:  site name, slogan, email, global theme (from the D7 accent color),
  *       social links, Google Analytics, and the D7 front page nid (in state,
  *       for the converter).
- * post: front page, header (basic or mega, from the migrated menu depth) and
- *       footer (mega when the D7 footer has content, mapped onto the mega
- *       footer's text, link columns and logos).
+ * post: front page, header (basic or mega, from the menu levels the live D7
+ *       header shows) and footer (mega when the D7 footer has content, mapped
+ *       onto the mega footer's text, link columns and logos).
  *
  * Prints one JSON line: what was set, and why, for the run report.
  *
@@ -793,19 +793,41 @@ if ($phase === 'post') {
   // --- Header: YaleSites' basic nav shows two levels, mega adds a third.
   $depth = (int) $db->query("SELECT MAX(depth) FROM {menu_tree} WHERE menu_name = 'main' AND enabled = 1")->fetchField();
   $count = (int) $db->query("SELECT COUNT(*) FROM {menu_tree} WHERE menu_name = 'main' AND enabled = 1")->fetchField();
-  // Batch-3 calls board (Michael, 2026-11-02, menu-basic-unless-dropdowns):
-  // basic unless the live D7 menu showed dropdowns (poc/d7probe.cjs), and a
-  // lone level-3 link never makes a mega menu (Post Lab). With no probe, the
-  // menu depth decides, still with the lone-link rule.
   $level3 = (int) $db->query("SELECT COUNT(*) FROM {menu_tree} WHERE menu_name = 'main' AND enabled = 1 AND depth = 3")->fetchField();
-  $dropdowns = $probe['navDropdowns'] ?? NULL;
-  $variation = $depth >= 3 && $level3 >= 2 && ($dropdowns === NULL || $dropdowns > 0) ? 'mega' : 'basic';
-  $why = $dropdowns === NULL ? 'D7 dropdowns not probed' : ($dropdowns > 0 ? "D7 showed dropdowns on $dropdowns top link(s)" : 'D7 showed no dropdowns');
+  // Issue 13 (Michael, 2026-12-15, menu-style-from-live-header): the header
+  // style follows the levels the live D7 header shows a visitor
+  // (poc/d7probe.cjs navLevels), not the stored menu depth. D7 owners keep
+  // pages in the main menu below what the theme's dropdown shows. Mega only
+  // when the live header shows a third level, and a lone level-3 link still
+  // never makes one (Post Lab, menu-basic-unless-dropdowns). When the live
+  // header can't be checked, basic. Every menu link migrates either way.
+  $shown = isset($probe['navLevels']) ? (int) $probe['navLevels'] : NULL;
+  $variation = $shown !== NULL && $shown >= 3 && $level3 >= 2 ? 'mega' : 'basic';
+  $why = $shown === NULL ? "the live D7 header couldn't be checked" : "the live D7 header shows $shown level(s)";
   $set('ys_core.header_settings', 'header_variation', $variation,
-    "migrated main menu: $count links, $depth level(s), $level3 at level 3; $why. Basic unless D7 showed dropdowns, and one level-3 link never makes a mega menu");
-  if ($variation === 'basic' && $level3) {
-    $out['notes'][] = "Basic header: $level3 level-3 menu link(s) don't show in the main menu (menu-basic-unless-dropdowns ruling).";
+    "$why; migrated main menu: $count links, $depth level(s), $level3 at level 3. Mega only when the live D7 header shows a third level, and one level-3 link never makes a mega menu");
+  // The owner log's reason. poc/handoff.py (menu_style) matches only the
+  // "Menu style: " prefix and shows the rest as written here.
+  $pages = $level3 === 1 ? '1 page' : "$level3 pages";
+  $kept = $level3 ? " The $pages at the third level of your menu stay in it, but don't show in the header." : '';
+  if ($variation === 'mega') {
+    $reason = "mega, because your old site's header shows three menu levels.";
   }
+  elseif ($shown === NULL) {
+    $reason = "basic, because we couldn't check how many menu levels your old site's header shows. Check it, and ask us about a mega menu if it shows three." . $kept;
+  }
+  elseif ($shown >= 3 && $level3 === 1) {
+    $reason = "basic: your old site's header shows a third menu level, but only one page is there." . $kept;
+  }
+  elseif ($shown >= 3) {
+    // The probe saw a third level the stored main menu doesn't have (it may
+    // have read a different menu): nothing for a mega menu to show.
+    $reason = "basic: your main menu has no pages at a third level, so the basic menu shows all of it.";
+  }
+  else {
+    $reason = sprintf("basic, because your old site's header shows %s.", $shown === 1 ? 'one menu level' : 'two menu levels') . $kept;
+  }
+  $out['notes'][] = "Menu style: $reason";
   // Labels over about 30 characters crowd the nav: a red flag for the site
   // builder (WGSS).
   $long = [];
