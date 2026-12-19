@@ -37,6 +37,7 @@ class BookCollectionPermissionTest extends YsKernelTestBase {
     'user',
     'field',
     'text',
+    'text_with_summary',
     'node',
     'book',
     'custom_book_block',

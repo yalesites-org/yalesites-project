@@ -31,6 +31,7 @@ class BookTableHeaderScopeTest extends YsKernelTestBase {
     'node',
     'field',
     'text',
+    'text_with_summary',
     'book',
     'custom_book_block',
     'ys_book',

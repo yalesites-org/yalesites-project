@@ -32,6 +32,7 @@ class YsExpandBookManagerTest extends YsKernelTestBase {
     'node',
     'field',
     'text',
+    'text_with_summary',
     'options',
     'filter',
     'book',
