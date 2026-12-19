@@ -32,6 +32,15 @@ class ImageAlt extends ProcessPluginBase {
   public const MAX = 500;
 
   /**
+   * The runner's staged alt text and Yale-only list (see staged()).
+   *
+   * Public so tests can set it.
+   *
+   * @var array{alt: array<string, string>, yale_only: string[]}|null
+   */
+  public static ?array $staged = NULL;
+
+  /**
    * Inline <img alt> by file uri, from the D7 body HTML (built once).
    *
    * @var array<string, string[]>|null
@@ -61,8 +70,59 @@ class ImageAlt extends ProcessPluginBase {
         return $alt;
       }
     }
-    $migrate_executable->saveMessage('Image alt text left empty (D7 had none, or only the file name), owner to write it: ' . $filename, 3);
+    return self::missingAlt(preg_replace('#^public://#', '', (string) $uri), (string) $filename, static fn(string $m) => $migrate_executable->saveMessage($m, 3));
+  }
+
+  /**
+   * The alt for an image D7 gave none: Claude's, from the runner, or empty.
+   *
+   * Issue 11 (Michael, 2026-12-18): poc/alt_text.py writes alt in the prep
+   * step and stages it at public://d7_source/alt_text.json, keyed by the path
+   * under D7's public files folder. It's used only when D7 had no real alt
+   * (callers check D7's first). Each use, or each image left empty, is
+   * logged for the owner's handoff. Images only on Yale-only pages were never
+   * sent and say so.
+   *
+   * @param string $rel
+   *   The file's path under D7's public files folder.
+   * @param string $filename
+   *   The file name, for the log.
+   * @param callable $log
+   *   Takes one message.
+   */
+  public static function missingAlt(string $rel, string $filename, callable $log): string {
+    $staged = self::staged();
+    $alt = self::clean((string) ($staged['alt'][$rel] ?? ''), $filename);
+    if ($alt !== '') {
+      $log('Image alt text written by Claude (D7 had none), owner to spot-check it: ' . $filename);
+      return $alt;
+    }
+    $why = in_array($rel, $staged['yale_only'], TRUE) ? 'only on Yale-only pages, not sent for a description' : 'D7 had none, or only the file name';
+    $log("Image alt text left empty ($why), owner to write it: " . $filename);
     return '';
+  }
+
+  /**
+   * The runner's staged alt text and Yale-only image list, read once.
+   *
+   * @return array{alt: array<string, string>, yale_only: string[]}
+   *   Both empty when the runner staged nothing.
+   */
+  public static function staged(): array {
+    if (self::$staged === NULL) {
+      $staged = ['alt' => [], 'yale_only' => []];
+      try {
+        $fs = \Drupal::service('file_system');
+        foreach (['alt' => 'alt_text.json', 'yale_only' => 'alt_yale_only.json'] as $k => $name) {
+          $path = $fs->realpath('public://d7_source/' . $name);
+          $staged[$k] = $path && is_file($path) ? (array) (json_decode((string) file_get_contents($path), TRUE) ?: []) : [];
+        }
+      }
+      catch (\Throwable) {
+      }
+      self::$staged = $staged;
+    }
+    return self::$staged;
   }
 
   /**

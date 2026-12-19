@@ -182,4 +182,34 @@ class ImageAltTest extends UnitTestCase {
     $this->assertSame('Inline alt', $this->altFor([], [$attr, $inline])[0]);
   }
 
+  /**
+   * Issue 11: Claude's alt from the runner fills only what D7 left empty.
+   *
+   * @covers ::transform
+   * @covers ::missingAlt
+   */
+  public function testClaudeAltFillsOnlyWhatD7LeftEmpty(): void {
+    ImageAlt::$staged = [
+      'alt' => ['homepage/eeb230_whitemtsnh_oct2013_edited-3.jpg' => 'Students hiking a ridge in the White Mountains'],
+      'yale_only' => ['homepage/members.jpg'],
+    ];
+    try {
+      [$alt, $messages] = $this->altFor([], []);
+      $this->assertSame('Students hiking a ridge in the White Mountains', $alt);
+      $this->assertSame(['Image alt text written by Claude (D7 had none), owner to spot-check it: eeb230_whitemtsnh_oct2013_edited-3.jpg'], $messages);
+      // D7's real alt always wins.
+      $this->assertSame('Field alt', $this->altFor(['Field alt'], [])[0]);
+      // An image only on Yale-only pages was never sent, and the log says so.
+      [$alt, $messages] = $this->altFor([], [], 'members.jpg');
+      $this->assertSame('', $alt);
+      $this->assertSame(['Image alt text left empty (only on Yale-only pages, not sent for a description), owner to write it: members.jpg'], $messages);
+      // A staged file name is never used as alt.
+      ImageAlt::$staged['alt']['homepage/other.jpg'] = 'other.jpg';
+      $this->assertSame('', $this->altFor([], [], 'other.jpg')[0]);
+    }
+    finally {
+      ImageAlt::$staged = NULL;
+    }
+  }
+
 }

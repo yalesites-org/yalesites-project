@@ -9786,7 +9786,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // Calls board (alt-filename): never the file name; empty is logged.
     $alt = ImageAlt::clean((string) $alt, basename($uri));
     if ($bundle === 'image' && $alt === '') {
-      $this->report('Image alt text left empty (D7 had none, or only the file name), owner to write it: ' . basename($uri));
+      // Issue 11 (Michael, 2026-12-18): alt Claude wrote in the runner's prep
+      // step, used only when D7 had none.
+      $alt = ImageAlt::missingAlt(substr($staged, strlen('public://d7_source/')), basename($uri), fn(string $m) => $this->report($m));
     }
     $value = ['target_id' => $file->id()] + ($bundle === 'image' ? ['alt' => $alt] : []);
     $media = $this->entityTypeManager->getStorage('media')->create([
