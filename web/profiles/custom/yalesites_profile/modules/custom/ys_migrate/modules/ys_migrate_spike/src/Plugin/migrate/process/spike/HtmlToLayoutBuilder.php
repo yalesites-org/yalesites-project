@@ -216,10 +216,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // Sidebar boxes ruling (yalesites-org/d7-migration#45): a profile's boxes
     // go under its contact info, in the display's own 70/30 Content Section
     // (bundleSections()), not in a second sidebar section.
-    $profile_side = [];
-    if ($bundle === 'profile') {
-      [$profile_side, $sidebar] = [$sidebar, []];
-    }
+    [$sidebar, $profile_side] = self::splitProfileSidebar($bundle, $sidebar);
     // Rule gaps (Michael, 2026-12-03, heading-order): the body's headings
     // start over after the sidebar's.
     $this->headingStack = [];
@@ -587,7 +584,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($this->vagueLinks) {
       $this->report("Vague link text (vague-links): {$this->vagueLinks} on this page");
     }
-    return $bundle === 'page' ? $this->pageSections($content_sections, $is_front, $banner) : $this->bundleSections($bundle, $content_sections, $bundle === 'profile' ? array_merge($this->profileButtons($row), $profile_side) : []);
+    return $bundle === 'page' ? $this->pageSections($content_sections, $is_front, $banner) : $this->bundleSections($bundle, $content_sections, $bundle === 'profile' ? self::profileSidebarBlocks($this->profileButtons($row), $profile_side) : []);
   }
 
   /**
@@ -2079,10 +2076,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // field had nothing there.
       if ($b->module === 'fieldblock') {
         $field = D7Context::fieldblockField((string) $b->delta);
-        if (D7Context::fieldblockIsBody($field) || !D7Context::fieldblockHasValue($nid, (string) $b->delta)) {
+        // The raw D7 title, not $label: <none> (no heading) and a blank title
+        // (the field's label) differ here (Dave's review, d7-migration#54).
+        $chunk = self::fieldblockChunk($nid, $b, $bundle);
+        if ($chunk === NULL) {
           continue;
         }
-        $chunk = D7Context::fieldblockHtml($nid, (string) $b->delta, $label);
         if ($chunk === '') {
           $this->report("Sidebar fieldblock not carried over: " . ($label ?: $b->delta));
           continue;
@@ -2192,12 +2191,63 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $this->sidebarSide = $sides && array_keys($sides) === ['left'] ? 'left' : NULL;
     // Sidebar boxes ruling (yalesites-org/d7-migration#45): a post has no
     // sidebar, so its boxes are a section below the body, in D7 order.
-    if ($blocks && $bundle === 'post') {
-      $this->sidebarOverflow = array_merge($blocks, $this->sidebarOverflow);
+    if (($below = self::postBelowBody($bundle, $blocks, $this->sidebarOverflow)) !== NULL) {
+      $this->sidebarOverflow = $below;
       $this->report('Sidebar boxes came over below the body (a post has no sidebar): ' . count($blocks) . ' block' . (count($blocks) === 1 ? '' : 's'));
       return [];
     }
     return $blocks;
+  }
+
+  /**
+   * A D7 field block's HTML on node $nid, for the sidebar or beside the body.
+   *
+   * Sidebar boxes ruling (yalesites-org/d7-migration#45). The block's raw D7
+   * title is the heading: <none> means none, and a blank title means the
+   * field's own label (D7Context::fieldblockHtml()).
+   *
+   * @return string|null
+   *   NULL when D7 showed nothing (the node's own body, or no value in the
+   *   field), '' when the field can't come over on $bundle or its type
+   *   isn't read, else the HTML.
+   */
+  public static function fieldblockChunk(int $nid, object $b, string $bundle): ?string {
+    if (D7Context::fieldblockIsBody(D7Context::fieldblockField((string) $b->delta)) || !D7Context::fieldblockHasValue($nid, (string) $b->delta)) {
+      return NULL;
+    }
+    if (self::sideBoxPlace($bundle, 'fieldblock') === 'drop') {
+      return '';
+    }
+    return D7Context::fieldblockHtml($nid, (string) $b->delta, trim((string) $b->title));
+  }
+
+  /**
+   * [page sidebar, profile sidebar] for the sidebar blocks of a $bundle node.
+   *
+   * Sidebar boxes ruling (yalesites-org/d7-migration#45): a profile's boxes
+   * go under its contact info in the display's own 70/30 Content Section
+   * (bundleSections()), not in a second sidebar section.
+   */
+  public static function splitProfileSidebar(string $bundle, array $sidebar): array {
+    return $bundle === 'profile' ? [[], $sidebar] : [$sidebar, []];
+  }
+
+  /**
+   * A profile's sidebar blocks: its Website and CV buttons, then its boxes.
+   */
+  public static function profileSidebarBlocks(array $buttons, array $boxes): array {
+    return array_merge($buttons, $boxes);
+  }
+
+  /**
+   * A post's sidebar boxes followed by its other parts below the body, or NULL.
+   *
+   * Sidebar boxes ruling (yalesites-org/d7-migration#45): a post has no
+   * sidebar, so its boxes (in D7 order) open the section below the body.
+   * NULL for any other bundle, or a post with no boxes.
+   */
+  public static function postBelowBody(string $bundle, array $blocks, array $overflow): ?array {
+    return $blocks && $bundle === 'post' ? array_merge($blocks, $overflow) : NULL;
   }
 
   /**
@@ -4119,13 +4169,14 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       // Sidebar boxes ruling (yalesites-org/d7-migration#45): a page with no
       // value for the field had nothing there to carry over.
-      if ($b->module === 'fieldblock' && !D7Context::fieldblockHasValue($nid, (string) $b->delta)) {
+      $chunk = $b->module === 'fieldblock' ? self::fieldblockChunk($nid, $b, $bundle) : '';
+      if ($chunk === NULL) {
         continue;
       }
       // Day round 16 (andovernewton): a fieldblock shows a field of this node.
       // Sidebar boxes ruling (yalesites-org/d7-migration#45): on posts and
       // profiles too.
-      if ($b->module === 'fieldblock' && self::sideBoxPlace($bundle, 'fieldblock') !== 'drop' && ($chunk = D7Context::fieldblockHtml($nid, (string) $b->delta, trim((string) $b->title))) !== '') {
+      if ($chunk !== '') {
         $more = D7Context::moreLink($nid, D7Context::blockCssId('fieldblock', (string) $b->delta));
         $chunk .= $more ? '<p><a href="' . htmlspecialchars($more['href'], ENT_QUOTES) . '">' . htmlspecialchars($more['text'], ENT_NOQUOTES) . '</a></p>' : '';
         $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][] = [$b->pos ?? PHP_INT_MAX, $chunk];
