@@ -1715,6 +1715,7 @@ if ($phase === 'post') {
   $photos_placed = [];
   $course_links = [];
   $catalog_links = [];
+  $catalog_link_views = [];
   // d7-hotlinks-never-ship (batch-3 calls board, 2026-11-02): a main menu
   // link written as an absolute URL to the D7 domain (Forscher's
   // https://forscherlab.yale.edu/publications) is a site path, so the Views
@@ -1854,6 +1855,7 @@ if ($phase === 'post') {
     $view_types = $catalog_types ? D7Context::viewDisplayTypes("{$row->name}-{$row->id}") : [];
     if (!$kind && count($view_types) === 1 && isset($catalog_types[$view_types[0]])) {
       $catalog_links[$view_types[0]][$path] = $link;
+      $catalog_link_views[$view_types[0]][$path] = (string) $row->name;
       continue;
     }
     // Publications ruling (Michael, 2026-12-18): a list of only the types
@@ -2633,10 +2635,17 @@ if ($phase === 'post') {
         $cnew[(int) $cnid] = (int) $new;
       }
     }
+    $clinks = $catalog_links[$ctype] ?? [];
+    // Dave's review (yalesites-org/d7-migration#51): a menu link set aside
+    // for a collection page that isn't made keeps its D7 path, as before the
+    // catalog rule, and the owner log says so.
+    $left_as_is = static fn(): array => D7Context::catalogLinksLeftNotes(array_map(
+      static fn($l, $lp) => ['label' => (string) $l->label(), 'path' => (string) $lp, 'view' => (string) ($catalog_link_views[$ctype][$lp] ?? '')],
+      $clinks, array_keys($clinks)));
     if (!$cnew) {
+      array_push($out['notes'], ...$left_as_is());
       continue;
     }
-    $clinks = $catalog_links[$ctype] ?? [];
     $cpages = array_filter(D7Context::typeViewPages([$ctype]), static fn($p) => !str_starts_with((string) $p, 'admin/'), ARRAY_FILTER_USE_KEY);
     $candidates = D7Context::coursesRootOrder(array_merge(array_keys($clinks), array_keys($cpages)));
     if (!$candidates) {
@@ -2668,6 +2677,7 @@ if ($phase === 'post') {
     $made = FALSE;
     if (!$croot && !$items) {
       $out['notes'][] = sprintf('Catalog "%s" (catalog records ruling): %d item(s) came over as pages, none published, so no collection page was made.', $clabel, count($cnew));
+      array_push($out['notes'], ...$left_as_is());
       continue;
     }
     if (!$croot) {

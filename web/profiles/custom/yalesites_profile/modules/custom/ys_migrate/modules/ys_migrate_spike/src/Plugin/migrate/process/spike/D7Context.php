@@ -447,6 +447,31 @@ final class D7Context {
   }
 
   /**
+   * Owner-log notes for menu links to a catalog list that got no collection.
+   *
+   * Dave's review (yalesites-org/d7-migration#51): the catalog step sets a
+   * main-menu link to a catalog type's D7 list aside for the type's
+   * collection page. When no collection page is made (no item came over, or
+   * none is published and no page is at the old address), the link stays
+   * as it was, pointing at the D7 path, as it did before the catalog rule,
+   * with the same note a Views page with no YaleSites list kind gets.
+   *
+   * @param array $links
+   *   Each ['label' => menu link text, 'path' => D7 path, 'view' => view name].
+   *
+   * @return string[]
+   *   One note per link.
+   */
+  public static function catalogLinksLeftNotes(array $links): array {
+    $notes = [];
+    foreach ($links as $l) {
+      $view = (string) ($l['view'] ?? '');
+      $notes[] = "Menu link \"{$l['label']}\" points at the D7 Views page /" . ltrim((string) $l['path'], '/') . ($view !== '' ? " ($view)" : '') . ', which has no YaleSites list kind: left as is.';
+    }
+    return $notes;
+  }
+
+  /**
    * Whether D7 places this node field as an enabled field block.
    */
   public static function fieldIsFieldblock(string $bundle, string $field): bool {

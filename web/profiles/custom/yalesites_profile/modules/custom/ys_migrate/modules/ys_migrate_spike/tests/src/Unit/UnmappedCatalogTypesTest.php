@@ -3,6 +3,7 @@
 namespace Drupal\Tests\ys_migrate_spike\Unit;
 
 use Drupal\Tests\UnitTestCase;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap;
 
 /**
@@ -83,6 +84,34 @@ class UnmappedCatalogTypesTest extends UnitTestCase {
       'organization' => 'catalog',
       'video' => 'video',
     ], TypeMap::recoveryRules($types, [], $taken));
+  }
+
+
+  /**
+   * A menu link to a catalog list with no collection page is listed.
+   *
+   * Dave's review (yalesites-org/d7-migration#51): both catalog paths that
+   * make no collection page (no item came over; none published and no page
+   * at the old address) leave the link at its D7 path, with the owner-log
+   * note a Views page with no YaleSites list kind gets ("left as is").
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::catalogLinksLeftNotes
+   */
+  public function testCatalogLinkWithNoCollectionIsListed(): void {
+    // No item of the type came over (the !$cnew path).
+    $none = D7Context::catalogLinksLeftNotes([['label' => 'Projects', 'path' => 'projects', 'view' => 'projects']]);
+    $this->assertSame(['Menu link "Projects" points at the D7 Views page /projects (projects), which has no YaleSites list kind: left as is.'], $none);
+    // Items came over, none published, no page at the old address.
+    $unpublished = D7Context::catalogLinksLeftNotes([
+      ['label' => 'Schedules', 'path' => '/services/schedules', 'view' => 'service_schedule'],
+      ['label' => 'All schedules', 'path' => 'schedules', 'view' => ''],
+    ]);
+    $this->assertCount(2, $unpublished);
+    $this->assertSame('Menu link "Schedules" points at the D7 Views page /services/schedules (service_schedule), which has no YaleSites list kind: left as is.', $unpublished[0]);
+    $this->assertSame('Menu link "All schedules" points at the D7 Views page /schedules, which has no YaleSites list kind: left as is.', $unpublished[1]);
+    // The owner log reads it as a to-do (poc/handoff.py NOTE_RULES).
+    $this->assertMatchesRegularExpression('/^Menu link "(.+)" points at the D7 Views page (\S+) .*left as is/', $none[0]);
+    $this->assertSame([], D7Context::catalogLinksLeftNotes([]));
   }
 
 }
