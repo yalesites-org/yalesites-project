@@ -80,9 +80,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
 
   /**
    * Embed hosts YaleSites' ys_embed sources accept (YouTube/Vimeo go to video).
+   *
+   * Qualtrics is left out: its ys_embed source has been inactive since
+   * YSP-618 (Aug 2024), so a Qualtrics iframe is flagged as unsupported.
    */
   private const EMBED_HOSTS = [
-    'google.com', 'calendar.google.com', 'forms.office.com', 'forms.microsoft.com', 'qualtrics.com',
+    'google.com', 'calendar.google.com', 'forms.office.com', 'forms.microsoft.com',
     'powerbi.com', 'soundcloud.com', 'jwplayer.com', 'jwplatform.com', 'instagram.com', 'twitter.com',
     'x.com', 'bsky.app', 'localist.com', 'events.yale.edu', '25live.collegenet.com', 'github.com',
   ];

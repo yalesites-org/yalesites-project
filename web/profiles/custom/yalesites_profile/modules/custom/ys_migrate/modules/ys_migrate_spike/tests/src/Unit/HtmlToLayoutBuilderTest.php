@@ -73,6 +73,17 @@ class HtmlToLayoutBuilderTest extends UnitTestCase {
   }
 
   /**
+   * Qualtrics embeds are inactive on YaleSites (YSP-618), so they're flagged.
+   *
+   * @covers ::splitHtml
+   */
+  public function testQualtricsIframeIsFlagged(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<iframe src="https://yalesurvey.ca1.qualtrics.com/jfe/form/SV_abc123"></iframe>');
+    $this->assertSame(['embed_unsupported'], array_column($parts, 'type'));
+    $this->assertSame('yalesurvey.ca1.qualtrics.com', $parts[0]['host']);
+  }
+
+  /**
    * Pattern ruling: iframes from supported hosts become Embed parts.
    *
    * @covers ::splitHtml
