@@ -48,7 +48,7 @@ class ExtraFields extends ProcessPluginBase {
     }
     // Hub feedback (2026-10-27): person nodes become profiles too.
     $profile = $entity === 'user' || !empty($this->configuration['profile']);
-    $out = ['top' => '', 'bottom' => '', 'tags' => [], 'category' => []];
+    $out = ['top' => '', 'bottom' => '', 'tags' => [], 'category' => [], 'sections' => ''];
     // Michael (chat, 2026-12-15, funding.yale.edu): the Fellowships family's
     // homepage fields are its banner and panels (HtmlToLayoutBuilder), not
     // lines or a Gallery under the body.
@@ -76,6 +76,34 @@ class ExtraFields extends ProcessPluginBase {
     }
     catch (\Exception) {
       return $out;
+    }
+    // Michael (approvals board, 2026-12-19): a Resource type's long text
+    // fields with no Resource home are labeled sections under the body.
+    if (!empty($this->configuration['resource_picks']) && $entity === 'node') {
+      $picks = \Drupal::state()->get('ys_migrate_spike.resource_types', [])[(string) $type] ?? NULL;
+      if (is_array($picks)) {
+        $field_types = [];
+        $shown = [];
+        foreach ($instances as $i) {
+          $field_types[(string) $i->field_name] = (string) $i->type;
+          $data = @unserialize((string) $i->data, ['allowed_classes' => FALSE]) ?: [];
+          $shown[(string) $i->field_name] = ['label' => trim((string) ($data['label'] ?? '')), 'shown' => FieldShown::shown($data)];
+        }
+        $sections = [];
+        foreach (TypeMap::sectionFields($field_types, $picks) as $sf) {
+          if (!$shown[$sf]['shown'] || !preg_match('/^[a-z0-9_]+$/', $sf)) {
+            continue;
+          }
+          try {
+            $values = $db->query("SELECT {$sf}_value FROM {field_data_$sf} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => (int) $nid])->fetchCol();
+          }
+          catch (\Exception) {
+            continue;
+          }
+          $sections[] = ['label' => $shown[$sf]['label'], 'values' => $values];
+        }
+        $out['sections'] = self::sectionsHtml($sections);
+      }
     }
     $skip = array_merge(['body'], (array) ($this->configuration['skip'] ?? []));
     // Publications ruling (2026-12-18): a term field the publications rule
@@ -213,6 +241,36 @@ class ExtraFields extends ProcessPluginBase {
     $out['tags'] = array_values(array_unique($out['tags']));
     $out['category'] = array_values(array_unique($out['category']));
     return $out;
+  }
+
+  /**
+   * Labeled sections: each field's label as a heading, then its text.
+   *
+   * Michael (approvals board, 2026-12-19): long text fields of a Resource
+   * type with no Resource home come under the body this way. A field with
+   * no text on the node adds nothing; plain text is a paragraph.
+   *
+   * @param array $sections
+   *   Each ['label' => field label, 'values' => [D7 text values]].
+   */
+  public static function sectionsHtml(array $sections): string {
+    $html = '';
+    foreach ($sections as $section) {
+      $parts = [];
+      foreach ((array) ($section['values'] ?? []) as $v) {
+        $v = trim((string) $v);
+        if (preg_replace('/[\s\x{00a0}]+/u', '', strip_tags(html_entity_decode($v, ENT_QUOTES | ENT_HTML5))) === '') {
+          continue;
+        }
+        $parts[] = preg_match('/^\s*</', $v) ? $v : '<p>' . str_replace("\n", '<br>', str_replace("\r", '', htmlspecialchars($v, ENT_NOQUOTES))) . '</p>';
+      }
+      if (!$parts) {
+        continue;
+      }
+      $label = trim((string) ($section['label'] ?? ''));
+      $html .= ($label !== '' ? '<h2>' . htmlspecialchars($label, ENT_NOQUOTES) . '</h2>' : '') . implode('', $parts);
+    }
+    return $html;
   }
 
   /**

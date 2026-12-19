@@ -10,7 +10,7 @@ source:
   # types the resource_* values come first; "publications" keeps its own
   # field lists below.
   plugin: spike_resources
-  constants: { langcode: en, zero: 0, basic_html: basic_html, jan1: '-01-01' }
+  constants: { langcode: en, zero: 0, basic_html: basic_html, jan1: '-01-01', year_only: year_only }
 process:
   langcode: constants/langcode
   # Round 4 (ygdp): D7 titles can hold markup ("<i>alls</i>"); D7 drew it,
@@ -59,9 +59,15 @@ process:
   field_publish_date:
     - { plugin: skip_on_empty, source: '@_pub_year', method: process }
     - { plugin: concat, source: ['@_pub_year', constants/jan1] }
-  # Publications ruling: the date shows as a year.
+  # Publications ruling: the date shows as a year. Michael (approvals board,
+  # 2026-12-19): the "publications" type that migrated before the ruling too,
+  # when it has a year (its rows have no resource_date_format).
+  _legacy_date_format:
+    - { plugin: skip_on_empty, source: '@_year', method: process }
+    - { plugin: get, source: constants/year_only }
   field_date_format:
-    - { plugin: skip_on_empty, source: resource_date_format, method: process }
+    - { plugin: null_coalesce, source: [resource_date_format, '@_legacy_date_format'] }
+    - { plugin: skip_on_empty, method: process }
   # A document-like item links out only when it has no file.
   'field_external_source/uri':
     - { plugin: null_coalesce, source: [resource_external, '@_link'] }
@@ -117,17 +123,28 @@ process:
       bundle_key: vid
       bundle: tags
       value_key: name
+  # Michael (approvals board, 2026-12-19): a Bibliography entry's publication
+  # type (Journal Article, Book) is a Category too (resource_category).
   field_category:
-    - { plugin: get, source: '@_extra/category' }
+    - { plugin: get, source: ['@_extra/category', resource_category] }
+    - { plugin: flatten }
+    - { plugin: callback, callable: array_filter }
+    - { plugin: callback, callable: array_unique }
+    - { plugin: callback, callable: array_values }
     - { plugin: skip_on_empty, method: process }
     - plugin: entity_generate
       entity_type: taxonomy_term
       bundle_key: vid
       bundle: resource_category
       value_key: name
+  # Michael (approvals board, 2026-12-19): long text fields with no Resource
+  # home are labeled sections under the body (ExtraFields 'sections').
+  _body_with_sections:
+    plugin: concat
+    source: ['@_body', '@_extra/sections']
   layout_builder__layout:
     plugin: spike_html_to_layout_builder
-    source: '@_body'
+    source: '@_body_with_sections'
     file_dest_dir: d7
     bundle: resource
     # Day round 12 (wgss): D7 showed the book cover on the publication page.

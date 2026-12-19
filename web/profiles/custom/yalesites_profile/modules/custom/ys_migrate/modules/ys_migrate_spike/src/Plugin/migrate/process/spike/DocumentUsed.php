@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\ys_migrate_spike\Plugin\migrate\process\spike;
 
+use Drupal\Core\Database\Connection;
 use Drupal\migrate\Attribute\MigrateProcess;
 use Drupal\migrate\MigrateExecutableInterface;
 use Drupal\migrate\MigrateSkipRowException;
@@ -64,6 +65,21 @@ class DocumentUsed extends ProcessPluginBase {
     return in_array($fid, array_map('strval', $used['fids'] ?? []), TRUE)
       || in_array(rawurldecode($uri), $used['uris'] ?? [], TRUE)
       || in_array($uri, $used['uris'] ?? [], TRUE);
+  }
+
+  /**
+   * The files D7's file_usage says something uses, minus form uploads.
+   *
+   * Michael (approvals board, 2026-12-19): files people uploaded through a
+   * D7 site form (a webform submission, yalesite471's 56 senior essays) are
+   * left behind. A webform submission's use doesn't count; any other use,
+   * or text linking to the file, still keeps it.
+   *
+   * @return string[]
+   *   File ids.
+   */
+  public static function usageFids(Connection $d7): array {
+    return array_map('strval', $d7->query("SELECT DISTINCT fid FROM {file_usage} WHERE NOT (module = 'webform' AND type = 'submission') ORDER BY fid")->fetchCol());
   }
 
   /**

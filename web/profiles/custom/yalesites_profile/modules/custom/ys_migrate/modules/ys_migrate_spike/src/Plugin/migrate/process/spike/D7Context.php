@@ -2702,6 +2702,21 @@ final class D7Context {
    *   D7 node types.
    */
   public static function typeViewPages(array $types): array {
+    return array_map(static fn(array $d) => $d['title'], self::typeViewDisplays($types));
+  }
+
+  /**
+   * D7 Views pages that list only the given types, with their view.
+   *
+   * As typeViewPages(), shortest path first.
+   *
+   * @param string[] $types
+   *   D7 node types.
+   *
+   * @return array
+   *   Path => ['title' => page title, 'view' => "view-display"].
+   */
+  public static function typeViewDisplays(array $types): array {
     $db = self::db();
     if (!$types || !$db->schema()->tableExists('views_display')) {
       return [];
@@ -2717,13 +2732,111 @@ final class D7Context {
         continue;
       }
       $d = @unserialize((string) ($defaults[$r->name] ?? ''), ['allowed_classes' => FALSE]) ?: [];
-      $pages[$path] = trim(strip_tags(html_entity_decode((string) ($o['title'] ?? $d['title'] ?? ''))));
+      $pages[$path] = ['title' => trim(strip_tags(html_entity_decode((string) ($o['title'] ?? $d['title'] ?? '')))), 'view' => "{$r->name}-{$r->id}"];
     }
     $ordered = [];
     foreach (self::coursesRootOrder(array_keys($pages)) as $path) {
       $ordered[$path] = $pages[$path];
     }
     return $ordered;
+  }
+
+  /**
+   * Whether a D7 list shows only publications: a Resource View with filters.
+   *
+   * Publications ruling (2026-12-18): a list of only the types the
+   * publications rule took. Michael (approvals board, 2026-12-19): the
+   * "publications" type that migrated before the ruling counts too.
+   *
+   * @param string[] $view_types
+   *   The node types the D7 view lists (viewDisplayTypes()).
+   * @param string[] $resource_types
+   *   The types the publications rule took.
+   */
+  public static function isPublicationsList(array $view_types, array $resource_types): bool {
+    return $view_types && !array_diff(array_map('strval', $view_types), ['publications', ...array_map('strval', $resource_types)]);
+  }
+
+  /**
+   * Old D7 list pages to build where the main menu doesn't link to them.
+   *
+   * Michael (approvals board, 2026-12-19): "Yes, build it at the old
+   * address". A D7 Views page that lists only types a recovery rule took
+   * (people-like types, videos, podcasts, publications) gets its list at
+   * its old path even when no main-menu link points there; the menu-linked
+   * ones were built already. Photo items are left out (they stay listed as
+   * not migrated, same ruling). Admin paths, and paths something already
+   * sits at, are skipped.
+   *
+   * @param array $groups
+   *   List kind ('profiles', 'video', 'podcast', 'resources') => D7 types.
+   * @param callable $displays
+   *   D7 types => typeViewDisplays() for them.
+   * @param callable $taken
+   *   Path => whether a page or route already answers it.
+   *
+   * @return array
+   *   Path => ['kind' => list kind, 'title' => ..., 'view' => ...].
+   */
+  public static function offMenuListPages(array $groups, callable $displays, callable $taken): array {
+    $out = [];
+    foreach ($groups as $kind => $types) {
+      if ($kind === 'photo' || !$types) {
+        continue;
+      }
+      foreach ($displays(array_values(array_map('strval', $types))) as $path => $d) {
+        $path = trim((string) $path, '/');
+        if ($path === '' || str_starts_with($path, 'admin/') || $path === 'admin' || isset($out[$path]) || $taken($path)) {
+          continue;
+        }
+        $out[$path] = ['kind' => (string) $kind] + (array) $d;
+      }
+    }
+    return $out;
+  }
+
+  /**
+   * D7 pages that showed a list of FAQs in their content, as node paths.
+   *
+   * Michael (approvals board, 2026-12-19, light.yale.edu's three audience
+   * pages): FAQs move to the one FAQ page (FAQ ruling), so a page that showed
+   * a Views block of only FAQ types beside its body gets a link to the FAQ
+   * page instead. Only blocks D7 placed on listed pages (visibility 1) in a
+   * region that isn't a sidebar; wildcard lines are left out.
+   *
+   * @param string[] $faq_types
+   *   The site's FAQ node types.
+   *
+   * @return string[]
+   *   D7 sources ("node/503"), in block order.
+   */
+  public static function faqListBlockPages(array $faq_types): array {
+    $db = self::db();
+    if (!$faq_types || !$db->schema()->tableExists('block')) {
+      return [];
+    }
+    $theme = (string) (self::variable('theme_default') ?: '');
+    $out = [];
+    foreach ($db->query("SELECT delta, region, pages FROM {block} WHERE module = 'views' AND theme = :t AND status = 1 AND region <> '-1' AND visibility = 1 ORDER BY region, weight", [':t' => $theme])->fetchAll() as $b) {
+      if (in_array((string) $b->region, self::SIDEBAR_REGIONS, TRUE)) {
+        continue;
+      }
+      $listed = self::viewDisplayTypes(self::viewDelta((string) $b->delta));
+      if (!$listed || array_diff($listed, array_map('strval', $faq_types))) {
+        continue;
+      }
+      foreach (preg_split('/[\r\n]+/', (string) $b->pages) ?: [] as $line) {
+        $line = trim($line, " \t/");
+        if ($line === '' || str_contains($line, '*') || $line === '<front>') {
+          continue;
+        }
+        $source = preg_match('#^node/\d+$#', $line) ? $line : (string) $db->query('SELECT source FROM {url_alias} WHERE alias = :a', [':a' => $line])->fetchField();
+        if (preg_match('#^node/\d+$#', $source) && !in_array($source, $out, TRUE)) {
+          $out[] = $source;
+        }
+      }
+    }
+    return $out;
   }
 
   /**

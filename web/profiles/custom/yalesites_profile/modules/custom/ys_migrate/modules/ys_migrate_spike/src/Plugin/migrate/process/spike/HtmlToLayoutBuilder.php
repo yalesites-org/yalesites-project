@@ -2089,13 +2089,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $this->listSlot = 'condensed';
         $this->inSidebarBox = TRUE;
         foreach (self::splitHtml($chunk, $this->destDir()) as $part) {
+          // Michael (approvals board, 2026-12-19): a link field in a page's
+          // or profile's sidebar is a Link Grid there, not Quick Links
+          // moved under the main content.
+          $part = self::sidebarLinkPart($bundle, $part);
           foreach ($this->blocksFor($part, TRUE) as $block) {
             if (in_array($block->bundle(), $sidebar_ok, TRUE)) {
               $blocks[] = $block;
             }
             else {
               $this->sidebarOverflow[] = $block;
-              if ($bundle !== 'post') {
+              if (self::sideBoxPlace($bundle, 'fieldblock') !== 'below') {
                 $this->report("Sidebar block part a YaleSites sidebar can't hold ({$block->bundle()}) moved under the main content: " . ($label ?: ($field[3] ?? $b->delta)));
               }
             }
@@ -2168,9 +2172,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           else {
             // Section rules board (Michael, 2026-12-03, sidebars): moved
             // under the main content, not dropped. A post's whole box is
-            // below the body anyway (yalesites-org/d7-migration#45).
+            // below the body anyway (yalesites-org/d7-migration#45), and a
+            // resource's (Michael, approvals board, 2026-12-19).
             $this->sidebarOverflow[] = $block;
-            if ($bundle !== 'post') {
+            if (self::sideBoxPlace($bundle, 'block') !== 'below') {
               $this->report("Sidebar block part a YaleSites sidebar can't hold ({$block->bundle()}) moved under the main content: " . ($label ?: $b->delta));
             }
           }
@@ -2190,10 +2195,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // the live theme draws on the left is a 30/70 section.
     $this->sidebarSide = $sides && array_keys($sides) === ['left'] ? 'left' : NULL;
     // Sidebar boxes ruling (yalesites-org/d7-migration#45): a post has no
-    // sidebar, so its boxes are a section below the body, in D7 order.
+    // sidebar, so its boxes are a section below the body, in D7 order. A
+    // resource's too (Michael, approvals board, 2026-12-19).
     if (($below = self::postBelowBody($bundle, $blocks, $this->sidebarOverflow)) !== NULL) {
       $this->sidebarOverflow = $below;
-      $this->report('Sidebar boxes came over below the body (a post has no sidebar): ' . count($blocks) . ' block' . (count($blocks) === 1 ? '' : 's'));
+      $this->report("Sidebar boxes came over below the body (a $bundle has no sidebar): " . count($blocks) . ' block' . (count($blocks) === 1 ? '' : 's'));
       return [];
     }
     return $blocks;
@@ -2244,10 +2250,34 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    *
    * Sidebar boxes ruling (yalesites-org/d7-migration#45): a post has no
    * sidebar, so its boxes (in D7 order) open the section below the body.
-   * NULL for any other bundle, or a post with no boxes.
+   * Resources the same (Michael, approvals board, 2026-12-19: "treat them
+   * like posts"). NULL for any other bundle, or a node with no boxes.
    */
   public static function postBelowBody(string $bundle, array $blocks, array $overflow): ?array {
-    return $blocks && $bundle === 'post' ? array_merge($blocks, $overflow) : NULL;
+    return $blocks && self::sideBoxPlace($bundle, 'block') === 'below' ? array_merge($blocks, $overflow) : NULL;
+  }
+
+  /**
+   * A sidebar link field's part as a Link Grid, on a node with a sidebar.
+   *
+   * Michael (approvals board, 2026-12-19, nursing.yale.edu's 121 "Related
+   * Links"): a D7 link field shown in the sidebar of a page or profile is a
+   * Link Grid in that sidebar under the block's heading, as a sidebar box of
+   * only links already is (ruling 2, Dec 6). Quick Links can't sit in a
+   * YaleSites sidebar; develop's page and profile displays allow Link Grid
+   * in the two-column sidebar. Posts and resources keep Quick Links below
+   * the body. Any other part is returned as it is.
+   */
+  public static function sidebarLinkPart(string $bundle, array $part): array {
+    if (($part['type'] ?? '') !== 'quick_links' || self::sideBoxPlace($bundle, 'fieldblock') !== 'sidebar'
+      || ($part['html'] ?? '') !== '' || !empty($part['media_id'])) {
+      return $part;
+    }
+    return [
+      'type' => 'link_grid',
+      'heading' => (string) ($part['heading'] ?? ''),
+      'links' => array_map(static fn($l) => ['url' => (string) $l['href'], 'title' => (string) $l['title']], (array) ($part['links'] ?? [])),
+    ];
   }
 
   /**
@@ -2258,8 +2288,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * before. Custom boxes (block) and fields shown as blocks (fieldblock) go
    * in a profile's sidebar (develop's profile display has a 70/30 Content
    * Section, its sidebar under the contact block) and in a section below a
-   * post's body. Everything else on those, and any block on an event or a
-   * resource, is reported as before; events have no editable sections.
+   * post's body, and a resource's (Michael, approvals board, 2026-12-19:
+   * "treat them like posts"). Everything else on those, and any block on an
+   * event, is reported as before; events have no editable sections.
    *
    * @return string
    *   'sidebar', 'below' or 'drop'.
@@ -2273,7 +2304,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     return match ($bundle) {
       'profile' => 'sidebar',
-      'post' => 'below',
+      // Michael (approvals board, 2026-12-19): resources like posts.
+      'post', 'resource' => 'below',
       default => 'drop',
     };
   }
@@ -3594,6 +3626,34 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     ], ['layout_builder_lock' => ['lock' => []]]);
     $sections = array_values($sections);
     array_splice($sections, $at, 0, [$new]);
+    return $sections;
+  }
+
+  /**
+   * Sections with one more block at the end of the page's main content.
+   *
+   * Michael (approvals board, 2026-12-19): the FAQ page link on a page that
+   * showed FAQs goes where the FAQ list was, under the body: the content
+   * region of the last section that has one (not the banner or page meta).
+   * A page with none gets a one-column Content Section for it.
+   *
+   * @param \Drupal\layout_builder\Section[] $sections
+   *   The page's layout sections.
+   */
+  public static function appendToContent(array $sections, SectionComponent $component): array {
+    $sections = array_values($sections);
+    for ($i = count($sections) - 1; $i >= 0; $i--) {
+      if (in_array($sections[$i]->getLayoutId(), ['ys_layout_banner', 'ys_layout_page_meta'], TRUE)) {
+        continue;
+      }
+      $regions = array_map(static fn($c) => $c->getRegion(), $sections[$i]->getComponents());
+      if (in_array('content', $regions, TRUE) || in_array($sections[$i]->getLayoutId(), ['layout_onecol', 'ys_layout_two_column', 'ys_layout_two_column_30_70'], TRUE)) {
+        $sections[$i] = clone $sections[$i];
+        $sections[$i]->appendComponent($component->setRegion('content'));
+        return $sections;
+      }
+    }
+    $sections[] = new Section('layout_onecol', ['label' => 'Content Section'], [$component->setRegion('content')], ['layout_builder_lock' => ['lock' => []]]);
     return $sections;
   }
 
@@ -5415,7 +5475,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         foreach ($part['links'] as $l) {
           $items[] = ['uri' => self::linkUri($l['url']), 'title' => $l['title']];
         }
-        $list = $this->paragraph('link_list', ['field_links' => $items, 'field_list_heading' => '']);
+        // A sidebar link field keeps its D7 heading (sidebarLinkPart()).
+        $list = $this->paragraph('link_list', ['field_links' => $items, 'field_list_heading' => (string) ($part['heading'] ?? '')]);
         $blocks[] = $this->block('link_grid', 'Link Grid', ['field_link_lists' => [$list]]);
         break;
 

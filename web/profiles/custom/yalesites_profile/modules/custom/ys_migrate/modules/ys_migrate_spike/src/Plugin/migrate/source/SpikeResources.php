@@ -53,7 +53,8 @@ class SpikeResources extends Node {
     }
     $values = ResourceInfo::values($picks, $items, $this->names($picks, $items));
     if ($type === 'biblio' && $this->getDatabase()->schema()->tableExists('biblio')) {
-      $values = ResourceInfo::biblio($this->biblioRow((int) $row->getSourceProperty('nid'), (int) $row->getSourceProperty('vid')), $this->contributors((int) $row->getSourceProperty('nid'), (int) $row->getSourceProperty('vid'))) + $values;
+      $biblio = $this->biblioRow((int) $row->getSourceProperty('nid'), (int) $row->getSourceProperty('vid'));
+      $values = ResourceInfo::biblio($biblio, $this->contributors((int) $row->getSourceProperty('nid'), (int) $row->getSourceProperty('vid')), $this->biblioTypeName((int) ($biblio['biblio_type'] ?? 0))) + $values;
     }
     foreach (ResourceInfo::rowProperties($values) as $property => $value) {
       $row->setSourceProperty($property, $value);
@@ -122,6 +123,19 @@ class SpikeResources extends Node {
    */
   private function biblioRow(int $nid, int $vid): array {
     return (array) ($this->getDatabase()->query('SELECT * FROM {biblio} WHERE nid = :n AND vid = :v', [':n' => $nid, ':v' => $vid])->fetchAssoc() ?: []);
+  }
+
+  /**
+   * The name of a Bibliography publication type (Journal Article), or ''.
+   *
+   * Michael (approvals board, 2026-12-19): it is the Resource's Category.
+   */
+  private function biblioTypeName(int $tid): string {
+    $db = $this->getDatabase();
+    if ($tid <= 0 || !$db->schema()->tableExists('biblio_types')) {
+      return '';
+    }
+    return (string) ($db->query('SELECT name FROM {biblio_types} WHERE tid = :t', [':t' => $tid])->fetchField() ?: '');
   }
 
   /**

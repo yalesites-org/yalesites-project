@@ -42,8 +42,7 @@ class SidebarBoxesTest extends UnitTestCase {
     // Events have no editable sections: their boxes are listed for the owner.
     $this->assertSame('drop', HtmlToLayoutBuilder::sideBoxPlace('event', 'block'));
     $this->assertSame('drop', HtmlToLayoutBuilder::sideBoxPlace('event', 'fieldblock'));
-    // Resources aren't in the ruling.
-    $this->assertSame('drop', HtmlToLayoutBuilder::sideBoxPlace('resource', 'block'));
+    // Resources like posts (approvals board, 2026-12-19): ApprovalsBoardTest.
   }
 
   /**

@@ -131,11 +131,14 @@ final class ResourceInfo {
    * @param array $contributors
    *   Its {biblio_contributor} rows joined to {biblio_contributor_data}:
    *   auth_category, rank, name, firstname, lastname.
+   * @param string $type_name
+   *   The name of the entry's publication type ({biblio_types}: Journal
+   *   Article, Book, Conference Paper), '' when unknown.
    *
    * @return array
-   *   As values(), only the keys the entry fills.
+   *   As values(), only the keys the entry fills; "category" is a list.
    */
-  public static function biblio(array $biblio, array $contributors): array {
+  public static function biblio(array $biblio, array $contributors, string $type_name = ''): array {
     // Primary authors (category 1) in their order; an entry with none lists
     // whoever it has (editors of an edited book).
     $primary = array_filter($contributors, static fn($c) => (int) ($c['auth_category'] ?? 1) === 1);
@@ -168,6 +171,9 @@ final class ResourceInfo {
       'abstract' => self::html(trim((string) ($biblio['biblio_abst_e'] ?? ''))),
       'dcn' => $dcn,
       'link' => self::url($get('biblio_url')),
+      // Michael (approvals board, 2026-12-19): the publication type is the
+      // Resource's Category, so the list page's Category filter has values.
+      'category' => ($t = trim(html_entity_decode(strip_tags($type_name), ENT_QUOTES | ENT_HTML5))) !== '' ? [mb_substr($t, 0, 255)] : [],
     ], static fn($v) => $v !== '' && $v !== []);
   }
 

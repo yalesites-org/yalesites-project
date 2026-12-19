@@ -24,6 +24,7 @@
 
 use Drupal\Core\Cache\Cache;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExtraFields;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\FieldShown;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PersonNode;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ResourceInfo;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap;
@@ -114,7 +115,11 @@ if ($phase === 'pre') {
   if ($d7->schema()->tableExists('file_usage')) {
     // Dec 7 (bug review finding 2): every entity type, not only nodes (a file
     // field inside a field collection or paragraph is used by that item).
-    $used['fids'] = array_map('strval', $d7->query("SELECT DISTINCT fid FROM {file_usage}")->fetchCol());
+    // Michael (approvals board, 2026-12-19): files people uploaded through a
+    // D7 site form (webform submissions, yalesite471's 56 senior essays) are
+    // left behind, so a webform's use doesn't count; text linking to one
+    // still does. They're listed with the documents nothing links to.
+    $used['fids'] = DocumentUsed::usageFids($d7);
   }
   $text_tables = $d7->query("SELECT field_name FROM {field_config} WHERE type IN ('text_long', 'text_with_summary', 'text') AND deleted = 0")->fetchCol();
   foreach ($text_tables as $f) {
@@ -171,6 +176,10 @@ if ($phase === 'pre') {
   // Open-calls board (Michael, 2026-10-29, babysitting-directory): types the
   // board left out for this site (poc/overrides.json) don't migrate.
   $left_out = TypeMap::leftOut($types, $probe['override'] ?? []);
+  // Michael (approvals board, 2026-12-19, light.yale.edu's fellows): types
+  // D7 hid from the public (poc/overrides.json "unpublish_types") migrate as
+  // usual, every item unpublished (post phase).
+  \Drupal::state()->set('ys_migrate_spike.unpublish_types', TypeMap::unpublishedTypes($types, $probe['override'] ?? []));
   foreach ($types as $type => $n) {
     if (isset($left_out[$type])) {
       continue;
@@ -365,15 +374,21 @@ if ($phase === 'pre') {
             $unhomed[] = (string) $col;
           }
         }
-        if ($d7->query('SELECT 1 FROM {biblio} b JOIN {node} n ON n.vid = b.vid WHERE n.status = 1 AND b.biblio_type > 0 LIMIT 1')->fetchField()) {
-          $unhomed[] = 'publication type (biblio_type)';
-        }
+        // Michael (approvals board, 2026-12-19): the publication type
+        // (biblio_type) is the Resource's Category now, so it has a home.
         if ($d7->schema()->tableExists('biblio_keyword') && $d7->query('SELECT 1 FROM {biblio_keyword} LIMIT 1')->fetchField()) {
           $unhomed[] = 'keywords (biblio_keyword)';
         }
       }
-      $out['notes'][] = sprintf('Publication D7 type "%s" (%d published) came over as resources, with Publication Info where D7 had it (publications ruling)%s.',
-        $rtype, $types[$rtype], $unhomed ? '; fields with no Resource home, not carried over: ' . implode(', ', $unhomed) : '');
+      // Michael (approvals board, 2026-12-19): long text fields with no
+      // Resource home are labeled sections under the body (ExtraFields).
+      // A field D7 hid on the page stays listed (ExtraFields skips it).
+      $sectioned = array_values(array_filter(TypeMap::sectionFields($type_fields[$rtype] ?? [], $resource_types[$rtype]), static fn($sf) => FieldShown::shown(
+        @unserialize((string) $d7->query("SELECT data FROM {field_config_instance} WHERE entity_type = 'node' AND bundle = :b AND field_name = :f AND deleted = 0", [':b' => $rtype, ':f' => $sf])->fetchField(), ['allowed_classes' => FALSE]) ?: [])));
+      $unhomed = array_values(array_diff($unhomed, $sectioned));
+      $out['notes'][] = sprintf('Publication D7 type "%s" (%d published) came over as resources, with Publication Info where D7 had it (publications ruling)%s%s.',
+        $rtype, $types[$rtype], $sectioned ? '; long text fields as labeled sections under the body: ' . implode(', ', $sectioned) : '',
+        $unhomed ? '; fields with no Resource home, not carried over: ' . implode(', ', $unhomed) : '');
     }
     // Media ruling (Michael, 2026-12-18, yalesites-org/d7-migration#44): a
     // video or podcast item is a page at its D7 URL with its Video block
@@ -766,6 +781,32 @@ if ($phase === 'post') {
     $node->set('field_login_required', 1)->save();
     $out['set']["login_required:node/$nid"] = ['value' => TRUE, 'why' => "D7 /{$page['path']} is Yale-only ({$page['why']})"];
     $out['notes'][] = "Yale-only on D7, kept behind the CAS login: /{$page['path']}";
+  }
+
+  // --- Michael (approvals board, 2026-12-19, light.yale.edu's 2,057 fellows):
+  // a type D7 hid from the public (poc/overrides.json "unpublish_types")
+  // comes over with every item unpublished, and the owner log says how many.
+  foreach ((array) \Drupal::state()->get('ys_migrate_spike.unpublish_types', []) as $htype => $hwhat) {
+    $hidden = 0;
+    foreach ($d7->query('SELECT nid FROM {node} WHERE type = :t ORDER BY nid', [':t' => (string) $htype])->fetchCol() as $d7_nid) {
+      $nid = $node_for($d7_nid) ?? $lookup('migrate_map_spike_person_nodes', $d7_nid);
+      $node = $nid ? \Drupal::entityTypeManager()->getStorage('node')->load($nid) : NULL;
+      if (!$node) {
+        continue;
+      }
+      $node->set('status', 0);
+      if ($node->hasField('moderation_state')) {
+        // As the role-limited rule below: "archived" is the default
+        // revision, so the node is status 0.
+        $node->set('moderation_state', 'archived');
+      }
+      $node->save();
+      $hidden++;
+    }
+    if ($hidden) {
+      $out['set']["unpublished:type/$htype"] = ['value' => $hidden, 'why' => "D7 hid \"$htype\" from the public (approvals board, 2026-12-19)"];
+      $out['notes'][] = TypeMap::unpublishedNote((string) $htype, $hidden, (string) $hwhat);
+    }
   }
 
   // --- Rule gaps (Michael, 2026-12-03, role-limited-pages): a published D7
@@ -1861,8 +1902,10 @@ if ($phase === 'post') {
     // Publications ruling (Michael, 2026-12-18): a list of only the types
     // the publications rule took is a Resource View with Year and Category
     // filters, as is the Bibliography module's list.
-    $pub_view_types = $pub_types ? D7Context::viewDisplayTypes("{$row->name}-{$row->id}") : [];
-    $pub_list = $biblio_list || ($pub_view_types && !array_diff($pub_view_types, array_map('strval', array_keys($pub_types))));
+    // Michael (approvals board, 2026-12-19): the "publications" type that
+    // migrated before the ruling gets the same list as the new types.
+    $pub_view_types = D7Context::viewDisplayTypes("{$row->name}-{$row->id}");
+    $pub_list = $biblio_list || D7Context::isPublicationsList($pub_view_types, array_keys($pub_types));
     if ($pub_list && in_array($kind, [NULL, 'resources'], TRUE)) {
       $kind = 'resources';
     }
@@ -2512,6 +2555,124 @@ if ($phase === 'post') {
     elseif ($faq['note'] !== '') {
       $out['notes'][] = 'FAQ (FAQ ruling): no FAQ page made.' . $faq['note'];
     }
+  }
+
+  // --- Michael (approvals board, 2026-12-19, light.yale.edu): a page that
+  // showed a list of FAQs beside its body (the three audience pages) gets a
+  // Button Link to the one FAQ page, labeled with that page's title.
+  if ($faq_built && ($faq_page = $nodes->load($faq_built))) {
+    $linked = [];
+    foreach (D7Context::faqListBlockPages($faq_types_all) as $source) {
+      $fnid = $node_for(substr($source, 5));
+      $fpage = $fnid && (int) $fnid !== $faq_built ? $nodes->load($fnid) : NULL;
+      if (!$fpage || !$fpage->hasField('layout_builder__layout')) {
+        continue;
+      }
+      $button = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+        'type' => 'button_link',
+        'info' => $faq_page->label(),
+        'reusable' => FALSE,
+        'field_button_link' => [['uri' => 'entity:node/' . $faq_built, 'title' => $faq_page->label()]],
+      ]);
+      $button->save();
+      $fpage->set('layout_builder__layout', HtmlToLayoutBuilder::appendToContent($fpage->get('layout_builder__layout')->getSections(), new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+        'id' => 'inline_block:button_link',
+        'label' => $faq_page->label(),
+        'provider' => 'layout_builder',
+        'label_display' => FALSE,
+        'view_mode' => 'full',
+        'block_revision_id' => $button->getRevisionId(),
+        'context_mapping' => [],
+      ])));
+      $fpage->save();
+      $linked[] = ltrim($alias_manager->getAliasByPath('/node/' . $fpage->id()), '/');
+    }
+    if ($linked) {
+      $out['notes'][] = sprintf('FAQ (FAQ ruling): %d page(s) that showed FAQs now link to the FAQ page "%s" instead: /%s (approvals board, 2026-12-19).', count($linked), $faq_page->label(), implode(', /', $linked));
+    }
+  }
+
+  // --- Michael (approvals board, 2026-12-19): "Yes, build it at the old
+  // address". A D7 list page of a type a recovery rule took (people-like
+  // types, videos, podcasts, publications) is built at its old path even
+  // when the main menu doesn't link to it, as the menu-linked ones above.
+  // Photo items stay listed as not migrated.
+  $off_media = (array) \Drupal::state()->get('ys_migrate_spike.media_types', []);
+  $off_people = (array) \Drupal::state()->get('ys_migrate_spike.people_affiliation', []);
+  $off_lists = D7Context::offMenuListPages([
+    'profiles' => array_keys($off_people),
+    'video' => array_keys(array_filter($off_media, static fn($k) => $k === 'video')),
+    'podcast' => array_keys(array_filter($off_media, static fn($k) => $k === 'podcast')),
+    'resources' => array_keys((array) \Drupal::state()->get('ys_migrate_spike.resource_types', [])),
+  ], [D7Context::class, 'typeViewDisplays'], static fn(string $p): bool => $alias_manager->getPathByAlias("/$p") !== "/$p" || \Drupal::service('path.validator')->isValid($p));
+  foreach ($off_lists as $opath => $olist) {
+    [$oview, $odisplay] = explode('-', (string) $olist['view'], 2) + [1 => 'default'];
+    $otypes = D7Context::viewDisplayTypes((string) $olist['view']);
+    $otitle = (string) ($olist['title'] ?? '') !== '' ? (string) $olist['title'] : ucfirst(str_replace(['-', '_'], ' ', basename((string) $opath)));
+    $count = 0;
+    $obundle = 'view';
+    $oparams = '';
+    if ($olist['kind'] === 'profiles') {
+      $names = array_values(array_unique(array_map(static fn($t) => (string) ($off_people[$t] ?? ''), $otypes)));
+      $tids = $names ? array_values(\Drupal::entityQuery('taxonomy_term')->accessCheck(FALSE)->condition('vid', 'affiliation')->condition('name', $names, 'IN')->execute()) : [];
+      $count = $tids ? (int) \Drupal::entityQuery('node')->accessCheck(FALSE)->condition('type', 'profile')->condition('status', 1)->condition('field_affiliation', $tids, 'IN')->count()->execute() : 0;
+      sort($tids);
+      $oparams = HtmlToLayoutBuilder::viewParams('profiles', implode(',', $tids));
+      try {
+        $oparams = json_encode(HtmlToLayoutBuilder::applyD7Shape(json_decode($oparams, TRUE) ?: [], D7Context::viewDisplayShape((string) $olist['view'])));
+      }
+      catch (\Exception) {
+      }
+    }
+    elseif (in_array($olist['kind'], ['video', 'podcast'], TRUE)) {
+      foreach ($d7->query('SELECT nid FROM {node} WHERE type IN (:t[]) AND status = 1', [':t[]' => $otypes])->fetchCol() as $mnid) {
+        $count += $lookup('migrate_map_spike_pages', $mnid) ? 1 : 0;
+      }
+      $oparams = isset($media_terms[$olist['kind']]) ? HtmlToLayoutBuilder::mediaListParams((string) $media_terms[$olist['kind']], $count) : '';
+    }
+    else {
+      foreach ($d7->query('SELECT nid FROM {node} WHERE type IN (:t[]) AND status = 1', [':t[]' => $otypes])->fetchCol() as $rnid) {
+        $count += $lookup('migrate_map_spike_resources', $rnid) ? 1 : 0;
+      }
+      $oopts = (@unserialize((string) $d7->query("SELECT d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id = :d", [':v' => $oview, ':d' => $odisplay])->fetchField(), ['allowed_classes' => FALSE]) ?: [])
+        + (@unserialize((string) $d7->query("SELECT d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id = 'default'", [':v' => $oview])->fetchField(), ['allowed_classes' => FALSE]) ?: []);
+      $per_page = 0;
+      try {
+        $per_page = D7Context::viewItemsPerPage((string) $olist['view']);
+      }
+      catch (\Exception) {
+      }
+      [$res_mode, $res_fields] = D7Context::resourceListShows($oopts);
+      $oparams = HtmlToLayoutBuilder::withYearAndCategory(HtmlToLayoutBuilder::resourceViewParams('', $per_page, 'field_publish_date:DESC', in_array($oopts['pager']['type'] ?? '', ['full', 'mini'], TRUE), $res_mode, $res_fields));
+      $obundle = 'resource_view';
+    }
+    if (!$count || $oparams === '') {
+      $out['notes'][] = sprintf('List page /%s (not in the main menu): none of its items came over published, so no page was made (approvals board, 2026-12-19).', $opath);
+      continue;
+    }
+    $oblock = \Drupal::entityTypeManager()->getStorage('block_content')->create($obundle === 'resource_view'
+      ? ['type' => 'resource_view', 'info' => $otitle, 'reusable' => FALSE, 'field_view_resource_params' => ['params' => $oparams]]
+      : ['type' => 'view', 'info' => $otitle, 'reusable' => FALSE, 'field_view_params' => ['params' => $oparams]]);
+    $oblock->save();
+    $opage = $nodes->create(['type' => 'page', 'title' => $otitle, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
+    $opage->set('layout_builder__layout', array_merge($default_sections, [
+      new Section('layout_onecol', ['label' => 'Content Section'], [
+        new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+          'id' => "inline_block:$obundle",
+          'label' => $otitle,
+          'provider' => 'layout_builder',
+          'label_display' => FALSE,
+          'view_mode' => 'full',
+          'block_revision_id' => $oblock->getRevisionId(),
+          'context_mapping' => [],
+        ]),
+      ], ['layout_builder_lock' => ['lock' => []]]),
+    ]));
+    $opage->set('path', ['alias' => "/$opath", 'pathauto' => 0]);
+    $opage->save();
+    $view_pages++;
+    $out['notes'][] = sprintf('List page /%s (not in the main menu): a YaleSites page there now holds %s (%d item(s)); it is not in the menu (approvals board, 2026-12-19).', $opath,
+      ['profiles' => 'a Profiles View of their Affiliation', 'video' => 'a Pages View of the "Video" page Category', 'podcast' => 'a Pages View of the "Podcast" page Category', 'resources' => 'a Resource View with Year and Category filters'][$olist['kind']], $count);
   }
 
   // --- Courses (Michael, night-calls board 2026-10-25): D7 courses are

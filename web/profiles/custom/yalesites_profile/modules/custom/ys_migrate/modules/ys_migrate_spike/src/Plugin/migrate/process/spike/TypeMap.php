@@ -61,6 +61,38 @@ class TypeMap extends ProcessPluginBase {
   }
 
   /**
+   * The D7 types a site's board ruling brings over unpublished, with why.
+   *
+   * Michael (approvals board, 2026-12-19, light.yale.edu's hidden fellows):
+   * a type D7 hid from the public ("unpublish_types" in poc/overrides.json,
+   * type => what it holds) still migrates, every item unpublished.
+   *
+   * @param array $types
+   *   Published D7 node counts by type.
+   * @param array $override
+   *   The site's overrides (poc/overrides.json).
+   *
+   * @return string[]
+   *   What each type holds, by type; only types the site has.
+   */
+  public static function unpublishedTypes(array $types, array $override): array {
+    $out = [];
+    foreach ((array) ($override['unpublish_types'] ?? []) as $type => $what) {
+      if (isset($types[$type])) {
+        $out[(string) $type] = is_string($what) ? $what : '';
+      }
+    }
+    return $out;
+  }
+
+  /**
+   * The owner log line for a type brought over unpublished.
+   */
+  public static function unpublishedNote(string $type, int $count, string $what): string {
+    return sprintf('Hidden from the public on D7, migrated unpublished: %d "%s" item(s)%s (approvals board, 2026-12-19).', $count, $type, $what !== '' ? ", $what" : '');
+  }
+
+  /**
    * The D7 types the site settings step mapped to pages, besides "page".
    *
    * Courses ruling (Michael, night-calls board 2026-10-25): D7 courses come
@@ -452,6 +484,28 @@ class TypeMap extends ProcessPluginBase {
       }
     }
     return $out;
+  }
+
+  /**
+   * The long text fields of a Resource type that become sections.
+   *
+   * Michael (approvals board, 2026-12-19): long text fields with no Resource
+   * home (teaching modules' learning outcomes and assignments) are labeled
+   * sections under the body, the field's label as the heading. Only long
+   * text (text_long, text_with_summary) that unhomed() lists; short fields
+   * stay listed for the owner.
+   *
+   * @param array $fields
+   *   Field name => D7 field type, for the type.
+   * @param array $picks
+   *   resourcePicks() for the type.
+   *
+   * @return string[]
+   *   Field names, in the type's order.
+   */
+  public static function sectionFields(array $fields, array $picks): array {
+    return array_values(array_filter(self::unhomed($fields, $picks),
+      static fn($f) => in_array($fields[$f] ?? '', ['text_long', 'text_with_summary'], TRUE)));
   }
 
   /**
