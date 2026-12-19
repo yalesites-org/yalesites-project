@@ -32,6 +32,7 @@ class AddTermsToNodesFormTest extends YsKernelTestBase {
     'user',
     'field',
     'text',
+    'filter',
     'node',
     'taxonomy',
     'ys_taxonomy_manager',
