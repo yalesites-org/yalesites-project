@@ -5232,6 +5232,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   private function blocksFor(array $part, bool|array $in_columns): array {
     $type = $part['type'];
     $safe = $in_columns === TRUE ? self::COLUMN_SAFE : ($in_columns ?: NULL);
+    // Block gaps board (2026-12-19): where Spotlight - Portrait or In-Line
+    // Message isn't allowed (columns, beside a sidebar), the part is built
+    // as it was before the rule.
+    if ($safe !== NULL && $type === 'portrait_spotlight') {
+      return $this->blocksFor($part['fallback'], $in_columns);
+    }
+    if ($safe !== NULL && $type === 'notice' && !empty($part['rule'])) {
+      return $this->blocksFor(['type' => 'text', 'html' => $part['html']], $in_columns);
+    }
     if ($safe !== NULL && !in_array($type, $safe, TRUE)) {
       // Wrapped images, galleries and accordions only fit one-column sections.
       $part = match ($type) {
@@ -5346,6 +5355,28 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $links = implode('', array_map(static fn($l) => '<p><a href="' . htmlspecialchars($l['href'], ENT_QUOTES) . '">' . htmlspecialchars($l['title'], ENT_NOQUOTES) . '</a></p>', $part['links']));
           $blocks[] = $this->textBlock('<h2>' . htmlspecialchars($part['heading'], ENT_NOQUOTES) . '</h2>' . $part['html'] . $links);
         }
+        break;
+
+      case 'portrait_spotlight':
+        // Block gaps board (Michael, 2026-12-19, block-gap-spotlight-portrait):
+        // a clearly tall photo (BlockGaps::portraitSpotlights()) with the text
+        // beside it. A wide, tiny or missing photo is built as it was.
+        $ps_media = $this->mediaForSrc($part['src'], $part['alt']);
+        $ps_img = $ps_media && $ps_media->hasField('field_media_image') ? $ps_media->get('field_media_image') : NULL;
+        if ($ps_img && (int) $ps_img->width >= 120 && BlockGaps::portrait((int) $ps_img->width, (int) $ps_img->height)) {
+          $fields = [
+            'field_media' => ['target_id' => $ps_media->id()],
+            'field_text' => ['value' => $this->ensureDocuments($part['html']), 'format' => 'basic_html'],
+            'field_style_position' => $part['position'] === 'right' ? 'image-right' : 'image-left',
+          ];
+          if ($part['heading'] !== '') {
+            $fields['field_heading'] = $part['heading'];
+          }
+          $blocks[] = $this->block('content_spotlight_portrait', 'Content Spotlight Portrait', $fields);
+          $this->report('A tall photo beside short text became a Spotlight - Portrait (block-gap-spotlight-portrait): ' . ($part['heading'] ?: basename($part['src'])));
+          break;
+        }
+        array_push($blocks, ...$this->blocksFor($part['fallback'], $in_columns));
         break;
 
       case 'wrapped':
@@ -5471,6 +5502,20 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         break;
 
       case 'link_grid':
+        // Block gaps board (Michael, 2026-12-19, block-gap-link-grid-multi):
+        // back-to-back headed lists are one grid, a column per list.
+        if (!empty($part['lists'])) {
+          $lists = [];
+          foreach ($part['lists'] as $list) {
+            $lists[] = $this->paragraph('link_list', [
+              'field_links' => array_map(static fn($l) => ['uri' => self::linkUri($l['url']), 'title' => $l['title']], $list['links']),
+              'field_list_heading' => (string) $list['heading'],
+            ]);
+          }
+          $blocks[] = $this->block('link_grid', 'Link Grid', ['field_link_lists' => $lists]);
+          $this->report(sprintf('%d headed link lists became one Link Grid (block-gap-link-grid-multi)', count($lists)));
+          break;
+        }
         $items = [];
         foreach ($part['links'] as $l) {
           $items[] = ['uri' => self::linkUri($l['url']), 'title' => $l['title']];
@@ -5634,7 +5679,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $fields['field_heading'] = ['value' => htmlspecialchars($part['heading'], ENT_NOQUOTES), 'format' => 'heading_html'];
         }
         $blocks[] = $this->block('inline_message', 'Inline Message', $fields);
-        $this->report('D7 notice became an Inline Message: ' . ($part['heading'] ?: 'untitled'));
+        $this->report(!empty($part['rule'])
+          ? 'A short "Note:" paragraph became an In-Line Message (block-gap-inline-message): ' . mb_substr(trim(html_entity_decode(strip_tags($part['html']))), 0, 60)
+          : 'D7 notice became an Inline Message: ' . ($part['heading'] ?: 'untitled'));
         break;
 
       case 'flat_wrapped':
@@ -5703,9 +5750,32 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         if (!self::videoExists($part['url'])) {
           // Spike ruling: dead videos are skipped and reported.
           $this->report("Video no longer exists, skipped: {$part['url']}");
+          // A heading or caption BlockGaps::videoTitles() moved in stays.
+          $back = ($part['heading_html'] ?? '') . ($part['caption_html'] ?? '');
+          if ($back !== '') {
+            $blocks[] = $this->textBlock($back);
+          }
           break;
         }
-        $blocks[] = $this->videoBlock($part['url']);
+        // Block gaps board (Michael, 2026-12-19, block-gap-video-heading).
+        $video_fields = [];
+        if (($part['heading'] ?? '') !== '') {
+          $video_fields['field_heading'] = [
+            'value' => htmlspecialchars($part['heading'], ENT_NOQUOTES),
+            'format' => 'heading_html',
+          ];
+        }
+        if (($part['caption_html'] ?? '') !== '') {
+          $video_fields['field_text'] = ['value' => $part['caption_html'], 'format' => 'restricted_html'];
+        }
+        $blocks[] = $this->videoBlock($part['url'], $video_fields);
+        if ($video_fields) {
+          $what = array_filter([
+            'heading' => isset($video_fields['field_heading']),
+            'caption' => isset($video_fields['field_text']),
+          ]);
+          $this->report('A video\'s ' . implode(' and ', array_keys($what)) . ' moved into its Video block (block-gap-video-heading)');
+        }
         break;
 
       case 'embed':
@@ -5806,6 +5876,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $root = $doc->getElementById('spike-root') ?? $doc->documentElement;
     self::$splitNotes = [];
 
+    // Block gaps board (Michael, 2026-12-19): typed lines become <hr> and
+    // quote-styled paragraphs <blockquote>, before divParagraphs() drops the
+    // styles and classes they're found by.
+    if (BlockGaps::drawnLines($doc, $root)) {
+      self::$splitNotes[] = 'A line D7 drew with typed dashes, a border or a line image became a Divider (block-gap-divider)';
+    }
+    if (BlockGaps::styledQuotes($doc, $root)) {
+      self::$splitNotes[] = 'A quote-styled or italic quoted paragraph became a Quote block (block-gap-quote-classed)';
+    }
     self::shiftH1($doc, $root);
     self::divParagraphs($doc, $root);
     self::numberedParagraphs($doc, $root);
@@ -5826,6 +5905,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     self::fakeHeadings($doc, $root);
     self::anchorTargets($doc, $root);
     self::definitionLists($doc, $root);
+    if (BlockGaps::markLinkGrids($doc, $root)) {
+      self::$splitNotes[] = 'Back-to-back headed link lists became one Link Grid, a column per list (block-gap-link-grid-multi)';
+    }
 
     $pieces = [];
     $children = iterator_to_array($root->childNodes);
@@ -5872,7 +5954,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     // Block playbook gap rules (overnight Dec 15, #12, proposed): FAQ
     // accordions, quote callouts and media grids. See BlockGaps.
-    return BlockGaps::apply(self::redundantImageLinks(self::mergeText($pieces)), self::$splitNotes);
+    return BlockGaps::apply(self::redundantImageLinks(self::mergeText($pieces)), self::$splitNotes, BlockGaps::faqPage($title, $html));
   }
 
   /**
@@ -6061,6 +6143,26 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
       }
       return $items ? [['type' => 'tabs', 'items' => $items]] : [];
+    }
+    // Block gaps board (Michael, 2026-12-19, block-gap-link-grid-multi):
+    // back-to-back headed link lists (BlockGaps::markLinkGrids()).
+    if ($tag === 'div' && $node->hasAttribute('data-spike-linkgrid')) {
+      return [BlockGaps::linkGridLists($node)];
+    }
+    // Block gaps board (Michael, 2026-12-19, block-gap-inline-message): a
+    // short "Note:" paragraph is an In-Line Message.
+    if ($tag === 'p' && BlockGaps::shortNote($node)) {
+      $kids = self::mergeText(self::walkChildren($node, $dest_dir));
+      if ($kids && !array_filter($kids, static fn($k) => $k['type'] !== 'text')) {
+        return [
+          [
+            'type' => 'notice',
+            'heading' => '',
+            'html' => '<p>' . implode('', array_column($kids, 'html')) . '</p>',
+            'rule' => 'block-gap-inline-message',
+          ],
+        ];
+      }
     }
     // Gap board (Michael, 2026-10-30, newsletter-embedded-forms): a signup
     // form pasted into the page leaves a placeholder; the owner rebuilds it
@@ -9663,7 +9765,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Creates a video block on a (reused) oEmbed video media item.
    */
-  private function videoBlock(string $url): BlockContentInterface {
+  private function videoBlock(string $url, array $fields = []): BlockContentInterface {
     $url = self::videoUrl($url) ?? $url;
     $storage = $this->entityTypeManager->getStorage('media');
     $existing = $storage->loadByProperties(['bundle' => 'video', 'field_media_oembed_video' => $url]);
@@ -9676,7 +9778,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($media->isNew()) {
       $media->save();
     }
-    return $this->block('video', 'Video', ['field_media' => ['target_id' => $media->id()]]);
+    return $this->block('video', 'Video', ['field_media' => ['target_id' => $media->id()]] + $fields);
   }
 
   /**

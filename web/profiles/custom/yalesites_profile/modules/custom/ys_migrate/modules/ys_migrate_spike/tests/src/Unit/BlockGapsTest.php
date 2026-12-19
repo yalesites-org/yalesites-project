@@ -168,7 +168,8 @@ class BlockGapsTest extends UnitTestCase {
    * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::splitHtml
    */
   public function testSplitHtmlEndToEnd(): void {
-    $faq = HtmlToLayoutBuilder::splitHtml('<h3>When is the deadline?</h3><p>February 3.</p><h3>Is it in person?</h3><p>No.</p><h3>How do I apply?</h3><p>Online.</p>');
+    // Block gaps board (2026-12-19): FAQ pages only, so the title says FAQ.
+    $faq = HtmlToLayoutBuilder::splitHtml('<h3>When is the deadline?</h3><p>February 3.</p><h3>Is it in person?</h3><p>No.</p><h3>How do I apply?</h3><p>Online.</p>', 'd7', 'FAQ');
     $this->assertSame(['accordion'], array_column($faq, 'type'));
     $linked = HtmlToLayoutBuilder::splitHtml('<p><a href="/1.jpg"><img src="/1.jpg"></a><a href="/2.jpg"><img src="/2.jpg"></a><a href="/3.jpg"><img src="/3.jpg"></a><a href="/4.jpg"><img src="/4.jpg"></a></p>');
     $this->assertNotContains('media_grid', array_column($linked, 'type'));
