@@ -35,11 +35,13 @@ class BlockItemCountConstraintValidatorTest extends UnitTestCase {
   /**
    * Builds a block of the given bundle with one field.
    */
-  protected function block(string $bundle, string $field, FieldItemListInterface $list): BlockContentInterface {
+  protected function block(string $bundle, string $field, FieldItemListInterface $list, ?string $layout = NULL): BlockContentInterface {
     $block = $this->createMock(BlockContentInterface::class);
     $block->method('bundle')->willReturn($bundle);
-    $block->method('hasField')->willReturnCallback(fn($name) => $name === $field);
-    $block->method('get')->willReturn($list);
+    $block->method('hasField')->willReturnCallback(fn($name) => $name === $field || ($layout !== NULL && $name === 'field_style_variation'));
+    $layout_list = $this->createMock(TestItemList::class);
+    $layout_list->method('getString')->willReturn((string) $layout);
+    $block->method('get')->willReturnCallback(fn($name) => $name === 'field_style_variation' ? $layout_list : $list);
     return $block;
   }
 
@@ -113,6 +115,29 @@ class BlockItemCountConstraintValidatorTest extends UnitTestCase {
     $this->assertSame([], $this->violations($this->block('gallery', 'field_gallery_items', $this->list(range(1, 30)))));
     $this->assertCount(1, $this->violations($this->block('media_grid', 'field_media_grid_items', $this->list([1]))));
     $this->assertSame([], $this->violations($this->block('media_grid', 'field_media_grid_items', $this->list([1, 2]))));
+  }
+
+  /**
+   * Slideshow allows 24 images and Grid has no upper limit.
+   */
+  public function testGalleryLayoutLimits(): void {
+    $make = fn(string $layout, int $count) => $this->block('gallery', 'field_gallery_items', $this->list(range(1, $count)), $layout);
+
+    $this->assertSame([], $this->violations($make('slideshow', 24)), '24 images save on Slideshow.');
+    $this->assertSame(
+      ['Slideshow can show up to 24 images. This gallery has 25. Remove 1 image, or choose another layout.'],
+      $this->violations($make('slideshow', 25))
+    );
+    $this->assertSame(
+      ['Slideshow can show up to 24 images. This gallery has 27. Remove 3 images, or choose another layout.'],
+      $this->violations($make('slideshow', 27))
+    );
+    // The error is shown on the Images field.
+    $this->assertSame(['field_gallery_items'], $this->paths);
+    $this->assertSame([], $this->violations($make('grid', 40)), 'Grid has no limit.');
+    // The minimum of 2 still applies to every layout.
+    $this->assertCount(1, $this->violations($make('slideshow', 1)));
+    $this->assertCount(1, $this->violations($make('grid', 1)));
   }
 
   /**
