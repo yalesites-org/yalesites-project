@@ -292,6 +292,22 @@ if ($phase === 'pre') {
     $out['notes'][] = sprintf('D7 type "%s" (%d published) has a main menu link to one of its items (/%s): its items came over as %s (menu-linked-views-pages ruling).', $mtype, $types[$mtype] ?? 0, $mpath,
       ['gallery' => 'pages, each with its images as a Gallery', 'post' => 'posts', 'page' => 'pages'][$listed[$mtype]]);
   }
+  // Unmigrated-content audit (Michael's rulings, 2026-12-18): types no rule
+  // above takes go through the recovery rules (TypeMap::recoveryRule), each
+  // type in exactly one. People records: profiles, one Affiliation per type.
+  $type_labels = $d7->query('SELECT type, name FROM {node_type}')->fetchAllKeyed();
+  $recovery_taken = array_merge(['page', 'event', 'publications', 'rotating_feature', 'rotating_header_image', 'slideshow', 'webform'],
+    array_map('strval', array_keys($map)), array_map('strval', array_keys($left_out)), array_map('strval', array_keys($listed)));
+  $people_affiliation = [];
+  foreach (TypeMap::recoveryRules($types, $type_fields, $recovery_taken) as $rtype => $rule) {
+    if ($rule === 'people') {
+      $map[$rtype] = 'profile';
+      $people_affiliation[$rtype] = TypeMap::affiliationName($rtype, (string) ($type_labels[$rtype] ?? ''));
+      $out['notes'][] = sprintf('People-like D7 type "%s" (%d published) came over as profiles, each with the Affiliation "%s"; fields with no profile home are lines in the body (people records ruling).',
+        $rtype, $types[$rtype], $people_affiliation[$rtype]);
+    }
+  }
+  \Drupal::state()->set('ys_migrate_spike.people_affiliation', $people_affiliation);
   \Drupal::state()->set('ys_migrate_spike.listed_types', $listed);
   \Drupal::state()->set('ys_migrate_spike.type_map', $map + ['news' => 'post']);
   $out['set']['state:type_map'] = ['value' => $map, 'why' => 'D7 types that read as posts, profiles or pages'];
@@ -577,7 +593,8 @@ if ($phase === 'post') {
   $cas_file = \Drupal::service('file_system')->realpath('public://d7_source/cas_only.json');
   foreach (($cas_file && is_file($cas_file) ? json_decode(file_get_contents($cas_file), TRUE) : []) ?: [] as $page) {
     [$kind, $id] = explode('/', $page['src']) + [1 => 0];
-    $nid = $kind === 'user' ? $lookup('migrate_map_spike_profiles', $id) : $node_for($id);
+    // People records ruling (2026-12-18): a D7 person node is a profile now.
+    $nid = $kind === 'user' ? $lookup('migrate_map_spike_profiles', $id) : ($node_for($id) ?? $lookup('migrate_map_spike_person_nodes', $id));
     $node = $nid ? \Drupal::entityTypeManager()->getStorage('node')->load($nid) : NULL;
     if (!$node || !$node->hasField('field_login_required')) {
       $out['notes'][] = "Yale-only on D7, not migrated as a page: /{$page['path']}";
@@ -1500,6 +1517,14 @@ if ($phase === 'post') {
     }
     $kind = $row->base_table === 'users' || preg_match('/people|faculty|staff|directory|profile/', (string) $row->name)
       ? 'profiles' : (D7Context::listBlockFor((string) $row->name . '-' . $row->id) ?? D7Context::listBlockFor((string) $row->name));
+    // People records ruling (Michael, 2026-12-18): the list page of a
+    // people-like type the recovery rule mapped is a View block of Profiles
+    // with that type's Affiliation (not the retired Directory block).
+    $type_filter = D7Context::affiliationFilter(D7Context::viewDisplayTypes("{$row->name}-{$row->id}"), (array) \Drupal::state()->get('ys_migrate_spike.people_affiliation', []),
+      static fn(array $names) => array_values(\Drupal::entityQuery('taxonomy_term')->accessCheck(FALSE)->condition('vid', 'affiliation')->condition('name', $names, 'IN')->execute()));
+    if ($type_filter !== '') {
+      $kind = 'profiles';
+    }
     // Michael's FAQ ruling (2026-10-23, hub feedback 2026-10-27: Title IX's
     // /faq was a 404): a D7 FAQ list becomes a page of Accordion items, one
     // per published FAQ node, and each FAQ's own URL redirects to it.
@@ -1824,7 +1849,7 @@ if ($phase === 'post') {
     }
     // A people page filtered by its last path word ("faculty") uses the
     // affiliation term of that name, when there is one.
-    $filter = '';
+    $filter = $type_filter;
     $word_filter = static function (string $word): string {
       $slug = static fn(string $x): string => rtrim(trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($x)), '-'), 's');
       $match = '';
@@ -1840,7 +1865,7 @@ if ($phase === 'post') {
     // (people/% with a people-type argument) lists the type its path word
     // names (/people/senior-staff is "Senior Staff"); its filter only says
     // which types it can list. The path word comes first.
-    if ($kind === 'profiles' && str_contains($path, '/')
+    if ($filter === '' && $kind === 'profiles' && str_contains($path, '/')
       && preg_match('/people_type|affiliation|position|role/', (string) D7Context::pathArgumentField($opts, $lopts ?? []))) {
       $filter = $word_filter(basename($path));
     }

@@ -2573,6 +2573,30 @@ final class D7Context {
   }
 
   /**
+   * The Affiliation filter for a D7 list of people-like types, or ''.
+   *
+   * People records ruling (Michael, 2026-12-18): a D7 list of types the
+   * recovery rule mapped to profiles is a Profiles View of their Affiliation
+   * terms. Only when every type the list shows is one of them.
+   *
+   * @param string[] $view_types
+   *   The node types the D7 view lists (viewDisplayTypes()).
+   * @param array $affiliations
+   *   Type => Affiliation name (ys_migrate_spike.people_affiliation state).
+   * @param callable $tids
+   *   Affiliation names => term ids.
+   */
+  public static function affiliationFilter(array $view_types, array $affiliations, callable $tids): string {
+    if (!$view_types || array_diff($view_types, array_map('strval', array_keys($affiliations)))) {
+      return '';
+    }
+    $names = array_values(array_unique(array_map(static fn($t) => (string) $affiliations[$t], $view_types)));
+    $ids = array_map('intval', $tids($names));
+    sort($ids);
+    return implode(',', $ids);
+  }
+
+  /**
    * The paths of D7 Views pages that list only courses, shortest first.
    *
    * Courses ruling (Michael, night-calls board 2026-10-25): the "Courses"

@@ -126,4 +126,77 @@ class TypeMap extends ProcessPluginBase {
     return $body;
   }
 
+  /**
+   * People-like type names today's people rule misses.
+   *
+   * Unmigrated-content audit (Michael, 2026-12-18, people records): fellow,
+   * st_signers, speaker, ogc_people1, poet and about 20 smaller types on 20
+   * moving sites fell through the people rule's name list.
+   */
+  private const PEOPLE_WORDS = '/(^|_)(fellows?|speakers?|speakerbios|signers?|poets?|translators?|ambassadors?|employees?|teachers?|personnel|champions?|co_chairs?|committee|spotlights?|partners?|people\\d*|persons?|author_list)(_|$)/';
+
+  /**
+   * Words that make a people-like name something else.
+   *
+   * A fellowship, a speaker series, a fellows' publication, a faculty video.
+   */
+  private const NOT_PEOPLE = '/fellowship|series|event|news|article|blog|publication|project|program|course|page|group|interest|resource|landing|info|video|image|photo|gallery|podcast|media|audio|faq|book_author|honorary/';
+
+  /**
+   * The recovery rule for each D7 type no earlier rule took.
+   *
+   * Unmigrated-content audit (Michael's rulings, 2026-12-18): types the
+   * converter had no rule for, by kind. A type lands in exactly one rule, in
+   * this order: people (profiles).
+   *
+   * @param array $types
+   *   Published D7 node counts by type.
+   * @param array $fields
+   *   Type => [field name => field type], the type's node field instances.
+   * @param string[] $taken
+   *   Types an earlier rule already handles (mapped, left out, listed).
+   *
+   * @return array<string, string>
+   *   Type => rule ("people"), for the types a rule takes.
+   */
+  public static function recoveryRules(array $types, array $fields, array $taken = []): array {
+    $rules = [];
+    foreach (array_keys($types) as $type) {
+      $type = (string) $type;
+      if (in_array($type, $taken, TRUE)) {
+        continue;
+      }
+      $rule = self::recoveryRule($type, (array) ($fields[$type] ?? []));
+      if ($rule !== NULL) {
+        $rules[$type] = $rule;
+      }
+    }
+    return $rules;
+  }
+
+  /**
+   * The recovery rule one D7 type falls under, or NULL.
+   */
+  public static function recoveryRule(string $type, array $fields = []): ?string {
+    if (preg_match(self::PEOPLE_WORDS, $type) && !preg_match(self::NOT_PEOPLE, $type)) {
+      return 'people';
+    }
+    return NULL;
+  }
+
+  /**
+   * The Affiliation term a people-like type's profiles get: its D7 name.
+   *
+   * People records ruling (Michael, 2026-12-18): one Affiliation per type
+   * ("Koerner Fellow"). D7 type names in brackets ("[Event]") lose them; a
+   * type with no name uses its machine name in words.
+   */
+  public static function affiliationName(string $type, string $label = ''): string {
+    $label = trim(trim(html_entity_decode(strip_tags($label))), '[]');
+    if (trim($label) === '') {
+      $label = ucfirst(trim(preg_replace('/[_\\s]+/', ' ', $type)));
+    }
+    return mb_substr(trim($label), 0, 255);
+  }
+
 }

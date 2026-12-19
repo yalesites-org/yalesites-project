@@ -12,7 +12,11 @@ source:
 process:
   _type: { plugin: spike_type_map, source: type, bundle: profile }
   langcode: constants/langcode
-  _names: { plugin: get, source: [title, constants/empty, constants/empty] }
+  # People records ruling (Michael, 2026-12-18): D7's own first and last
+  # name fields when the type has them (light.yale.edu's fellows).
+  _first: { plugin: spike_person_node, source: [nid, type], part: first }
+  _last: { plugin: spike_person_node, source: [nid, type], part: last }
+  _names: { plugin: get, source: [title, '@_first', '@_last'] }
   title: { plugin: spike_person_name, source: '@_names', part: title }
   field_first_name: { plugin: spike_person_name, source: '@_names', part: first }
   field_last_name: { plugin: spike_person_name, source: '@_names', part: last }

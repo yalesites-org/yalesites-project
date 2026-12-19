@@ -38,7 +38,9 @@ class PersonNode extends ProcessPluginBase {
       return array_values(array_filter($pick));
     }
     if ($part === 'groups') {
-      $names = [];
+      // People records ruling (Michael, 2026-12-18): a people-like type the
+      // recovery rule mapped gives each of its profiles its own Affiliation.
+      $names = array_filter([(string) (((array) \Drupal::state()->get('ys_migrate_spike.people_affiliation', []))[(string) $type] ?? '')]);
       foreach (self::groupFields((string) $type) as $field) {
         foreach (D7Context::db()->query("SELECT * FROM {field_data_$field} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => (int) $nid]) as $r) {
           $names[] = self::groupName($field, $r->{"{$field}_tid"} ?? $r->{"{$field}_value"} ?? NULL);
@@ -51,6 +53,9 @@ class PersonNode extends ProcessPluginBase {
       return NULL;
     }
     $db = D7Context::db();
+    if (!preg_match('/^field_[a-z0-9_]+$/', $field)) {
+      return NULL;
+    }
     $col = match ($part) {
       'email' => $db->schema()->fieldExists("field_data_$field", "{$field}_email") ? "{$field}_email" : "{$field}_value",
       'photo' => "{$field}_fid",
@@ -99,8 +104,10 @@ class PersonNode extends ProcessPluginBase {
   /**
    * Which D7 field holds each profile part, for one node type.
    *
+   * The field types are read from D7 once per type; fromFields() decides.
+   *
    * @return array<string, string|null>
-   *   Keys position, email, phone, photo and group.
+   *   Keys position, email, phone, photo, first, last and group.
    */
   public static function picks(string $type): array {
     if (isset(self::$picks[$type])) {
@@ -108,6 +115,16 @@ class PersonNode extends ProcessPluginBase {
     }
     $fields = D7Context::db()->query("SELECT i.field_name, c.type FROM {field_config_instance} i JOIN {field_config} c USING (field_name)
       WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0", [':b' => $type])->fetchAllKeyed();
+    return self::$picks[$type] = self::fromFields($fields);
+  }
+
+  /**
+   * The profile part picks from a type's fields (field name => field type).
+   *
+   * @return array<string, string|null>
+   *   Keys position, email, phone, photo, first, last and group.
+   */
+  public static function fromFields(array $fields): array {
     $first = static function (callable $test) use ($fields): ?string {
       foreach ($fields as $name => $ftype) {
         if ($test($name, $ftype)) {
@@ -117,11 +134,16 @@ class PersonNode extends ProcessPluginBase {
       return NULL;
     };
     $text = ['text', 'text_long'];
-    return self::$picks[$type] = [
+    return [
       'position' => $first(static fn($n, $t) => in_array($t, $text, TRUE) && preg_match('/title|position|job/', $n)),
       'email' => $first(static fn($n, $t) => $t === 'email' || (in_array($t, $text, TRUE) && str_contains($n, 'email'))),
       'phone' => $first(static fn($n, $t) => in_array($t, $text, TRUE) && preg_match('/phone|tel/', $n)),
-      'photo' => $first(static fn($n, $t) => $t === 'image'),
+      // light.yale.edu's fellows keep their photo in an imagefield_crop field.
+      'photo' => $first(static fn($n, $t) => in_array($t, ['image', 'imagefield_crop'], TRUE)),
+      // People records ruling (Michael, 2026-12-18): first and last name
+      // where D7 has them (light.yale.edu's field_fellow_first_name).
+      'first' => $first(static fn($n, $t) => $t === 'text' && preg_match('/first_?name|given_?name/', $n)),
+      'last' => $first(static fn($n, $t) => $t === 'text' && preg_match('/last_?name|family_?name|surname/', $n)),
       'group' => $first(static fn($n, $t) => in_array($t, ['list_text', 'taxonomy_term_reference'], TRUE) && preg_match('/section|role|type|group|category/', $n)),
     ];
   }
