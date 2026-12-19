@@ -143,11 +143,32 @@ class TypeMap extends ProcessPluginBase {
   private const NOT_PEOPLE = '/fellowship|series|event|news|article|blog|publication|project|program|course|page|group|interest|resource|landing|info|video|image|photo|gallery|podcast|media|audio|faq|book_author|honorary/';
 
   /**
+   * Copies of outside feeds (yalenews_all_feed, instagram_feed).
+   */
+  private const FEED_WORDS = '/(^|_)feeds?(_|$)|instagram/';
+
+  /**
+   * News-like type names (elti_news, past_presidential_speeches).
+   */
+  private const NEWS_WORDS = '/news|(^|_)(blogs?|articles?|posts?|stor(y|ies)|updates?|newsletters?|speeches|announcements?|highlights|insights|explainers|interviews|field_notes|testimonies|commentary|digest)(_|$)/';
+
+  /**
+   * Page-like type names the page rule missed (static_page, narrative).
+   */
+  private const PAGE_WORDS = '/_page$|^(static_page|narrative|legacy|guide|policies)$|overv/';
+
+  /**
+   * Page-like names that are homepage pieces, blocks or structured data.
+   */
+  private const NOT_PAGE = '/front|home|block|schedule|webform|rotating|slide|carousel/';
+
+  /**
    * The recovery rule for each D7 type no earlier rule took.
    *
    * Unmigrated-content audit (Michael's rulings, 2026-12-18): types the
    * converter had no rule for, by kind. A type lands in exactly one rule, in
-   * this order: people (profiles).
+   * this order: people (profiles), FAQ (one Accordion page), feed copies and
+   * news-like types (posts), page-like types (pages).
    *
    * @param array $types
    *   Published D7 node counts by type.
@@ -157,7 +178,8 @@ class TypeMap extends ProcessPluginBase {
    *   Types an earlier rule already handles (mapped, left out, listed).
    *
    * @return array<string, string>
-   *   Type => rule ("people"), for the types a rule takes.
+   *   Type => rule ("people", "faq", "feed", "news" or "page"), for the
+   *   types a rule takes.
    */
   public static function recoveryRules(array $types, array $fields, array $taken = []): array {
     $rules = [];
@@ -181,7 +203,72 @@ class TypeMap extends ProcessPluginBase {
     if (preg_match(self::PEOPLE_WORDS, $type) && !preg_match(self::NOT_PEOPLE, $type)) {
       return 'people';
     }
+    // FAQ, news-like, feed copy and page-like rulings (Michael, 2026-12-18).
+    if (str_contains($type, 'faq')) {
+      return 'faq';
+    }
+    if (preg_match(self::FEED_WORDS, $type)) {
+      return 'feed';
+    }
+    if (preg_match(self::NEWS_WORDS, $type) && !preg_match('/event|_page$|pub/', $type)) {
+      return 'news';
+    }
+    // The page rule's three-extra-fields cap (pageLikeBody) doesn't apply:
+    // extra fields are lines under the body. Private, restricted and intranet
+    // pages come too; the Yale-only and role-limited rules keep them closed.
+    if (preg_match(self::PAGE_WORDS, $type) && !preg_match(self::NOT_PAGE, $type)) {
+      return 'page';
+    }
     return NULL;
+  }
+
+  /**
+   * The link field a news-like or feed type keeps its original's URL in.
+   *
+   * Its one link field; with several, the first named for a link out
+   * (url, link, source, story, original, external). NULL: none.
+   */
+  public static function linkField(array $fields): ?string {
+    $links = array_values(array_map('strval', array_keys(array_filter($fields, static fn($t) => $t === 'link_field'))));
+    if (count($links) === 1) {
+      return $links[0];
+    }
+    $named = array_values(array_filter($links, static fn($f) => (bool) preg_match('/url|link|source|story|original|external/', $f)));
+    return $named[0] ?? NULL;
+  }
+
+  /**
+   * The field that holds a D7 FAQ type's category, or NULL.
+   *
+   * A term or list field named for a category (category, topic, section,
+   * group, type); else the type's one term field.
+   */
+  public static function faqCategoryField(array $fields): ?string {
+    $grouping = array_filter($fields, static fn($t) => in_array($t, ['taxonomy_term_reference', 'list_text'], TRUE));
+    foreach (array_keys($grouping) as $f) {
+      if (preg_match('/categor|topic|section|group|type/', (string) $f)) {
+        return (string) $f;
+      }
+    }
+    $terms = array_keys(array_filter($fields, static fn($t) => $t === 'taxonomy_term_reference'));
+    return count($terms) === 1 ? (string) $terms[0] : NULL;
+  }
+
+  /**
+   * The field a recovered page-like type keeps its main text in, or NULL.
+   *
+   * "body" when the type has it; else a long text field named body
+   * (light.yale.edu's static_page field_body, narrative field_nar_body);
+   * else its one long text field. NULL: the page is its fields as lines.
+   */
+  public static function recoveryBody(array $fields): ?string {
+    if (isset($fields['body'])) {
+      return 'body';
+    }
+    $long_types = ['text_with_summary', 'text_long'];
+    $long = array_values(array_map('strval', array_keys(array_filter($fields, static fn($t) => in_array($t, $long_types, TRUE)))));
+    $named = array_values(array_filter($long, static fn($f) => str_contains($f, 'body')));
+    return $named[0] ?? (count($long) === 1 ? $long[0] : NULL);
   }
 
   /**

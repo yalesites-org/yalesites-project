@@ -44,7 +44,12 @@ process:
     # own publication date, not the date the node was created.
     - { plugin: null_coalesce, source: ['field_date/0/value', 'field_publication_date/0/value', 'field_publish_date/0/value', '@_own_date', '@_created_date'] }
     - { plugin: substr, start: 0, length: 10 }
-  'field_external_source/uri': 'field_link_to_external_story/0/url'
+  # Unmigrated-content audit (Michael, 2026-12-18): a news-like item that
+  # only links out, and every feed copy, links to the original.
+  _link_out: { plugin: spike_link_out, source: [nid, type, 'body/0/value'] }
+  'field_external_source/uri':
+    plugin: null_coalesce
+    source: ['field_link_to_external_story/0/url', '@_link_out']
   # Board (round 3, reimaginingchurch): the D7 byline ("By Max Sklar").
   # Day round 18 (reflections): the D7 value often starts "By ", and the
   # YaleSites byline adds its own ("By: By ...").

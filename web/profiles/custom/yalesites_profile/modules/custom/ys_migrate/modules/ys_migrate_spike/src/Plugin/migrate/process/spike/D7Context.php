@@ -2597,6 +2597,72 @@ final class D7Context {
   }
 
   /**
+   * D7 Views pages that list only the given types: path => title.
+   *
+   * Unmigrated-content audit (2026-12-18): the old list page of a type a
+   * recovery rule mapped (a site's FAQ list, a catalog type's list). Paths
+   * with an argument (%) are left out; shortest path first.
+   *
+   * @param string[] $types
+   *   D7 node types.
+   */
+  public static function typeViewPages(array $types): array {
+    $db = self::db();
+    if (!$types || !$db->schema()->tableExists('views_display')) {
+      return [];
+    }
+    $types = array_map('strval', $types);
+    $pages = [];
+    $defaults = $db->query("SELECT v.name, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE d.id = 'default'")->fetchAllKeyed();
+    foreach ($db->query("SELECT v.name, d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE d.display_plugin = 'page'")->fetchAll() as $r) {
+      $o = @unserialize((string) $r->display_options, ['allowed_classes' => FALSE]) ?: [];
+      $path = trim((string) ($o['path'] ?? ''), '/');
+      $listed = self::viewDisplayTypes("{$r->name}-{$r->id}");
+      if ($path === '' || str_contains($path, '%') || !$listed || array_diff($listed, $types)) {
+        continue;
+      }
+      $d = @unserialize((string) ($defaults[$r->name] ?? ''), ['allowed_classes' => FALSE]) ?: [];
+      $pages[$path] = trim(strip_tags(html_entity_decode((string) ($o['title'] ?? $d['title'] ?? ''))));
+    }
+    $ordered = [];
+    foreach (self::coursesRootOrder(array_keys($pages)) as $path) {
+      $ordered[$path] = $pages[$path];
+    }
+    return $ordered;
+  }
+
+  /**
+   * FAQ groups by D7 category: [heading, [indexes]] in page order.
+   *
+   * FAQ ruling (Michael, 2026-12-18): one FAQ page, grouped by the D7 FAQ
+   * category when there is one. With one category or none, a single group
+   * with no heading. Otherwise FAQs with no category first (no heading),
+   * then each category A to Z; FAQs keep their order inside a group.
+   *
+   * @param string[] $categories
+   *   Each FAQ's category name ('' for none), in D7's order.
+   */
+  public static function faqGroups(array $categories): array {
+    $categories = array_values(array_map(static fn($c) => trim((string) $c), $categories));
+    if (!$categories) {
+      return [];
+    }
+    $by = [];
+    foreach ($categories as $i => $c) {
+      $by[$c][] = $i;
+    }
+    if (count($by) === 1) {
+      return [['', array_keys($categories)]];
+    }
+    uksort($by, static fn($a, $b) => ((string) $a === '' ? 0 : 1) <=> ((string) $b === '' ? 0 : 1) ?: strnatcasecmp((string) $a, (string) $b));
+    $groups = [];
+    foreach ($by as $c => $indexes) {
+      $groups[] = [(string) $c, $indexes];
+    }
+    return $groups;
+  }
+
+  /**
    * The paths of D7 Views pages that list only courses, shortest first.
    *
    * Courses ruling (Michael, night-calls board 2026-10-25): the "Courses"

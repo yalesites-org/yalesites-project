@@ -299,6 +299,8 @@ if ($phase === 'pre') {
   $recovery_taken = array_merge(['page', 'event', 'publications', 'rotating_feature', 'rotating_header_image', 'slideshow', 'webform'],
     array_map('strval', array_keys($map)), array_map('strval', array_keys($left_out)), array_map('strval', array_keys($listed)));
   $people_affiliation = [];
+  $faq_recovered = [];
+  $link_out = [];
   foreach (TypeMap::recoveryRules($types, $type_fields, $recovery_taken) as $rtype => $rule) {
     if ($rule === 'people') {
       $map[$rtype] = 'profile';
@@ -306,8 +308,40 @@ if ($phase === 'pre') {
       $out['notes'][] = sprintf('People-like D7 type "%s" (%d published) came over as profiles, each with the Affiliation "%s"; fields with no profile home are lines in the body (people records ruling).',
         $rtype, $types[$rtype], $people_affiliation[$rtype]);
     }
+    // FAQ ruling (Michael, 2026-12-18): FAQ items are Accordion items on one
+    // FAQ page per site (post phase), not nodes of their own.
+    elseif ($rule === 'faq') {
+      $faq_recovered[$rtype] = (string) TypeMap::affiliationName($rtype, (string) ($type_labels[$rtype] ?? ''));
+      $out['notes'][] = sprintf('FAQ D7 type "%s" (%d published) comes over as Accordion items on one FAQ page (FAQ ruling).', $rtype, $types[$rtype]);
+    }
+    // News-like and feed-copy rulings (Michael, 2026-12-18): posts. A feed
+    // copy links out to its original; a news item only when it is just a link.
+    elseif ($rule === 'news' || $rule === 'feed') {
+      $map[$rtype] = 'post';
+      $link_field = TypeMap::linkField($type_fields[$rtype] ?? []);
+      if ($link_field !== NULL) {
+        $link_out[$rtype] = ['field' => $link_field, 'always' => $rule === 'feed'];
+      }
+      $out['notes'][] = $rule === 'feed'
+        ? sprintf('Feed copy D7 type "%s" (%d published) came over as posts%s (feed copies ruling).', $rtype, $types[$rtype], $link_field !== NULL ? ", each linking out to its original (\"$link_field\")" : '; it has no link field, so they don\'t link out')
+        : sprintf('News-like D7 type "%s" (%d published) came over as posts%s (news-like ruling).', $rtype, $types[$rtype], $link_field !== NULL ? "; items that are only a link go straight to it (\"$link_field\" as External Source)" : '');
+    }
+    // Page-like ruling (Michael, 2026-12-18): ordinary pages at their D7
+    // URLs, with no cap on extra fields (they are lines under the body).
+    elseif ($rule === 'page') {
+      $map[$rtype] = 'page';
+      $body_field = TypeMap::recoveryBody($type_fields[$rtype] ?? []);
+      if ($body_field !== NULL && $body_field !== 'body') {
+        $page_body[$rtype] = $body_field;
+      }
+      $out['notes'][] = sprintf('Page-like D7 type "%s" (%d published) came over as pages, each at its D7 URL%s; its other fields are lines under the body (page-like ruling).',
+        $rtype, $types[$rtype], $body_field === NULL ? ', with no body field' : ($body_field !== 'body' ? ", with \"$body_field\" as the body" : ''));
+    }
   }
   \Drupal::state()->set('ys_migrate_spike.people_affiliation', $people_affiliation);
+  \Drupal::state()->set('ys_migrate_spike.faq_types', $faq_recovered);
+  \Drupal::state()->set('ys_migrate_spike.link_out', $link_out);
+  \Drupal::state()->set('ys_migrate_spike.page_body', $page_body);
   \Drupal::state()->set('ys_migrate_spike.listed_types', $listed);
   \Drupal::state()->set('ys_migrate_spike.type_map', $map + ['news' => 'post']);
   $out['set']['state:type_map'] = ['value' => $map, 'why' => 'D7 types that read as posts, profiles or pages'];
@@ -327,7 +361,7 @@ if ($phase === 'pre') {
     }
   }
   $out['notes'] = array_merge($out['notes'], $webforms);
-  $handled = array_merge(['page', 'event', 'publications', 'rotating_feature', 'rotating_header_image', 'slideshow'], array_keys($map), array_keys($left_out), array_keys($listed), $webforms ? ['webform'] : []);
+  $handled = array_merge(['page', 'event', 'publications', 'rotating_feature', 'rotating_header_image', 'slideshow'], array_keys($map), array_keys($left_out), array_keys($listed), array_keys($faq_recovered), $webforms ? ['webform'] : []);
   foreach ($types as $type => $n) {
     if (!in_array($type, $handled, TRUE) && !isset($map[$type])) {
       $out['notes'][] = "D7 content type not migrated: $type ($n published)";
@@ -1334,6 +1368,99 @@ if ($phase === 'post') {
   $d7_page_size = [];
   $page_display = \Drupal::entityTypeManager()->getStorage('entity_view_display')->load('node.page.default');
   $default_sections = $page_display ? (array) $page_display->getThirdPartySetting('layout_builder', 'sections', []) : [];
+  // FAQ ruling (Michael, 2026-10-23; unmigrated-content audit 2026-12-18:
+  // one FAQ page per site, grouped by the D7 FAQ category when there is one):
+  // a page of Accordions of the site's published FAQ nodes, and each FAQ's
+  // own D7 URL redirects to it. A Yale-only FAQ stays off the public page.
+  $faq_types_all = array_map('strval', $d7->query("SELECT DISTINCT type FROM {node} WHERE status = 1 AND type LIKE '%faq%'")->fetchCol());
+  // The FAQ page's node id once it exists.
+  $faq_built = 0;
+  $faq_cas_file = \Drupal::service('file_system')->realpath('public://d7_source/cas_only.json');
+  $faq_yale_only = [];
+  foreach (($faq_cas_file && is_file($faq_cas_file) ? json_decode(file_get_contents($faq_cas_file), TRUE) : []) ?: [] as $cas_page) {
+    $faq_yale_only[(string) $cas_page['src']] = (string) $cas_page['path'];
+  }
+  $build_faq_page = static function (string $title, string $path, string $order) use ($d7, $nodes, $default_sections, $faq_types_all, $faq_yale_only): array {
+    $etm = \Drupal::entityTypeManager();
+    $faqs = $faq_types_all ? $d7->query("SELECT n.nid, n.title, n.type, b.body_value FROM {node} n
+      LEFT JOIN {field_data_body} b ON b.entity_type = 'node' AND b.entity_id = n.nid AND b.deleted = 0
+      WHERE n.status = 1 AND n.type IN (:t[]) ORDER BY $order", [':t[]' => $faq_types_all])->fetchAll() : [];
+    $held = array_values(array_filter(array_map(static fn($f) => $faq_yale_only["node/{$f->nid}"] ?? NULL, $faqs)));
+    $faqs = array_values(array_filter($faqs, static fn($f) => !isset($faq_yale_only["node/{$f->nid}"])));
+    // The D7 FAQ category of each FAQ, from its type's category field.
+    $category = [];
+    foreach ($faq_types_all as $ftype) {
+      $ffields = $d7->query("SELECT i.field_name, c.type FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+        WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0", [':b' => $ftype])->fetchAllKeyed();
+      $cfield = TypeMap::faqCategoryField($ffields);
+      if ($cfield === NULL || !$d7->schema()->tableExists("field_data_$cfield")) {
+        continue;
+      }
+      $col = $d7->schema()->fieldExists("field_data_$cfield", "{$cfield}_tid") ? "{$cfield}_tid" : "{$cfield}_value";
+      foreach ($d7->query("SELECT entity_id, $col FROM {field_data_$cfield} WHERE entity_type = 'node' AND bundle = :b AND deleted = 0 AND delta = 0", [':b' => $ftype])->fetchAllKeyed() as $fnid => $fval) {
+        $category[(int) $fnid] = (string) PersonNode::groupName($cfield, $fval);
+      }
+    }
+    $groups = D7Context::faqGroups(array_map(static fn($f) => $category[(int) $f->nid] ?? '', $faqs));
+    $components = [];
+    foreach ($groups as [$heading, $indexes]) {
+      $items = [];
+      foreach ($indexes as $i) {
+        $answer = trim((string) $faqs[$i]->body_value);
+        $text = $etm->getStorage('paragraph')->create(['type' => 'text', 'field_text' => ['value' => preg_match('/^\s*</', $answer) ? $answer : "<p>$answer</p>", 'format' => 'basic_html']]);
+        $text->save();
+        $item = $etm->getStorage('paragraph')->create([
+          'type' => 'accordion_item',
+          'field_heading' => ['value' => trim(strip_tags(html_entity_decode((string) $faqs[$i]->title))), 'format' => 'heading_html'],
+          'field_content' => [['target_id' => $text->id(), 'target_revision_id' => $text->getRevisionId()]],
+        ]);
+        $item->save();
+        $items[] = ['target_id' => $item->id(), 'target_revision_id' => $item->getRevisionId()];
+      }
+      $block = $etm->getStorage('block_content')->create([
+        'type' => 'accordion',
+        'info' => $heading !== '' ? $heading : $title,
+        'reusable' => FALSE,
+        'field_accordion_items' => $items,
+      ] + ($heading !== '' ? ['field_heading' => ['value' => HtmlToLayoutBuilder::plainHeading($heading), 'format' => 'heading_html']] : []));
+      $block->save();
+      $components[] = new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+        'id' => 'inline_block:accordion',
+        'label' => $heading !== '' ? $heading : $title,
+        'provider' => 'layout_builder',
+        'label_display' => FALSE,
+        'view_mode' => 'full',
+        'block_revision_id' => $block->getRevisionId(),
+        'context_mapping' => [],
+      ]);
+    }
+    $note = $held ? ' Yale-only FAQs kept off this public page: /' . implode(', /', $held) . '.' : '';
+    if (!$components) {
+      return ['page' => NULL, 'count' => 0, 'moved' => 0, 'note' => $note];
+    }
+    $page = $nodes->create(['type' => 'page', 'title' => $title, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
+    $page->set('layout_builder__layout', array_merge($default_sections, [
+      new Section('layout_onecol', ['label' => 'Content Section'], $components, ['layout_builder_lock' => ['lock' => []]]),
+    ]));
+    if ($path !== '') {
+      $page->set('path', ['alias' => "/$path", 'pathauto' => 0]);
+    }
+    $page->save();
+    $redirects = $etm->getStorage('redirect');
+    $moved = 0;
+    foreach ($faqs as $faq) {
+      foreach ($d7->query("SELECT alias FROM {url_alias} WHERE source = :s", [':s' => "node/{$faq->nid}"])->fetchCol() as $alias) {
+        if (!$redirects->loadByProperties(['redirect_source__path' => $alias])) {
+          $redirects->create(['redirect_source' => ['path' => $alias], 'redirect_redirect' => ['uri' => 'entity:node/' . $page->id()], 'status_code' => 301])->save();
+          $moved++;
+        }
+      }
+    }
+    if (count($groups) > 1) {
+      $note = ' The FAQs are grouped by their D7 category (' . count($groups) . ' Accordions).' . $note;
+    }
+    return ['page' => $page, 'count' => count($faqs), 'moved' => $moved, 'note' => $note];
+  };
   // footer-no-contact (above): a footer roster becomes a Contact page,
   // unless the site already has one at /contact.
   if ($footer_roster !== '') {
@@ -1528,65 +1655,23 @@ if ($phase === 'post') {
     // Michael's FAQ ruling (2026-10-23, hub feedback 2026-10-27: Title IX's
     // /faq was a 404): a D7 FAQ list becomes a page of Accordion items, one
     // per published FAQ node, and each FAQ's own URL redirects to it.
-    $faq_types = $d7->query("SELECT DISTINCT type FROM {node} WHERE status = 1 AND type LIKE '%faq%'")->fetchCol();
-    if (!$kind && $faq_types && preg_match('/faq|question/i', $row->name . ' ' . $path)) {
+    // One FAQ page per site: a second menu link to a FAQ list opens it.
+    if (!$kind && $faq_built && preg_match('/faq|question/i', $row->name . ' ' . $path)) {
+      $link->set('link', ['uri' => 'entity:node/' . $faq_built] + ($link->get('link')->first()?->getValue() ?? []));
+      $link->save();
+      $out['notes'][] = "Menu link \"{$link->label()}\" pointed at another D7 FAQ list /$path: it now opens the site's one FAQ page (FAQ ruling).";
+      continue;
+    }
+    if (!$kind && !$faq_built && $faq_types_all && preg_match('/faq|question/i', $row->name . ' ' . $path)) {
       $sorts = array_keys((array) ($row_opts['sorts'] ?? []));
       $order = in_array('title', $sorts, TRUE) ? 'n.title ASC' : (in_array('created', $sorts, TRUE) ? 'n.created DESC' : 'n.sticky DESC, n.nid ASC');
-      $faqs = $d7->query("SELECT n.nid, n.title, b.body_value FROM {node} n
-        LEFT JOIN {field_data_body} b ON b.entity_type = 'node' AND b.entity_id = n.nid AND b.deleted = 0
-        WHERE n.status = 1 AND n.type IN (:t[]) ORDER BY $order", [':t[]' => $faq_types])->fetchAll();
-      $paragraphs = \Drupal::entityTypeManager()->getStorage('paragraph');
-      $items = [];
-      foreach ($faqs as $faq) {
-        $answer = trim((string) $faq->body_value);
-        $text = $paragraphs->create(['type' => 'text', 'field_text' => ['value' => preg_match('/^\s*</', $answer) ? $answer : "<p>$answer</p>", 'format' => 'basic_html']]);
-        $text->save();
-        $item = $paragraphs->create([
-          'type' => 'accordion_item',
-          'field_heading' => ['value' => trim(strip_tags(html_entity_decode((string) $faq->title))), 'format' => 'heading_html'],
-          'field_content' => [['target_id' => $text->id(), 'target_revision_id' => $text->getRevisionId()]],
-        ]);
-        $item->save();
-        $items[] = ['target_id' => $item->id(), 'target_revision_id' => $item->getRevisionId()];
-      }
-      if ($items) {
-        $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
-          'type' => 'accordion',
-          'info' => $page_title,
-          'reusable' => FALSE,
-          'field_accordion_items' => $items,
-        ]);
-        $block->save();
-        $page = $nodes->create(['type' => 'page', 'title' => $page_title, 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
-        $page->set('layout_builder__layout', array_merge($default_sections, [
-          new Section('layout_onecol', ['label' => 'Content Section'], [
-            new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
-              'id' => 'inline_block:accordion',
-              'label' => $page_title,
-              'provider' => 'layout_builder',
-              'label_display' => FALSE,
-              'view_mode' => 'full',
-              'block_revision_id' => $block->getRevisionId(),
-              'context_mapping' => [],
-            ]),
-          ], ['layout_builder_lock' => ['lock' => []]]),
-        ]));
-        $page->set('path', ['alias' => "/$path", 'pathauto' => 0]);
-        $page->save();
-        $link->set('link', ['uri' => 'entity:node/' . $page->id()] + ($link->get('link')->first()?->getValue() ?? []));
+      $faq = $build_faq_page($page_title, $path, $order);
+      if ($faq['page']) {
+        $faq_built = (int) $faq['page']->id();
+        $link->set('link', ['uri' => 'entity:node/' . $faq['page']->id()] + ($link->get('link')->first()?->getValue() ?? []));
         $link->save();
-        $redirects = \Drupal::entityTypeManager()->getStorage('redirect');
-        $moved = 0;
-        foreach ($faqs as $faq) {
-          foreach ($d7->query("SELECT alias FROM {url_alias} WHERE source = :s", [':s' => "node/{$faq->nid}"])->fetchCol() as $alias) {
-            if (!$redirects->loadByProperties(['redirect_source__path' => $alias])) {
-              $redirects->create(['redirect_source' => ['path' => $alias], 'redirect_redirect' => ['uri' => 'entity:node/' . $page->id()], 'status_code' => 301])->save();
-              $moved++;
-            }
-          }
-        }
         $view_pages++;
-        $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 FAQ list /$path: a YaleSites page there now holds an Accordion of " . count($items) . " FAQs ($moved old FAQ URLs redirect to it).";
+        $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 FAQ list /$path: a YaleSites page there now holds an Accordion of {$faq['count']} FAQs ({$faq['moved']} old FAQ URLs redirect to it)." . $faq['note'];
         continue;
       }
     }
@@ -2164,6 +2249,31 @@ if ($phase === 'post') {
     $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 Views page /$path: a YaleSites page there now holds a View block ($kind" . ($category_note !== '' ? $category_note : ($filter !== '' ? ", affiliation {$filter}" : '')) . ($with_topics ? ', with a Category filter for its topics' : '') . ').';
     if ($calendar) {
       $out['notes'][] = "Calendar landing page /$path (calendar-landing-pages ruling): upcoming events, soonest first, then \"Past events\", newest first, 5 per page with a pager.";
+    }
+  }
+
+  // --- FAQ ruling (unmigrated-content audit, Michael 2026-12-18): a site
+  // with FAQ nodes and no main menu link to its FAQ list still gets its one
+  // FAQ page, at D7's FAQ list path (else /faq, else /faqs).
+  $faq_recovered = (array) \Drupal::state()->get('ys_migrate_spike.faq_types', []);
+  if (!$faq_built && $faq_recovered) {
+    $faq_pages = array_filter(D7Context::typeViewPages(array_keys($faq_recovered)), static fn($p) => !str_starts_with((string) $p, 'admin/'), ARRAY_FILTER_USE_KEY);
+    $faq_path = '';
+    foreach ([...array_keys($faq_pages), 'faq', 'faqs'] as $candidate) {
+      if ($alias_manager->getPathByAlias('/' . $candidate) === '/' . $candidate && !\Drupal::service('path.validator')->isValid($candidate)) {
+        $faq_path = (string) $candidate;
+        break;
+      }
+    }
+    $faq_title = trim(strip_tags((string) ($faq_pages[$faq_path] ?? ''))) ?: (count($faq_recovered) === 1 ? (string) reset($faq_recovered) : 'FAQ');
+    $faq = $build_faq_page($faq_title, $faq_path, 'n.sticky DESC, n.nid ASC');
+    if ($faq['page']) {
+      $faq_built = (int) $faq['page']->id();
+      $out['notes'][] = sprintf('FAQ (FAQ ruling): %d FAQ(s) are Accordion items on one page, "%s" at %s; %d old FAQ URL(s) redirect to it. It is not in the menu.%s',
+        $faq['count'], $faq_title, $faq_path !== '' ? "/$faq_path" : '/node/' . $faq['page']->id(), $faq['moved'], $faq['note']);
+    }
+    elseif ($faq['note'] !== '') {
+      $out['notes'][] = 'FAQ (FAQ ruling): no FAQ page made.' . $faq['note'];
     }
   }
 
