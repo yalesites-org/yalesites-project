@@ -493,6 +493,69 @@ final class D7Context {
   }
 
   /**
+   * Whether node $nid has a value in the field a fieldblock shows.
+   *
+   * Sidebar boxes ruling (yalesites-org/d7-migration#45): D7 places a
+   * fieldblock on every page its visibility matches, but it shows nothing on
+   * a node of another type or one with the field left empty.
+   */
+  public static function fieldblockHasValue(int $nid, string $delta): bool {
+    $f = self::fieldblockField($delta);
+    if (!$f || $f[0] !== 'node') {
+      return FALSE;
+    }
+    $db = self::db();
+    if ((string) $db->query('SELECT type FROM {node} WHERE nid = :n', [':n' => $nid])->fetchField() !== $f[1]) {
+      return FALSE;
+    }
+    $table = 'field_data_' . $f[3];
+    return $db->schema()->tableExists($table)
+      && (bool) $db->query("SELECT 1 FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => $nid])->fetchField();
+  }
+
+  /**
+   * A D7 node field's label on $bundle, or '' when it has none.
+   */
+  public static function fieldLabel(string $bundle, string $field): string {
+    $data = self::db()->query("SELECT data FROM {field_config_instance} WHERE entity_type = 'node' AND bundle = :b AND field_name = :f AND deleted = 0", [':b' => $bundle, ':f' => $field])->fetchField();
+    $data = $data ? (@unserialize((string) $data, ['allowed_classes' => FALSE]) ?: []) : [];
+    return trim((string) ($data['label'] ?? ''));
+  }
+
+  /**
+   * D7 link field values as the Quick Links marker splitHtml() reads.
+   *
+   * Sidebar boxes ruling (Michael, audit board 2026-12-18,
+   * yalesites-org/d7-migration#45): a link field beside the body is a Quick
+   * Links block under the block's D7 heading. A link with no title shows its
+   * address, as D7 did. With no heading (the block's title set to <none>),
+   * the links are a plain list: a Quick Links block needs a heading, and the
+   * converter writes no new content.
+   *
+   * @param array $rows
+   *   Each ['url' => ..., 'title' => ...], in D7 order.
+   */
+  public static function linkFieldHtml(array $rows, string $title = ''): string {
+    $links = '';
+    foreach ($rows as $r) {
+      $url = trim((string) ($r['url'] ?? ''));
+      if ($url === '') {
+        continue;
+      }
+      $text = trim(html_entity_decode(strip_tags((string) ($r['title'] ?? '')), ENT_QUOTES | ENT_HTML5));
+      $links .= '<li><a href="' . htmlspecialchars(LinkUri::uri($url), ENT_QUOTES) . '">' . htmlspecialchars($text !== '' ? $text : $url, ENT_NOQUOTES) . '</a></li>';
+    }
+    if ($links === '') {
+      return '';
+    }
+    $heading = $title !== '<none>' ? trim($title) : '';
+    if ($heading === '') {
+      return "<ul>$links</ul>";
+    }
+    return '<div data-spike-quicklinks="' . htmlspecialchars($heading, ENT_QUOTES) . '"><ul>' . $links . '</ul></div>';
+  }
+
+  /**
    * A fieldblock's field on node $nid as HTML, the way D7 showed it.
    *
    * Referenced nodes become cards (teaser image, title, teaser text, link);
@@ -530,6 +593,13 @@ final class D7Context {
     elseif (in_array($type, ['text', 'text_long', 'text_with_summary'], TRUE)) {
       $items = $db->query("SELECT {$field}_value FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol();
       return $heading . implode('', $items);
+    }
+    // Sidebar boxes ruling (yalesites-org/d7-migration#45): a link field is
+    // Quick Links.
+    elseif ($type === 'link_field') {
+      $rows = $db->query("SELECT {$field}_url AS url, {$field}_title AS title FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchAll(\PDO::FETCH_ASSOC);
+      // A block title left blank shows D7's own subject: the field's label.
+      return self::linkFieldHtml($rows, $title === '' ? self::fieldLabel($f[1], $field) : $title);
     }
     $items = array_values(array_filter($items));
     if (!$items) {

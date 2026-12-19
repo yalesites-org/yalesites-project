@@ -213,6 +213,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // Board rulings (POC round 2): sidebars come over on pages; the homepage
     // gets its image banner.
     $sidebar = $nid !== '' ? $this->sidebarFor((int) $nid, $type, $bundle, $is_front) : [];
+    // Sidebar boxes ruling (yalesites-org/d7-migration#45): a profile's boxes
+    // go under its contact info, in the display's own 70/30 Content Section
+    // (bundleSections()), not in a second sidebar section.
+    $profile_side = [];
+    if ($bundle === 'profile') {
+      [$profile_side, $sidebar] = [$sidebar, []];
+    }
     // Rule gaps (Michael, 2026-12-03, heading-order): the body's headings
     // start over after the sidebar's.
     $this->headingStack = [];
@@ -580,7 +587,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($this->vagueLinks) {
       $this->report("Vague link text (vague-links): {$this->vagueLinks} on this page");
     }
-    return $bundle === 'page' ? $this->pageSections($content_sections, $is_front, $banner) : $this->bundleSections($bundle, $content_sections, $bundle === 'profile' ? $this->profileButtons($row) : []);
+    return $bundle === 'page' ? $this->pageSections($content_sections, $is_front, $banner) : $this->bundleSections($bundle, $content_sections, $bundle === 'profile' ? array_merge($this->profileButtons($row), $profile_side) : []);
   }
 
   /**
@@ -1967,7 +1974,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $this->report('Monthly news archive not migrated on purpose (ruling 4): ' . ($label ?: $b->delta));
         continue;
       }
-      if ($bundle !== 'page') {
+      // Sidebar boxes ruling (Michael, audit board 2026-12-18,
+      // yalesites-org/d7-migration#45): custom boxes and fields beside the
+      // body go in a profile's sidebar too, and below a post's body. Events
+      // have no editable sections, so theirs stay listed for the owner.
+      $place = self::sideBoxPlace($bundle, (string) $b->module);
+      // A field block on a node with no value for it showed nothing on D7
+      // (yalesite39 listed empty "Related Links" on every event).
+      if ($place === 'drop' && $b->module === 'fieldblock' && !D7Context::fieldblockHasValue($nid, (string) $b->delta)) {
+        continue;
+      }
+      if ($place === 'drop') {
         $this->report("Sidebar block not carried over (a $bundle has no sidebar): {$b->module} " . ($label ?: $b->delta));
         continue;
       }
@@ -2055,6 +2072,40 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $this->report("Sidebar list became a condensed list block: " . ($label ?: $b->delta));
         continue;
       }
+      // Sidebar boxes ruling (yalesites-org/d7-migration#45): a D7 field
+      // shown as a sidebar block (fieldblock) is that page's own value: a
+      // link field is Quick Links, a text field a Text block, references
+      // and field collections as on the body. A page with no value for the
+      // field had nothing there.
+      if ($b->module === 'fieldblock') {
+        $field = D7Context::fieldblockField((string) $b->delta);
+        if (D7Context::fieldblockIsBody($field) || !D7Context::fieldblockHasValue($nid, (string) $b->delta)) {
+          continue;
+        }
+        $chunk = D7Context::fieldblockHtml($nid, (string) $b->delta, $label);
+        if ($chunk === '') {
+          $this->report("Sidebar fieldblock not carried over: " . ($label ?: $b->delta));
+          continue;
+        }
+        $this->listSlot = 'condensed';
+        $this->inSidebarBox = TRUE;
+        foreach (self::splitHtml($chunk, $this->destDir()) as $part) {
+          foreach ($this->blocksFor($part, TRUE) as $block) {
+            if (in_array($block->bundle(), $sidebar_ok, TRUE)) {
+              $blocks[] = $block;
+            }
+            else {
+              $this->sidebarOverflow[] = $block;
+              if ($bundle !== 'post') {
+                $this->report("Sidebar block part a YaleSites sidebar can't hold ({$block->bundle()}) moved under the main content: " . ($label ?: ($field[3] ?? $b->delta)));
+              }
+            }
+          }
+        }
+        $this->listSlot = '';
+        $this->inSidebarBox = FALSE;
+        continue;
+      }
       if ($b->module !== 'block') {
         $what = match ($b->module) {
           'menu_block', 'menu' => 'menu',
@@ -2117,9 +2168,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           }
           else {
             // Section rules board (Michael, 2026-12-03, sidebars): moved
-            // under the main content, not dropped.
+            // under the main content, not dropped. A post's whole box is
+            // below the body anyway (yalesites-org/d7-migration#45).
             $this->sidebarOverflow[] = $block;
-            $this->report("Sidebar block part a YaleSites sidebar can't hold ({$block->bundle()}) moved under the main content: " . ($label ?: $b->delta));
+            if ($bundle !== 'post') {
+              $this->report("Sidebar block part a YaleSites sidebar can't hold ({$block->bundle()}) moved under the main content: " . ($label ?: $b->delta));
+            }
           }
         }
       }
@@ -2136,7 +2190,42 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // Section rules board (Michael, 2026-12-03, sidebars): only a sidebar
     // the live theme draws on the left is a 30/70 section.
     $this->sidebarSide = $sides && array_keys($sides) === ['left'] ? 'left' : NULL;
+    // Sidebar boxes ruling (yalesites-org/d7-migration#45): a post has no
+    // sidebar, so its boxes are a section below the body, in D7 order.
+    if ($blocks && $bundle === 'post') {
+      $this->sidebarOverflow = array_merge($blocks, $this->sidebarOverflow);
+      $this->report('Sidebar boxes came over below the body (a post has no sidebar): ' . count($blocks) . ' block' . (count($blocks) === 1 ? '' : 's'));
+      return [];
+    }
     return $blocks;
+  }
+
+  /**
+   * Where a D7 sidebar block goes on a YaleSites node of $bundle.
+   *
+   * Sidebar boxes ruling (Michael, audit board 2026-12-18,
+   * yalesites-org/d7-migration#45). Pages keep their whole sidebar, as
+   * before. Custom boxes (block) and fields shown as blocks (fieldblock) go
+   * in a profile's sidebar (develop's profile display has a 70/30 Content
+   * Section, its sidebar under the contact block) and in a section below a
+   * post's body. Everything else on those, and any block on an event or a
+   * resource, is reported as before; events have no editable sections.
+   *
+   * @return string
+   *   'sidebar', 'below' or 'drop'.
+   */
+  public static function sideBoxPlace(string $bundle, string $module): string {
+    if ($bundle === 'page') {
+      return 'sidebar';
+    }
+    if (!in_array($module, ['block', 'fieldblock'], TRUE)) {
+      return 'drop';
+    }
+    return match ($bundle) {
+      'profile' => 'sidebar',
+      'post' => 'below',
+      default => 'drop',
+    };
   }
 
   /**
@@ -4028,8 +4117,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       if ($b->module === 'fieldblock' && D7Context::fieldblockIsBody($field)) {
         continue;
       }
+      // Sidebar boxes ruling (yalesites-org/d7-migration#45): a page with no
+      // value for the field had nothing there to carry over.
+      if ($b->module === 'fieldblock' && !D7Context::fieldblockHasValue($nid, (string) $b->delta)) {
+        continue;
+      }
       // Day round 16 (andovernewton): a fieldblock shows a field of this node.
-      if ($b->module === 'fieldblock' && $bundle === 'page' && ($chunk = D7Context::fieldblockHtml($nid, (string) $b->delta, trim((string) $b->title))) !== '') {
+      // Sidebar boxes ruling (yalesites-org/d7-migration#45): on posts and
+      // profiles too.
+      if ($b->module === 'fieldblock' && self::sideBoxPlace($bundle, 'fieldblock') !== 'drop' && ($chunk = D7Context::fieldblockHtml($nid, (string) $b->delta, trim((string) $b->title))) !== '') {
         $more = D7Context::moreLink($nid, D7Context::blockCssId('fieldblock', (string) $b->delta));
         $chunk .= $more ? '<p><a href="' . htmlspecialchars($more['href'], ENT_QUOTES) . '">' . htmlspecialchars($more['text'], ENT_NOQUOTES) . '</a></p>' : '';
         $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][] = [$b->pos ?? PHP_INT_MAX, $chunk];
@@ -4060,7 +4156,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           }
         }
         $title = trim((string) $b->title);
-        if ($bundle !== 'page') {
+        // Sidebar boxes ruling (yalesites-org/d7-migration#45): posts and
+        // profiles keep a box beside the body where D7 had it, as pages do.
+        if (self::sideBoxPlace($bundle, 'block') === 'drop') {
           $this->report("Block beside the body not carried over (a $bundle): block " . ($title ?: $custom->info));
           continue;
         }
@@ -5901,6 +5999,21 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         return [['type' => 'notice', 'heading' => (string) $node->getAttribute('data-spike-notice'), 'html' => implode('', array_column($kids, 'html'))]];
       }
       return $kids;
+    }
+    // Sidebar boxes ruling (yalesites-org/d7-migration#45): a D7 link field
+    // (D7Context::linkFieldHtml()) is a Quick Links block.
+    if ($tag === 'div' && $node->hasAttribute('data-spike-quicklinks')) {
+      $links = [];
+      foreach ($node->getElementsByTagName('a') as $a) {
+        $href = trim((string) $a->getAttribute('href'));
+        if ($href !== '') {
+          $links[] = ['href' => $href, 'title' => self::trimSpace((string) $a->textContent) ?: $href];
+        }
+      }
+      if ($links) {
+        return [['type' => 'quick_links', 'heading' => (string) $node->getAttribute('data-spike-quicklinks'), 'html' => '', 'links' => $links, 'media_id' => NULL]];
+      }
+      return [];
     }
     if ($tag === 'div' && $node->hasAttribute('data-spike-cards')) {
       $cards = [];
