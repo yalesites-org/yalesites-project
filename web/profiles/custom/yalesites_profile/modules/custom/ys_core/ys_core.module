@@ -773,7 +773,7 @@ function ys_core_user_login_local_account_validate(array &$form, FormStateInterf
   }
   $password = trim((string) $form_state->getValue('pass'));
   if ($container->get('password')->check($password, $account->getPassword())) {
-    $form_state->setErrorByName('name', t('This account cannot sign in with a password. Sign in with your NetID using the CAS login link, or contact a site administrator.'));
+    $form_state->setErrorByName('name', t('This account cannot sign in with a password. Sign in with your NetID using the CAS login link, or contact the YaleSites team at yalesites@yale.edu.'));
   }
 }
 
