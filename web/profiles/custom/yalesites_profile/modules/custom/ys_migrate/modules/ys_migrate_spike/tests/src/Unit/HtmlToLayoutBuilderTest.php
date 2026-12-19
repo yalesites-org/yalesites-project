@@ -2,7 +2,13 @@
 
 namespace Drupal\Tests\ys_migrate_spike\Unit;
 
+use Drupal\Core\DependencyInjection\ContainerBuilder;
+use Drupal\Core\Entity\EntityStorageInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\State\StateInterface;
+use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Tests\UnitTestCase;
+use Drupal\block_content\BlockContentInterface;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 
 /**
@@ -341,6 +347,69 @@ class HtmlToLayoutBuilderTest extends UnitTestCase {
     $this->assertSame('<h2>About</h2>', $parts[0]['html']);
     $this->assertSame('<h2>People</h2><p>Our team.</p>', $parts[1]['html']);
     $this->assertArrayNotHasKey('lead', $parts[1]);
+  }
+
+  /**
+   * Issue 28 in columns: the pulled heading stays above the image.
+   *
+   * A Wrapped Image doesn't fit a column, so it falls back to Text, Image,
+   * Text. The heading pulled into the wrap comes first, once, and the rest of
+   * the wrap's text follows the image.
+   *
+   * @covers ::blocksFor
+   */
+  public function testPulledHeadingStaysAboveTheImageInColumns(): void {
+    $html = '<h2>A Record of Honor</h2><p>Founding of the Republic and<img alt="" src="/sites/default/files/images/OnDuty.jpg" style="width: 192px; float: right;" /> continues to this day.</p><p>Since Hale.</p>';
+    $parts = HtmlToLayoutBuilder::splitHtml($html);
+    $this->assertSame('wrapped', $parts[0]['type']);
+    $this->assertSame('<h2>A Record of Honor</h2>', $parts[0]['lead']);
+
+    $created = [];
+    $blocks = $this->createMock(EntityStorageInterface::class);
+    $blocks->method('create')->willReturnCallback(function (array $values) use (&$created) {
+      $created[] = $values;
+      return $this->createMock(BlockContentInterface::class);
+    });
+    // The image's file and media are already migrated.
+    $file = new class() {
+
+      /**
+       * The file id.
+       */
+      public function id() {
+        return 5;
+      }
+
+    };
+    $media = new class() {
+
+      /**
+       * The media id.
+       */
+      public function id() {
+        return 9;
+      }
+
+    };
+    $files = $this->createMock(EntityStorageInterface::class);
+    $files->method('loadByProperties')->willReturn([$file]);
+    $medias = $this->createMock(EntityStorageInterface::class);
+    $medias->method('loadByProperties')->willReturn([$media]);
+    $etm = $this->createMock(EntityTypeManagerInterface::class);
+    $etm->method('getStorage')->willReturnMap([['block_content', $blocks], ['file', $files], ['media', $medias]]);
+    $state = $this->createMock(StateInterface::class);
+    $state->method('get')->willReturn('');
+    $container = new ContainerBuilder();
+    $container->set('state', $state);
+    \Drupal::setContainer($container);
+
+    $plugin = new HtmlToLayoutBuilder([], 'spike_html_to_layout_builder', [], $etm, $this->createMock(UuidInterface::class));
+    $out = (new \ReflectionMethod(HtmlToLayoutBuilder::class, 'blocksFor'))->invoke($plugin, $parts[0], TRUE);
+    $this->assertCount(3, $out);
+    $this->assertSame(['text', 'image', 'text'], array_column($created, 'type'));
+    $this->assertSame('<h2>A Record of Honor</h2>', $created[0]['field_text']['value']);
+    $this->assertSame(['target_id' => 9], $created[1]['field_media']);
+    $this->assertSame('<p>Founding of the Republic and continues to this day.</p><p>Since Hale.</p>', $created[2]['field_text']['value']);
   }
 
   /**
