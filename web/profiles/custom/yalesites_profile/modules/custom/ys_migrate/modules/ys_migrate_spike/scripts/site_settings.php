@@ -120,6 +120,8 @@ if ($phase === 'pre') {
     // left behind, so a webform's use doesn't count; text linking to one
     // still does. They're listed with the documents nothing links to.
     $used['fids'] = DocumentUsed::usageFids($d7);
+    // Images uploaded through a form stay behind too (DocumentUsed::keep()).
+    $used['form_only'] = DocumentUsed::formOnlyFids($d7);
   }
   $text_tables = $d7->query("SELECT field_name FROM {field_config} WHERE type IN ('text_long', 'text_with_summary', 'text') AND deleted = 0")->fetchCol();
   foreach ($text_tables as $f) {
@@ -853,7 +855,10 @@ if ($phase === 'post') {
   $used = \Drupal::state()->get('ys_migrate_spike.used_documents');
   if (is_array($used)) {
     $skipped = [];
-    foreach ($d7->query("SELECT fid, filename, uri, filemime FROM {file_managed} WHERE uri LIKE 'public://%' AND filemime IN (:m[])", [':m[]' => DocumentUsed::DOCUMENT_MIMES])->fetchAll() as $f) {
+    // Michael (approvals board, 2026-12-19): files uploaded through a D7
+    // site form are listed here too, images included.
+    $form_only = array_map('intval', (array) ($used['form_only'] ?? [])) ?: [0];
+    foreach ($d7->query("SELECT fid, filename, uri, filemime FROM {file_managed} WHERE uri LIKE 'public://%' AND (filemime IN (:m[]) OR fid IN (:f[]))", [':m[]' => DocumentUsed::DOCUMENT_MIMES, ':f[]' => $form_only])->fetchAll() as $f) {
       if (!DocumentUsed::keep((string) $f->fid, (string) $f->uri, (string) $f->filemime, $used)) {
         $skipped[] = (string) $f->filename . ' (https://' . $host . '/' . trim((string) ($extra[2] ?? 'sites/default/files'), '/') . '/' . implode('/', array_map('rawurlencode', explode('/', substr((string) $f->uri, 9)))) . ')';
       }

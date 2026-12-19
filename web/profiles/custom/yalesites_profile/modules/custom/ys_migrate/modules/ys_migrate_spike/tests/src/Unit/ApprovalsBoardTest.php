@@ -286,13 +286,21 @@ class ApprovalsBoardTest extends UnitTestCase {
       $this->d7([
         "CREATE TABLE file_usage (fid INTEGER, module TEXT, type TEXT, id INTEGER, count INTEGER)",
         "INSERT INTO file_usage VALUES (1, 'file', 'node', 10, 1), (2, 'webform', 'submission', 5, 1), (3, 'webform', 'submission', 6, 1),
-          (4, 'webform', 'submission', 7, 1), (4, 'file', 'node', 11, 1)",
+          (4, 'webform', 'submission', 7, 1), (4, 'file', 'node', 11, 1), (5, 'webform', 'submission', 8, 1), (6, 'file', 'node', 12, 1)",
       ]);
       $used = ['fids' => DocumentUsed::usageFids(Database::getConnection('default', 'd7_spike')), 'uris' => ['public://essays/linked.pdf']];
-      $this->assertSame(['1', '4'], $used['fids']);
+      $this->assertSame(['1', '4', '6'], $used['fids']);
       $this->assertFalse(DocumentUsed::keep('2', 'public://essays/one.pdf', 'application/pdf', $used));
       $this->assertTrue(DocumentUsed::keep('1', 'public://cv.pdf', 'application/pdf', $used));
       // A form upload that migrated text links to still comes over.
+      $this->assertTrue(DocumentUsed::keep('3', 'public://essays/linked.pdf', 'application/pdf', $used));
+      // Images uploaded through a form stay behind too (fid 5); other
+      // images still come over (fid 6), and a file a node also uses stays.
+      $used['form_only'] = DocumentUsed::formOnlyFids(Database::getConnection('default', 'd7_spike'));
+      $this->assertSame(['2', '3', '5'], $used['form_only']);
+      $this->assertFalse(DocumentUsed::keep('5', 'public://webform/photo.jpg', 'image/jpeg', $used));
+      $this->assertTrue(DocumentUsed::keep('6', 'public://images/hero.jpg', 'image/jpeg', $used));
+      $this->assertTrue(DocumentUsed::keep('4', 'public://both.pdf', 'application/pdf', $used));
       $this->assertTrue(DocumentUsed::keep('3', 'public://essays/linked.pdf', 'application/pdf', $used));
     }
     finally {

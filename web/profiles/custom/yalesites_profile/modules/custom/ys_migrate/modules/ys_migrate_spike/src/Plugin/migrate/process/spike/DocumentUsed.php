@@ -55,16 +55,38 @@ class DocumentUsed extends ProcessPluginBase {
   /**
    * Whether a file migrates: not a document, or a document something uses.
    *
+   * Michael (approvals board, 2026-12-19): a file people uploaded through a
+   * D7 site form ('form_only', formOnlyFids()) stays behind whatever it is,
+   * images too, unless migrated text links to it.
+   *
    * @param array $used
-   *   ['fids' => [...], 'uris' => [...]] (uris as public://path).
+   *   ['fids' => [...], 'uris' => [...], 'form_only' => [...]] (uris as
+   *   public://path).
    */
   public static function keep(string $fid, string $uri, string $mime, array $used): bool {
+    $linked = in_array(rawurldecode($uri), $used['uris'] ?? [], TRUE) || in_array($uri, $used['uris'] ?? [], TRUE);
+    if (in_array($fid, array_map('strval', $used['form_only'] ?? []), TRUE)) {
+      return $linked;
+    }
     if (!in_array(strtolower($mime), self::DOCUMENT_MIMES, TRUE)) {
       return TRUE;
     }
-    return in_array($fid, array_map('strval', $used['fids'] ?? []), TRUE)
-      || in_array(rawurldecode($uri), $used['uris'] ?? [], TRUE)
-      || in_array($uri, $used['uris'] ?? [], TRUE);
+    return $linked || in_array($fid, array_map('strval', $used['fids'] ?? []), TRUE);
+  }
+
+  /**
+   * The files only a D7 webform submission uses: uploads through a form.
+   *
+   * Michael (approvals board, 2026-12-19): "Leave them behind", documents
+   * and images alike.
+   *
+   * @return string[]
+   *   File ids.
+   */
+  public static function formOnlyFids(Connection $d7): array {
+    return array_map('strval', $d7->query("SELECT fid FROM {file_usage} GROUP BY fid
+      HAVING SUM(CASE WHEN module = 'webform' AND type = 'submission' THEN 1 ELSE 0 END) > 0
+      AND SUM(CASE WHEN module = 'webform' AND type = 'submission' THEN 0 ELSE 1 END) = 0 ORDER BY fid")->fetchCol());
   }
 
   /**
