@@ -310,6 +310,10 @@ class HtmlToLayoutBuilderTest extends UnitTestCase {
   /**
    * Issue 28: a bold name label right above a floated photo joins the wrap.
    *
+   * The demo board's possible-heading rule (Dec 8, fakeHeadings()) runs first
+   * and makes a bold name followed by text a heading, so it joins the wrap as
+   * a heading. A label that rule leaves bold (a full date) joins it as bold.
+   *
    * @covers ::splitHtml
    */
   public function testBoldLabelAboveFloatJoinsTheWrap(): void {
@@ -317,7 +321,12 @@ class HtmlToLayoutBuilderTest extends UnitTestCase {
     $parts = HtmlToLayoutBuilder::splitHtml($html);
     $this->assertSame(['text', 'wrapped'], array_column($parts, 'type'));
     $this->assertSame('<p>Alumni say:</p>', $parts[0]['html']);
-    $this->assertSame('<p><strong>Julie Gonzales</strong></p><p>The major gave me tools.</p>', $parts[1]['html']);
+    $this->assertSame('<h2>Julie Gonzales</h2><p>The major gave me tools.</p>', $parts[1]['html']);
+
+    $html = '<p>Alumni say:</p><p><strong>March 3, 2024</strong></p><p><img src="/sites/default/files/julie.jpg" style="width: 120px; float: left;" />The major gave me tools.</p>';
+    $parts = HtmlToLayoutBuilder::splitHtml($html);
+    $this->assertSame(['text', 'wrapped'], array_column($parts, 'type'));
+    $this->assertSame('<p><strong>March 3, 2024</strong></p><p>The major gave me tools.</p>', $parts[1]['html']);
   }
 
   /**
