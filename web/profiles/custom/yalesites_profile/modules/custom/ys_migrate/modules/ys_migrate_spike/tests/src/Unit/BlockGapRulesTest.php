@@ -38,6 +38,11 @@ class BlockGapRulesTest extends UnitTestCase {
     $this->assertSame(['text', 'divider', 'text'], self::types('<p>One.</p><p>_ _ _ _ _ _ _ _</p><p>Two.</p>'));
     // An empty box with a line on one edge.
     $this->assertSame(['text', 'divider', 'text'], self::types('<p>One.</p><div style="border-bottom: 1px solid #ccc;">&nbsp;</div><p>Two.</p>'));
+    // The rbc cataloging manual: the line ends a paragraph after a break.
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>Record the date; cf. LCRI 1.4F5<br />  __________________________</p><p>Separate records</p>');
+    $this->assertSame(['text', 'divider', 'text'], array_column($parts, 'type'));
+    $this->assertSame('<p>Record the date; cf. LCRI 1.4F5</p>', $parts[0]['html']);
+    $this->assertSame(['text', 'divider', 'text'], self::types('<p>Above<br>-----------<br>Below</p>'));
     // A line image.
     $this->assertSame(['text', 'divider', 'text'], self::types('<p>One.</p><p><img src="/sites/default/files/images/line-gray.png" width="600" height="2"></p><p>Two.</p>'));
   }
@@ -51,6 +56,8 @@ class BlockGapRulesTest extends UnitTestCase {
     $this->assertSame(['text'], self::types('<p>Signature: ____________________</p><p>Pages 10--15 -- see below.</p>'));
     $this->assertSame(['text'], self::types('<div style="border-bottom:1px solid #ccc"><p>A boxed note with words.</p></div>'));
     $this->assertSame(['text'], self::types('<p>---</p><p>Three dashes is not a line.</p>'));
+    // A fill-in blank inside a sentence stays.
+    $this->assertSame(['text'], self::types('<p>Name: <span>__________</span> Date: ______</p>'));
     // A photo whose name has "line" in it, drawn photo sized.
     $this->assertNotContains('divider', self::types('<p><img src="/files/timeline-2019.jpg" width="600" height="400"></p>'));
     $this->assertNotContains('divider', self::types('<p><img src="/files/hr-staff.jpg" width="300" height="200"></p>'));
@@ -123,6 +130,8 @@ class BlockGapRulesTest extends UnitTestCase {
     $this->assertSame(['wrapped'], self::types($bio));
     $this->assertTrue(BlockGaps::aboutPerson('', 'She joined the department in 2019 after a postdoc.'));
     $this->assertTrue(BlockGaps::aboutPerson('', 'Write to jane.doe@yale.edu with questions about the program.'));
+    // A memorial note that names its subject by first name only.
+    $this->assertTrue(BlockGaps::aboutPerson('', 'Sam attended the School of Management and graduated in 1992. Sam went to work for a rail company, and was a committed believer in greening corporate practice. When Sam died, friends set up a fund in memory of him and his work.'));
     $this->assertFalse(BlockGaps::aboutPerson('Student Books', 'Conveniently serving as both textbook and workbook, the student books offer clear explanations.'));
     // Long prose wrapping a photo stays a Wrapped Image.
     $long = '<p><img src="/files/tall.jpg" style="float:left" width="200" height="320">' . str_repeat('A long history of the college and its buildings. ', 60) . '</p>';

@@ -215,6 +215,11 @@ final class BlockGaps {
         }
       }
     }
+    // A dash line on its own line inside a paragraph ("Record the date.<br>
+    // ________"): the paragraph splits around a Divider.
+    foreach (iterator_to_array($root->getElementsByTagName('p')) as $p) {
+      $n += self::splitAtDashLine($doc, $p);
+    }
     foreach (iterator_to_array($root->getElementsByTagName('img')) as $img) {
       if ($img->parentNode && self::lineImage($img)) {
         $img->parentNode->replaceChild($doc->createElement('hr'), $img);
@@ -222,6 +227,61 @@ final class BlockGaps {
       }
     }
     return $n;
+  }
+
+  /**
+   * Splits a paragraph at dash lines that sit on their own line (<br>).
+   *
+   * @return int
+   *   How many lines became <hr>.
+   */
+  private static function splitAtDashLine(\DOMDocument $doc, \DOMElement $p): int {
+    if (!$p->parentNode) {
+      return 0;
+    }
+    $isBr = static fn($x) => $x instanceof \DOMElement && strtolower($x->tagName) === 'br';
+    $blank = static fn($x) => $x instanceof \DOMText && trim(str_replace("\xC2\xA0", ' ', $x->textContent)) === '';
+    foreach (iterator_to_array($p->childNodes) as $c) {
+      $wrapper = $c instanceof \DOMElement && in_array(strtolower($c->tagName), ['span', 'strong', 'b'], TRUE);
+      if (!$c instanceof \DOMText && !$wrapper) {
+        continue;
+      }
+      if (!self::dashLine($c->textContent)) {
+        continue;
+      }
+      // Its own line: a <br> or the paragraph's edge on both sides.
+      $prev = $c->previousSibling;
+      while ($prev && $blank($prev)) {
+        $prev = $prev->previousSibling;
+      }
+      $next = $c->nextSibling;
+      while ($next && $blank($next)) {
+        $next = $next->nextSibling;
+      }
+      if (($prev && !$isBr($prev)) || ($next && !$isBr($next)) || (!$prev && !$next)) {
+        continue;
+      }
+      $after = $doc->createElement('p');
+      while ($c->nextSibling) {
+        $after->appendChild($c->nextSibling);
+      }
+      $p->removeChild($c);
+      // Drop the line breaks around the line.
+      while ($p->lastChild && ($isBr($p->lastChild) || $blank($p->lastChild))) {
+        $p->removeChild($p->lastChild);
+      }
+      while ($after->firstChild && ($isBr($after->firstChild) || $blank($after->firstChild))) {
+        $after->removeChild($after->firstChild);
+      }
+      $hr = $doc->createElement('hr');
+      $p->parentNode->insertBefore($hr, $p->nextSibling);
+      if ($after->firstChild) {
+        $p->parentNode->insertBefore($after, $hr->nextSibling);
+        return 1 + self::splitAtDashLine($doc, $after);
+      }
+      return 1;
+    }
+    return 0;
   }
 
   /**
@@ -526,7 +586,12 @@ final class BlockGaps {
     if (preg_match('/head-?shot|portrait|bio[-_ ]?photo/i', $alt . ' ' . basename($src))) {
       return TRUE;
     }
-    if (preg_match('/\b(?:she|he)\s+(?:is|was|has|received|joined|earned|holds|serves|teaches|studies|completed|graduated)\b|\b(?:his|her)\s+(?:research|work|dissertation|ph\.?d|doctorate|degree|career|scholarship|lab)\b/i', $text)) {
+    if (preg_match('/\b(?:she|he)\s+(?:is|was|has|received|joined|earned|holds|serves|teaches|studies|completed|graduated|went|worked|died|attended)\b|\b(?:his|her)\s+(?:research|work|dissertation|ph\.?d|doctorate|degree|career|scholarship|lab|family)\b/i', $text)) {
+      return TRUE;
+    }
+    // A bio names its subject again and again: three or more of one set of
+    // third-person pronouns (cie.research's memorial note for a student).
+    if (preg_match_all('/\b(?:he|him|his)\b/i', $text) >= 3 || preg_match_all('/\b(?:she|her|hers)\b/i', $text) >= 3) {
       return TRUE;
     }
     $name = '/^(?:(?:Dr|Prof|Professor|Rev|Mr|Ms|Mrs)\.?\s+)?\p{Lu}[\p{L}\'\x{2019}-]+(?:\s+\p{Lu}\.)?(?:\s+\p{Lu}[\p{L}\'\x{2019}-]+){1,2}(?=\s*(?:,|\(|$)|\s+(?:is|was|has|joined|received|earned|holds|serves|teaches)\b)/u';
