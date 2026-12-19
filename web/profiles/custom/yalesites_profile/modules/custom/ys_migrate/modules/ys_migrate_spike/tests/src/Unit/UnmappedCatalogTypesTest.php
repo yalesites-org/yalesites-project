@@ -32,8 +32,8 @@ class UnmappedCatalogTypesTest extends UnitTestCase {
   /**
    * Other kinds never become catalog pages.
    *
-   * Publications are Resources (yalesites-org/d7-migration#42); media waits
-   * for its own ticket; fragments, data collections, timelines, forums and
+   * Publications are Resources (yalesites-org/d7-migration#42) and media
+   * items have their own rule (yalesites-org/d7-migration#44); fragments, data collections, timelines, forums and
    * system types are ruled out.
    *
    * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TypeMap::recoveryRule
@@ -42,8 +42,11 @@ class UnmappedCatalogTypesTest extends UnitTestCase {
     foreach (['biblio', 'publication', 'book', 'books', 'elti_resource', 'file_upload', 'research_item'] as $type) {
       $this->assertSame('resource', TypeMap::recoveryRule($type), $type);
     }
-    foreach (['multimedia', 'video', 'podcast',
-      'image_upload', 'family_event', 'lectures_colloquium', 'talks', 'feature_carousel', 'yale_rotating_feature', 'home_page_slideshow',
+    // Media items have their own rule (yalesites-org/d7-migration#44).
+    foreach (['multimedia' => 'video', 'video' => 'video', 'podcast' => 'podcast', 'image_upload' => 'photo'] as $type => $rule) {
+      $this->assertSame($rule, TypeMap::recoveryRule($type), $type);
+    }
+    foreach (['feature_carousel', 'yale_rotating_feature', 'home_page_slideshow',
       'panel', 'links', 'ogc_records_retention', 'paper_record', 'school_or_department_affiliation', 'civil_rights_timeline', 'timeline',
       'course_schedule', 'api', 'lca_', 'reporting_issues', 'forum', 'poll', 'redirect_node', 'web_form', 'data_importer', 'bulk_enabler',
       'book_author', 'honorary_degrees',
@@ -78,6 +81,7 @@ class UnmappedCatalogTypesTest extends UnitTestCase {
       'elti_news' => 'news',
       'static_page' => 'page',
       'organization' => 'catalog',
+      'video' => 'video',
     ], TypeMap::recoveryRules($types, [], $taken));
   }
 

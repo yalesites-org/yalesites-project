@@ -185,7 +185,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $bundle = $this->configuration['bundle'] ?? 'page';
     // Day board (Michael, 2026-10-24): D7 post fields with no YaleSites home
     // are labeled lines, author at the top and the rest at the bottom.
-    if (!empty($this->configuration['extra_fields'])) {
+    // Event-like ruling (Michael, 2026-12-18): on events, only for the
+    // event-like types mapped from other D7 types.
+    $extra_types = $this->configuration['extra_fields'] ?? NULL;
+    if ($extra_types === 'event_like') {
+      $extra_types = isset(((array) \Drupal::state()->get('ys_migrate_spike.event_date_fields', []))[(string) $row->getSourceProperty('type')]);
+    }
+    if (!empty($extra_types)) {
       $extra = $row->getDestinationProperty('_extra') ?: [];
       $html = ($extra['top'] ?? '') . $html . ($extra['bottom'] ?? '');
     }
@@ -394,6 +400,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     catch (\Exception) {
+    }
+    // Media ruling (Michael, 2026-12-18, yalesites-org/d7-migration#44): a
+    // video or podcast item's audio follows its text, an audio file as an
+    // Audio Player, a SoundCloud link as a SoundCloud Embed.
+    if ($nid !== '' && isset(((array) \Drupal::state()->get('ys_migrate_spike.media_types', []))[$type])) {
+      try {
+        array_push($parts, ...$this->mediaAudioParts(D7Context::mediaFiles((int) $nid), (string) $row->getSourceProperty('title'), implode(' ', array_map(static fn($p) => ($p['url'] ?? '') . ' ' . ($p['code'] ?? '') . ' ' . ($p['src'] ?? ''), $parts))));
+      }
+      catch (\Exception) {
+      }
     }
     // Pages only: a profile or event with no body still has its fields (loop, postlab).
     if (!$parts && !$sidebar && $bundle === 'page' && !D7Context::isRedirected((int) $nid)) {
@@ -7377,6 +7393,23 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * View block params for a list of video or podcast pages (media ruling).
+   *
+   * Media ruling (Michael, 2026-12-18, yalesites-org/d7-migration#44): a
+   * Pages View of the "Video" or "Podcast" page Category, cards with their
+   * thumbnails, A to Z (the only order a Pages View has); 20 a page with a
+   * pager on a long list (20 or more).
+   */
+  public static function mediaListParams(string $tid, int $count): string {
+    $p = json_decode(self::viewParams('pages', $tid, 'card'), TRUE);
+    if ($count >= 20) {
+      $p['display'] = 'pager';
+      $p['limit'] = 20;
+    }
+    return json_encode($p);
+  }
+
+  /**
    * View block (views_basic) params for a D7 list: post_list or event_list.
    */
   public static function viewParams(string $kind, string $filter = '', string $mode = '', string $period = '', int $limit = 0): string {
@@ -9344,6 +9377,61 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     catch (\Throwable) {
       return FALSE;
+    }
+  }
+
+  /**
+   * The parts for a media item's audio (media ruling, 2026-12-18).
+   *
+   * @param array $files
+   *   D7Context::mediaFiles(): audio file URIs and SoundCloud links.
+   * @param string $title
+   *   The item's title, for the player's title.
+   * @param string $in_body
+   *   What the body already shows (a player there isn't added twice).
+   */
+  private function mediaAudioParts(array $files, string $title, string $in_body): array {
+    $parts = [];
+    foreach ((array) ($files['audio'] ?? []) as $uri) {
+      if (str_starts_with((string) $uri, 'public://')) {
+        $parts[] = ['type' => 'audio', 'src' => '/sites/default/files/' . substr((string) $uri, strlen('public://'))];
+      }
+    }
+    foreach ((array) ($files['soundcloud'] ?? []) as $url) {
+      $track = self::soundcloudLookup((string) $url);
+      if ($track && str_contains($in_body, $track[1])) {
+        continue;
+      }
+      if ($track) {
+        $code = D7Context::soundcloudEmbedCode($track[0], $track[1], trim(strip_tags(html_entity_decode($title))));
+        $parts[] = ['type' => 'embed', 'code' => $code, 'src' => (string) $url];
+        $this->report('SoundCloud audio became a SoundCloud Embed (media ruling): ' . $url);
+        continue;
+      }
+      $this->report('SoundCloud audio could not be looked up, kept as a link (media ruling): ' . $url);
+      $parts[] = ['type' => 'text', 'html' => '<p><a href="' . htmlspecialchars((string) $url, ENT_QUOTES) . '">' . htmlspecialchars((string) $url, ENT_NOQUOTES) . '</a></p>'];
+    }
+    return $parts;
+  }
+
+  /**
+   * The SoundCloud track behind a soundcloud.com page link, from its oEmbed.
+   *
+   * @return array|null
+   *   ['tracks' or 'playlists', id], or NULL when SoundCloud doesn't answer.
+   */
+  public static function soundcloudLookup(string $url): ?array {
+    $url = preg_replace('#^http://#i', 'https://', trim($url));
+    try {
+      $response = \Drupal::httpClient()->get('https://soundcloud.com/oembed?format=json&url=' . rawurlencode($url), ['timeout' => 10, 'http_errors' => FALSE]);
+      if ($response->getStatusCode() !== 200) {
+        return NULL;
+      }
+      $data = json_decode((string) $response->getBody(), TRUE);
+      return D7Context::soundcloudTrack((string) ($data['html'] ?? ''));
+    }
+    catch (\Throwable) {
+      return NULL;
     }
   }
 

@@ -2897,6 +2897,86 @@ final class D7Context {
   }
 
   /**
+   * What kind of media a D7 file is, by its extension: audio, video or NULL.
+   *
+   * Media ruling (Michael, 2026-12-18, yalesites-org/d7-migration#44): an
+   * audio file goes in an Audio Player; a video file YaleSites can't host
+   * is listed for the owner to re-upload to YouTube or Vimeo.
+   */
+  public static function mediaFileKind(string $uri): ?string {
+    $path = strtolower((string) (parse_url($uri, PHP_URL_PATH) ?: $uri));
+    return match (TRUE) {
+      (bool) preg_match('/\.(mp3|m4a|wav|aac|oga|ogg)$/', $path) => 'audio',
+      (bool) preg_match('/\.(mp4|m4v|mov|webm|avi|wmv|flv|mpe?g|ogv)$/', $path) => 'video',
+      default => NULL,
+    };
+  }
+
+  /**
+   * A media item's audio and video files and SoundCloud links, by kind.
+   *
+   * Media ruling (Michael, 2026-12-18): from the node's file fields (public
+   * files only) and its SoundCloud fields (D7 soundcloud module, *_url).
+   *
+   * @return array
+   *   ['audio' => [uri], 'video' => [uri], 'soundcloud' => [url]].
+   */
+  public static function mediaFiles(int $nid): array {
+    $db = self::db();
+    $out = ['audio' => [], 'video' => [], 'soundcloud' => []];
+    $fields = $db->query("SELECT DISTINCT i.field_name, c.type FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name JOIN {node} n ON n.type = i.bundle
+      WHERE n.nid = :n AND i.entity_type = 'node' AND i.deleted = 0 AND c.type IN ('file', 'soundcloud')", [':n' => $nid])->fetchAllKeyed();
+    foreach ($fields as $field => $ftype) {
+      $table = "field_data_$field";
+      if (!preg_match('/^field_[a-z0-9_]+$/', (string) $field) || !$db->schema()->tableExists($table)) {
+        continue;
+      }
+      if ($ftype === 'soundcloud') {
+        if ($db->schema()->fieldExists($table, "{$field}_url")) {
+          foreach ($db->query("SELECT {$field}_url FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol() as $url) {
+            if (preg_match('#^https?://(www\.)?soundcloud\.com/\S+#i', trim((string) $url))) {
+              $out['soundcloud'][] = trim((string) $url);
+            }
+          }
+        }
+        continue;
+      }
+      foreach ($db->query("SELECT fm.uri FROM {{$table}} f JOIN {file_managed} fm ON fm.fid = f.{$field}_fid WHERE f.entity_type = 'node' AND f.entity_id = :n AND f.deleted = 0 ORDER BY f.delta", [':n' => $nid])->fetchCol() as $uri) {
+        if (($kind = self::mediaFileKind((string) $uri)) !== NULL) {
+          $out[$kind][] = (string) $uri;
+        }
+      }
+    }
+    return array_map(static fn($l) => array_values(array_unique($l)), $out);
+  }
+
+  /**
+   * The SoundCloud track or playlist in a SoundCloud oEmbed answer.
+   *
+   * SoundCloud's oEmbed "html" names it as api.soundcloud.com/tracks/123
+   * (URL-encoded or not).
+   *
+   * @return array|null
+   *   ['tracks' or 'playlists', id], or NULL.
+   */
+  public static function soundcloudTrack(string $html): ?array {
+    $html = rawurldecode(rawurldecode(html_entity_decode($html)));
+    return preg_match('#api\.soundcloud\.com/(tracks|playlists)/(\d+)#', $html, $m) ? [$m[1], $m[2]] : NULL;
+  }
+
+  /**
+   * The SoundCloud player embed code the YaleSites Embed block accepts.
+   *
+   * The shape of ys_embed's SoundCloud example (Share, Embed, Code).
+   */
+  public static function soundcloudEmbedCode(string $kind, string $id, string $title = ''): string {
+    return '<iframe width="100%" height="166" scrolling="no" frameborder="no" allow="autoplay"'
+      . ($title !== '' ? ' title="' . htmlspecialchars($title, ENT_QUOTES) . '"' : '')
+      . ' src="https://w.soundcloud.com/player/?url=https%3A//api.soundcloud.com/' . $kind . '/' . $id
+      . '&color=%23ff5500&auto_play=false&hide_related=false&show_comments=true&show_user=true&show_reposts=false&show_teaser=true"></iframe>';
+  }
+
+  /**
    * Whether D7 redirects this node's path elsewhere (a redirect-only page).
    */
   public static function isRedirected(int $nid): bool {

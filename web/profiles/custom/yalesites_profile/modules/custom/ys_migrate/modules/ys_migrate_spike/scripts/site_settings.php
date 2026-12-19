@@ -304,6 +304,8 @@ if ($phase === 'pre') {
   $link_out = [];
   $catalog = [];
   $resource_types = [];
+  $media_types = [];
+  $event_dates = [];
   foreach (TypeMap::recoveryRules($types, $type_fields, $recovery_taken) as $rtype => $rule) {
     if ($rule === 'people') {
       $map[$rtype] = 'profile';
@@ -339,8 +341,10 @@ if ($phase === 'pre') {
       if ($body_field !== NULL && $body_field !== 'body') {
         $page_body[$rtype] = $body_field;
       }
-      $out['notes'][] = sprintf('Catalog D7 type "%s" (%d published) came over as pages, each at its D7 URL, with its fields as lines under the description (catalog records ruling).',
-        $rtype, $types[$rtype]);
+      // Event-like ruling (Michael, 2026-12-18): an event-like type whose
+      // date is free text stays pages, as catalog records.
+      $out['notes'][] = sprintf('Catalog D7 type "%s" (%d published) came over as pages, each at its D7 URL, with its fields as lines under the description%s (catalog records ruling).',
+        $rtype, $types[$rtype], TypeMap::eventLike($rtype) ? '; event-like, but with no date field, so not events' : '');
     }
     // Publications ruling (Michael, 2026-12-18, yalesites-org/d7-migration#42):
     // a Resource per item with Publication Info from the type's own fields
@@ -370,6 +374,49 @@ if ($phase === 'pre') {
       }
       $out['notes'][] = sprintf('Publication D7 type "%s" (%d published) came over as resources, with Publication Info where D7 had it (publications ruling)%s.',
         $rtype, $types[$rtype], $unhomed ? '; fields with no Resource home, not carried over: ' . implode(', ', $unhomed) : '');
+    }
+    // Media ruling (Michael, 2026-12-18, yalesites-org/d7-migration#44): a
+    // video or podcast item is a page at its D7 URL with its Video block
+    // (YouTube, Vimeo) or audio, its description as text, in the page
+    // Category "Video" or "Podcast"; a main-menu list of them is a Pages View
+    // of that Category (post phase). A video file YaleSites can't host is
+    // listed for the owner to re-upload to YouTube or Vimeo.
+    elseif ($rule === 'video' || $rule === 'podcast') {
+      $map[$rtype] = 'page';
+      $media_types[$rtype] = $rule;
+      $listed[$rtype] = 'media_view';
+      $body_field = TypeMap::recoveryBody($type_fields[$rtype] ?? []);
+      if ($body_field !== NULL && $body_field !== 'body') {
+        $page_body[$rtype] = $body_field;
+      }
+      $out['notes'][] = sprintf('%s D7 type "%s" (%d published) came over as pages, each at its D7 URL with its %s and its description as text, in the page Category "%s" (media ruling).',
+        $rule === 'video' ? 'Video' : 'Podcast', $rtype, $types[$rtype], $rule === 'video' ? 'video in a Video block' : 'audio in an Audio Player or SoundCloud Embed', $rule === 'video' ? 'Video' : 'Podcast');
+      $self_hosted = [];
+      foreach ($d7->query('SELECT nid, title FROM {node} WHERE type = :t AND status = 1 ORDER BY nid', [':t' => $rtype])->fetchAllKeyed() as $mnid => $mtitle) {
+        $files = D7Context::mediaFiles((int) $mnid);
+        if ($files['video'] && !D7Context::videoUrls((int) $mnid, 0)) {
+          $self_hosted[] = sprintf('"%s" (%s)', trim(strip_tags(html_entity_decode((string) $mtitle))), implode(', ', array_map(static fn($u) => rawurldecode(basename((string) $u)), $files['video'])));
+        }
+      }
+      if ($self_hosted) {
+        $out['notes'][] = sprintf('Self-hosted video (media ruling): %d "%s" item(s) had a video file stored on the old site, which YaleSites can\'t host; listed for re-upload to YouTube or Vimeo: %s.',
+          count($self_hosted), $rtype, implode('; ', $self_hosted));
+      }
+    }
+    // Photo items (media ruling): no pages of their own; their images are a
+    // Gallery on the main-menu list page that showed them (post phase).
+    elseif ($rule === 'photo') {
+      $media_types[$rtype] = 'photo';
+      $listed[$rtype] = 'photos';
+    }
+    // Event-like ruling (Michael, 2026-12-18): Events, the start from the
+    // type's date field. Fields with no Event home are lines under the
+    // description; images other than the event image don't come over.
+    elseif ($rule === 'event') {
+      $map[$rtype] = 'event';
+      $event_dates[$rtype] = (string) TypeMap::eventDateField($type_fields[$rtype] ?? []);
+      $out['notes'][] = sprintf('Event-like D7 type "%s" (%d published) came over as events, each starting at its "%s" date (event-like ruling).',
+        $rtype, $types[$rtype], $event_dates[$rtype]);
     }
     // Page-like ruling (Michael, 2026-12-18): ordinary pages at their D7
     // URLs, with no cap on extra fields (they are lines under the body).
@@ -406,6 +453,8 @@ if ($phase === 'pre') {
   \Drupal::state()->set('ys_migrate_spike.faq_types', $faq_recovered);
   \Drupal::state()->set('ys_migrate_spike.link_out', $link_out);
   \Drupal::state()->set('ys_migrate_spike.catalog_types', $catalog);
+  \Drupal::state()->set('ys_migrate_spike.media_types', $media_types);
+  \Drupal::state()->set('ys_migrate_spike.event_date_fields', $event_dates);
   \Drupal::state()->set('ys_migrate_spike.page_body', $page_body);
   \Drupal::state()->set('ys_migrate_spike.listed_types', $listed);
   \Drupal::state()->set('ys_migrate_spike.type_map', $map + ['news' => 'post']);
@@ -1630,6 +1679,40 @@ if ($phase === 'post') {
     $out['notes'][] = "Main menu \"{$link->label()}\" link to the homepage removed (the site title links home); its sub-links moved up a level.";
     $link->delete();
   }
+  // Media ruling (Michael, 2026-12-18, yalesites-org/d7-migration#44): each
+  // video or podcast page is in the page Category "Video" or "Podcast", so a
+  // Pages View of that Category lists them (a main-menu list page below).
+  $media_terms = [];
+  $media_count = [];
+  foreach ((array) \Drupal::state()->get('ys_migrate_spike.media_types', []) as $mtype => $mkind) {
+    if (!in_array($mkind, ['video', 'podcast'], TRUE)) {
+      continue;
+    }
+    $mname = $mkind === 'video' ? 'Video' : 'Podcast';
+    if (!isset($media_terms[$mkind])) {
+      $mterms = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+      $found = $mterms->loadByProperties(['vid' => 'page_category', 'name' => $mname]);
+      $mterm = $found ? reset($found) : $mterms->create(['vid' => 'page_category', 'name' => $mname]);
+      $mterm->isNew() && $mterm->save();
+      $media_terms[$mkind] = (int) $mterm->id();
+    }
+    foreach ($d7->query('SELECT nid FROM {node} WHERE type = :t AND status = 1 ORDER BY nid', [':t' => (string) $mtype])->fetchCol() as $mnid) {
+      $mpage = ($pid = $lookup('migrate_map_spike_pages', $mnid)) ? $nodes->load($pid) : NULL;
+      if (!$mpage || $mpage->bundle() !== 'page' || !$mpage->hasField('field_category')) {
+        continue;
+      }
+      $have = array_map('intval', array_column($mpage->get('field_category')->getValue(), 'target_id'));
+      if (!in_array($media_terms[$mkind], $have, TRUE)) {
+        $mpage->set('field_category', array_map(static fn($t) => ['target_id' => $t], array_merge($have, [$media_terms[$mkind]])))->save();
+      }
+      $media_count[(string) $mtype] = ($media_count[(string) $mtype] ?? 0) + 1;
+    }
+  }
+  foreach ($media_count as $mtype => $mn) {
+    $mkind = \Drupal::state()->get('ys_migrate_spike.media_types', [])[$mtype];
+    $out['set']["media:$mtype"] = ['value' => $mn, 'why' => sprintf('Media ruling: %d D7 %s item(s) are pages in the page Category "%s"', $mn, $mtype, $mkind === 'video' ? 'Video' : 'Podcast')];
+  }
+  $photos_placed = [];
   $course_links = [];
   $catalog_links = [];
   // d7-hotlinks-never-ship (batch-3 calls board, 2026-11-02): a main menu
@@ -1888,6 +1971,46 @@ if ($phase === 'post') {
           $plugin = 'inline_block:view';
         }
       }
+      elseif ($mode === 'media_view') {
+        // Media ruling (Michael, 2026-12-18): a list of video or podcast
+        // items is a Pages View of their Category.
+        $mkind = (string) (((array) \Drupal::state()->get('ys_migrate_spike.media_types', []))[$ltypes[0]] ?? '');
+        foreach ($items as $it) {
+          $count += $lookup('migrate_map_spike_pages', $it->nid) ? 1 : 0;
+        }
+        if ($count && isset($media_terms[$mkind])) {
+          $block = $etm->getStorage('block_content')->create([
+            'type' => 'view',
+            'info' => $page_title,
+            'reusable' => FALSE,
+            'field_view_params' => ['params' => HtmlToLayoutBuilder::mediaListParams((string) $media_terms[$mkind], $count)],
+          ]);
+          $plugin = 'inline_block:view';
+          $media_label = $mkind === 'video' ? 'Video' : 'Podcast';
+        }
+      }
+      elseif ($mode === 'photos') {
+        // Media ruling (Michael, 2026-12-18): photo items are one Gallery
+        // on the page that listed them, in D7's order; their own URLs
+        // redirect there.
+        $photo_fields = $d7->query("SELECT DISTINCT i.field_name FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+          WHERE i.entity_type = 'node' AND i.bundle IN (:ty[]) AND i.deleted = 0 AND c.deleted = 0 AND c.type IN ('image', 'imagefield_crop')", [':ty[]' => $ltypes])->fetchCol();
+        $photos = [];
+        foreach ($items as $it) {
+          foreach (ExtraFields::galleryImages(array_map('strval', $photo_fields), (int) $it->nid) as $img) {
+            $photos[] = $img + ['title' => trim(strip_tags(html_entity_decode((string) $it->title)))];
+          }
+        }
+        $builder = HtmlToLayoutBuilder::create(\Drupal::getContainer(), ['file_dest_dir' => 'd7'], 'spike_html_to_layout_builder', []);
+        if ($photos && ($gallery = $builder->galleryBlock('', $photos))) {
+          $block = $gallery;
+          $plugin = 'inline_block:gallery';
+          $count = count($photos);
+          foreach ($ltypes as $lt) {
+            $photos_placed[$lt] = "/$path";
+          }
+        }
+      }
       elseif ($mode === 'galleries') {
         // Eall-galleries-one-page (Michael, Nov 2 evening board): a Gallery
         // per item, newest first by its D7 date, under its title and date.
@@ -1925,7 +2048,7 @@ if ($phase === 'post') {
           $count = count($galleries);
         }
       }
-      elseif (!in_array($mode, ['accordion', 'post'], TRUE)) {
+      elseif (!in_array($mode, ['accordion', 'post', 'media_view', 'photos'], TRUE)) {
         $cards = [];
         $with_text = 0;
         foreach ($items as $it) {
@@ -2013,7 +2136,7 @@ if ($phase === 'post') {
       // An accordion or gallery item's own D7 URL goes to the page that
       // holds it.
       $moved = 0;
-      if (in_array($mode, ['accordion', 'galleries'], TRUE)) {
+      if (in_array($mode, ['accordion', 'galleries', 'photos'], TRUE)) {
         $redirects = $etm->getStorage('redirect');
         foreach ($items as $it) {
           // An accordion of items that also came over as pages (a views
@@ -2031,7 +2154,7 @@ if ($phase === 'post') {
       }
       $view_pages++;
       $out['notes'][] = sprintf('Menu link "%s" pointed at the D7 Views page /%s (%s): a YaleSites page there now holds %s (menu-linked-views-pages ruling).', $link->label(), $path, $row->name,
-        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => $plugin === 'inline_block:text' ? "a list of links to its $count post(s), in D7's order" : "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'page' => "Custom Cards of $count page(s)" . (!empty($with_text) ? ", $with_text with the text D7 showed under the title (a long text is trimmed to its first paragraph; the full text is on each page)" : '')][$mode]);
+        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => $plugin === 'inline_block:text' ? "a list of links to its $count post(s), in D7's order" : "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'media_view' => sprintf('a Pages View of the "%s" page Category (%d page(s)), media ruling', $media_label ?? '', $count), 'photos' => "a Gallery of $count photo(s), and $moved old item URL(s) redirect to it (media ruling)", 'page' => "Custom Cards of $count page(s)" . (!empty($with_text) ? ", $with_text with the text D7 showed under the title (a long text is trimmed to its first paragraph; the full text is on each page)" : '')][$mode]);
       if ($banner || $intro !== '') {
         $out['notes'][] = sprintf('/%s: what D7 showed above the list came too: %s (card-landing-banner-intro).', $path, implode(' and ', array_filter([$banner ? 'its header image as the Image Banner' : '', $intro !== '' ? 'the view\'s header text as a Text block above the list' : ''])));
       }
@@ -2598,6 +2721,16 @@ if ($phase === 'post') {
     $out['set']["collection:$ctype"] = ['value' => $in, 'why' => sprintf('Catalog records ruling: %d D7 %s item(s) are pages in the "%s" content collection (%s)', $in, $ctype, $croot->label(), $where)];
     $out['notes'][] = sprintf('Catalog "%s" (catalog records ruling): %d item(s) are pages, each at its D7 URL, in the "%s" content collection at %s%s.',
       $clabel, $in, $croot->label(), $where, $made ? ', a new page listing every published item' : ', an existing page');
+  }
+
+  // Media ruling (Michael, 2026-12-18): photo items no main-menu list page
+  // showed are in no Gallery; they are listed as not migrated.
+  foreach ((array) \Drupal::state()->get('ys_migrate_spike.media_types', []) as $mtype => $mkind) {
+    if ($mkind !== 'photo' || isset($photos_placed[$mtype])) {
+      continue;
+    }
+    $pn = (int) $d7->query('SELECT COUNT(*) FROM {node} WHERE type = :t AND status = 1', [':t' => (string) $mtype])->fetchField();
+    $out['notes'][] = sprintf('D7 content type not migrated: %s (%d published); photo items, and no main-menu list page showed them, so they are in no Gallery (media ruling).', $mtype, $pn);
   }
 
   // --- Share buttons on posts, when D7 showed ShareThis (board, konezny).

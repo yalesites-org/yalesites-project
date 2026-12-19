@@ -45,6 +45,14 @@ class SmartDate extends ProcessPluginBase {
     if (!empty($this->configuration['fields']) && is_array($value) && array_is_list($value) || empty($value)) {
       $this->configuration['field_default'] ??= $this->configuration['field'] ?? '';
       $this->configuration['field'] = $this->configuration['field_default'];
+      // Event-like ruling (Michael, 2026-12-18): an event-like type's own
+      // date field (family_event's field_event_time_0) comes first.
+      $own = !empty($this->configuration['type_date_field'])
+        ? (string) (((array) \Drupal::state()->get('ys_migrate_spike.event_date_fields', []))[(string) $row->getSourceProperty('type')] ?? '') : '';
+      if ($own !== '' && ($v = $row->getSourceProperty($own))) {
+        $this->configuration['field'] = $own;
+        $value = $v;
+      }
       if (empty($value)) {
         foreach ((array) ($this->configuration['fields'] ?? []) as $f) {
           if ($v = $row->getSourceProperty($f)) {

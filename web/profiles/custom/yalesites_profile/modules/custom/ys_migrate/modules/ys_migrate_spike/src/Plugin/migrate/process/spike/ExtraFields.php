@@ -83,6 +83,9 @@ class ExtraFields extends ProcessPluginBase {
     if (!empty($this->configuration['resource_picks'])) {
       $skip = array_merge($skip, array_map('strval', (array) ((\Drupal::state()->get('ys_migrate_spike.resource_types', [])[(string) $type] ?? [])['authors'] ?? [])));
     }
+    // Event-like ruling (Michael, 2026-12-18): the date field an event-like
+    // type's start came from is the event date, not a line.
+    $skip[] = (string) (((array) \Drupal::state()->get('ys_migrate_spike.event_date_fields', []))[(string) $type] ?? '');
     $page_mode = !empty($this->configuration['page_types_only']);
     if ($page_mode) {
       // The field a page-like type keeps its text in is the body (PageBody).

@@ -199,14 +199,82 @@ class TypeMap extends ProcessPluginBase {
   private const NOT_RESOURCE = '/author|record|timeline|_schedule$|video|image|photo|gallery|podcast|media|audio|poster|flyer|event|lecture|seminar|talk|conferenc|colloq|series|session|carousel|slide|rotating|home|front|callout|hero|banner|promo|block|webform|web_form/';
 
   /**
+   * Media item type names: videos, podcasts and photos.
+   *
+   * Unmigrated-content audit (2026-12-18, media items): multimedia, video,
+   * podcast, image_upload, gallery_image, group_photo, ej_videos,
+   * recording_classroom_sessions, digital_display_flyer and smaller ones.
+   */
+  private const MEDIA_WORDS = '/video|multimedia|podcast|audio|recording|image|photo|gallery|flyer|poster|colorbox|slideshow/';
+
+  /**
+   * Media-like names that are homepage pieces (carousels, sliders, header,
+   * cover and background images).
+   */
+  private const NOT_MEDIA = '/carousel|rotating|header|hero|banner|front|home|feature|block|instagram|slider|_slide|cover|signage|grid|parallax/';
+
+  /**
+   * Event-like type names (family_event, lectures_colloquium, talks).
+   */
+  private const EVENT_WORDS = '/event|lecture|seminar|(^|_)talks?(_|$)|colloq|conferenc|series|session/';
+
+  /**
+   * Event-like names that are homepage pieces or system types.
+   */
+  private const NOT_EVENT = '/carousel|rotating|slide|front|home|block|webform|web_form|schedule/';
+
+  /**
+   * Whether a D7 type name is event-like (talks, lectures, seminars).
+   */
+  public static function eventLike(string $type): bool {
+    return preg_match(self::EVENT_WORDS, $type) && !preg_match(self::NOT_EVENT, $type);
+  }
+
+  /**
+   * Which media kind a media item type is: "video", "podcast" or "photo".
+   *
+   * Media ruling (Michael, 2026-12-18): a podcast is named for it or holds
+   * only audio (a SoundCloud link); a photo type holds images and no video;
+   * the rest are videos (a video field, or a video in the body).
+   */
+  public static function mediaKind(string $type, array $fields = []): string {
+    $has = static fn(array $kinds): bool => (bool) array_intersect($kinds, array_values($fields));
+    if (preg_match('/podcast|audio/', $type) || ($has(['soundcloud']) && !$has(['video_embed_field']) && !preg_match('/video/', $type))) {
+      return 'podcast';
+    }
+    if (!preg_match('/video|multimedia|recording/', $type) && !$has(['video_embed_field', 'soundcloud'])) {
+      return 'photo';
+    }
+    return 'video';
+  }
+
+  /**
+   * The date field an event-like type keeps its start in, or NULL.
+   *
+   * Event-like ruling (Michael, 2026-12-18): a real date field (datetime,
+   * date or datestamp); one named for a start, date or time first, an end or
+   * second date last. A date kept as text (field_human_readable_date) isn't
+   * one.
+   */
+  public static function eventDateField(array $fields): ?string {
+    $dated = array_values(array_map('strval', array_keys(array_filter($fields, static fn($t) => in_array($t, ['datetime', 'date', 'datestamp'], TRUE)))));
+    usort($dated, static function (string $a, string $b): int {
+      $rank = static fn(string $f): int => preg_match('/end|_2$|deadline|updated|posted/', $f) ? 2 : (preg_match('/start|date|time/', $f) ? 0 : 1);
+      return $rank($a) <=> $rank($b);
+    });
+    return $dated[0] ?? NULL;
+  }
+
+  /**
    * The recovery rule for each D7 type no earlier rule took.
    *
    * Unmigrated-content audit (Michael's rulings, 2026-12-18): types the
    * converter had no rule for, by kind. A type lands in exactly one rule, in
    * this order: people (profiles), FAQ (one Accordion page), feed copies and
    * news-like types (posts), page-like types (pages), publications and
-   * documents (resources), then catalog records (pages plus a list, the
-   * courses rule made general) for the rest.
+   * media items (video, podcast or photo), event-like items (event), then
+   * publications and documents (resources), then catalog records (pages
+   * plus a list, the courses rule made general) for the rest.
    *
    * @param array $types
    *   Published D7 node counts by type.
@@ -216,8 +284,8 @@ class TypeMap extends ProcessPluginBase {
    *   Types an earlier rule already handles (mapped, left out, listed).
    *
    * @return array<string, string>
-   *   Type => rule ("people", "faq", "feed", "news", "page", "resource" or
-   *   "catalog"),
+   *   Type => rule ("people", "faq", "feed", "news", "page", "video",
+   *   "podcast", "photo", "event", "resource" or "catalog"),
    *   for the types a rule takes.
    */
   public static function recoveryRules(array $types, array $fields, array $taken = []): array {
@@ -258,6 +326,17 @@ class TypeMap extends ProcessPluginBase {
     // pages come too; the Yale-only and role-limited rules keep them closed.
     if (preg_match(self::PAGE_WORDS, $type) && !preg_match(self::NOT_PAGE, $type)) {
       return 'page';
+    }
+    // Media and event-like rulings (Michael, 2026-12-18,
+    // yalesites-org/d7-migration#44): video and podcast items are a page
+    // each, photo items a Gallery on the list that showed them, and dated
+    // event-like items Events. An event-like type with no date field (the
+    // date as free text) stays pages, as catalog records.
+    if (preg_match(self::MEDIA_WORDS, $type) && !preg_match(self::NOT_MEDIA, $type)) {
+      return self::mediaKind($type, $fields);
+    }
+    if (self::eventLike($type)) {
+      return self::eventDateField($fields) !== NULL ? 'event' : 'catalog';
     }
     // Publications ruling (Michael, 2026-12-18): publications, books,
     // bibliography entries and document-like types are Resources.
