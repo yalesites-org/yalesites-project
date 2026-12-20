@@ -20,8 +20,8 @@
 .ys-themes-section__summary,
 #drupal-off-canvas-wrapper .ys-themes-section__summary {
   display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
   margin-block-start: 0.25rem;
   font-size: 0.875rem;
   font-weight: 400;
@@ -89,6 +89,88 @@
   display: flex;
   flex-direction: column;
   gap: 1rem;
+}
+
+/* The grid or flex gap spaces the sections, so drop the margins Gin adds. */
+.ys-themes-sections > .fieldset__wrapper > details.ys-themes-section,
+.ys-themes-sections > .fieldset-wrapper > details.ys-themes-section {
+  margin-block: 0;
+}
+
+/*
+ * Core's side panel styles every details element as a dark band that is 40px
+ * wider than the panel (negative side margins), which scrolls the panel
+ * sideways. Reset it to the same bordered card as the full page, using Gin's
+ * variables so it follows the light or dark setting.
+ */
+#drupal-off-canvas-wrapper
+  .ys-themes-sections--panel
+  details.ys-themes-section {
+  margin: 0;
+  padding: 0;
+  color: var(--gin-color-text);
+  border: 1px solid var(--gin-border-color);
+  border-radius: var(--gin-border-m);
+  background: var(--gin-bg-layer);
+}
+
+#drupal-off-canvas-wrapper
+  .ys-themes-sections--panel
+  details.ys-themes-section
+  > summary {
+  position: relative;
+  display: block;
+  margin: 0;
+  padding: 1rem 1rem 1rem 2.5rem;
+  list-style: none;
+  color: inherit;
+  background: transparent;
+  font-size: 1rem;
+}
+
+#drupal-off-canvas-wrapper
+  .ys-themes-sections--panel
+  details.ys-themes-section
+  > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* A chevron, as on the full page: points right when closed, down when open. */
+#drupal-off-canvas-wrapper
+  .ys-themes-sections--panel
+  details.ys-themes-section
+  > summary::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 1.375rem;
+  inset-inline-start: 1.125rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-block-end: 2px solid currentcolor;
+  border-inline-end: 2px solid currentcolor;
+  transform: rotate(-45deg);
+}
+
+#drupal-off-canvas-wrapper
+  .ys-themes-sections--panel
+  details.ys-themes-section[open]
+  > summary::before {
+  transform: rotate(45deg);
+}
+
+#drupal-off-canvas-wrapper
+  .ys-themes-sections--panel
+  details.ys-themes-section
+  > summary:hover {
+  color: inherit;
+  background: transparent;
+}
+
+#drupal-off-canvas-wrapper
+  .ys-themes-sections--panel
+  details.ys-themes-section
+  > .details-wrapper {
+  padding: 0 1rem 1rem;
 }
 
 @media (min-width: 48rem) {

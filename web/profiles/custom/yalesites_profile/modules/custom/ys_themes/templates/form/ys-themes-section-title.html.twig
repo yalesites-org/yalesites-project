@@ -8,7 +8,8 @@
  *
  * Available variables:
  * - title: The section name.
- * - summary: One row per setting in the section, each with 'setting', 'name',
+ * - summary: One short line for the section, made of one entry per setting, each
+ *   with 'setting', 'name' (read by screen readers only),
  *   'value' (the chosen color name or palette name), 'swatches' (each with
  *   'slot', 'hex' and 'token_name') and 'follows_palette'.
  *
@@ -23,7 +24,7 @@
   <span class="ys-themes-section__summary">
     {% for row in summary %}
       <span class="ys-themes-section__summary-item" data-summary-setting="{{ row.setting }}">
-        <span class="ys-themes-section__summary-name">{{ row.name }}:</span>
+        <span class="ys-themes-section__summary-name visually-hidden">{{ row.name }}:</span>
         <span class="colors" aria-hidden="true" data-summary-swatches>
           {% for swatch in row.swatches %}
             <span class="{{ row.follows_palette ? 'color component-color' : 'color' }}" data-slot="{{ swatch.slot }}" style="background: {{ swatch.hex }};"></span>
