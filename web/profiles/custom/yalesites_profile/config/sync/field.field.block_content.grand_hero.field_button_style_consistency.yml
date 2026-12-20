@@ -1,0 +1,21 @@
+uuid: 5f2c8a91-7d34-4b6e-a0c3-91e8d2b47f65
+langcode: en
+status: true
+dependencies:
+  config:
+    - block_content.type.grand_hero
+    - field.storage.block_content.field_button_style_consistency
+  module:
+    - ys_themes
+id: block_content.grand_hero.field_button_style_consistency
+field_name: field_button_style_consistency
+entity_type: block_content
+bundle: grand_hero
+label: 'Button Style'
+description: 'Only used when Calls to Action Style is Buttons. Sets the look of the first and second button.'
+required: true
+translatable: false
+default_value: {  }
+default_value_callback: ys_themes_default_value_function
+settings: {  }
+field_type: list_string

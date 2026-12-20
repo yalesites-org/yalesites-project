@@ -488,6 +488,22 @@ function ys_themes_deploy_10310(&$sandbox) {
 }
 
 /**
+ * Sets the new Button Style dial to Filled, Outline on existing Grand Heroes.
+ *
+ * The field is required, so an existing Grand Hero with no value cannot be
+ * re-saved until an editor picks one. Filled, Outline is the look the first
+ * and second button have always had, and it only applies when an editor picks
+ * Buttons (YaleSites-Internal#2614).
+ */
+function ys_themes_deploy_10311(&$sandbox) {
+  $updated = _ys_themes_backfill_dials($sandbox, [
+    'grand_hero' => ['field_button_style_consistency', 'filled_outline'],
+  ]);
+
+  return t('Set Button Style to Filled, Outline on @count Grand Hero block(s).', ['@count' => $updated]);
+}
+
+/**
  * Writes a block revision's original "last updated" time back after a save.
  *
  * @param \Drupal\block_content\BlockContentInterface $block

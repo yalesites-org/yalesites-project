@@ -12,7 +12,7 @@ field_name: field_style_cta_type
 entity_type: block_content
 bundle: grand_hero
 label: 'Calls to Action Style'
-description: 'Links shows the calls to action as text links. Buttons shows the first as a filled button and the second as an outline button.'
+description: 'Links shows the calls to action as text links. Buttons shows them as buttons; pick their look with Button Style.'
 required: true
 translatable: false
 default_value: {  }

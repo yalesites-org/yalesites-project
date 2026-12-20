@@ -52,6 +52,18 @@ class GrandHeroCtaTypeBackfillTest extends YsKernelTestBase {
       ],
     ])->save();
 
+    FieldStorageConfig::create([
+      'field_name' => 'field_button_style_consistency',
+      'entity_type' => 'block_content',
+      'type' => 'list_string',
+      'settings' => [
+        'allowed_values' => [
+          'filled_outline' => 'Filled, Outline',
+          'both_outline' => 'Both Outline',
+        ],
+      ],
+    ])->save();
+
     foreach (['grand_hero', 'callout'] as $bundle) {
       BlockContentType::create(['id' => $bundle, 'label' => $bundle])->save();
       FieldConfig::create([
@@ -59,6 +71,12 @@ class GrandHeroCtaTypeBackfillTest extends YsKernelTestBase {
         'entity_type' => 'block_content',
         'bundle' => $bundle,
         'label' => 'Calls to Action Style',
+      ])->save();
+      FieldConfig::create([
+        'field_name' => 'field_button_style_consistency',
+        'entity_type' => 'block_content',
+        'bundle' => $bundle,
+        'label' => 'Button Style',
       ])->save();
     }
 
@@ -82,6 +100,24 @@ class GrandHeroCtaTypeBackfillTest extends YsKernelTestBase {
     $this->assertSame('buttons', $this->reload($buttons)->get('field_style_cta_type')->value);
     $this->assertTrue($this->reload($other)->get('field_style_cta_type')->isEmpty());
     $this->assertSame(1, $sandbox['updated']);
+  }
+
+  /**
+   * Button Style is backfilled to Filled, Outline on empty Grand Heroes only.
+   */
+  public function testBackfillsButtonStyle(): void {
+    $empty = $this->createBlock('grand_hero');
+    $chosen = $this->createBlock('grand_hero');
+    $chosen_block = $this->reload($chosen);
+    $chosen_block->set('field_button_style_consistency', 'both_outline')->save();
+
+    $sandbox = [];
+    do {
+      ys_themes_deploy_10311($sandbox);
+    } while ($sandbox['#finished'] < 1);
+
+    $this->assertSame('filled_outline', $this->reload($empty)->get('field_button_style_consistency')->value);
+    $this->assertSame('both_outline', $this->reload($chosen)->get('field_button_style_consistency')->value);
   }
 
   /**
