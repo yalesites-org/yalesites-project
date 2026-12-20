@@ -133,7 +133,7 @@ class ResourceCsvImportForm extends FormBase {
     $form['export_notice'] = [
       '#type' => 'html_tag',
       '#tag' => 'p',
-      '#value' => $this->t('A file from Export to CSV on Manage Resources can be uploaded as it is. The apostrophe the export adds in front of a value that starts with -, +, @ or = is removed, so Skip duplicates still recognises those titles.'),
+      '#value' => $this->t('A file from Export to CSV on Manage Resources can be uploaded as it is. The apostrophe the export adds in front of a value that starts with -, +, @ or = is removed, so Skip duplicates still recognizes those titles.'),
     ];
 
     // The export-only columns are listed too, so an editor uploading an export
@@ -185,6 +185,10 @@ class ResourceCsvImportForm extends FormBase {
       '#button_type' => 'primary',
     ];
 
+    // The batch returns the editor to this form, where the import summary is
+    // shown; this announces it to screen readers.
+    $form['#attached']['library'][] = 'ys_migrate/import_summary';
+
     return $form;
   }
 
@@ -224,7 +228,7 @@ class ResourceCsvImportForm extends FormBase {
     $unknown = $this->csvValidator->getUnknownResourceColumns($validation_result['headers']);
     if (!empty($unknown)) {
       $this->messenger->addWarning($this->t(
-        'These columns are not recognised and will be ignored: @columns',
+        'These columns are not recognized and will be ignored: @columns',
         ['@columns' => implode(', ', $unknown)]
       ));
     }
@@ -270,6 +274,7 @@ class ResourceCsvImportForm extends FormBase {
         'import_service_id' => 'ys_migrate.resource_import',
         'skip_duplicates' => $skip_duplicates,
         'entity_label' => 'resource',
+        'entity_label_plural' => 'resources',
       ],
       $data,
       $fid,

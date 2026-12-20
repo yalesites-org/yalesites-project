@@ -2,6 +2,8 @@
 
 namespace Drupal\ys_migrate\Batch;
 
+use Drupal\Core\Render\Markup;
+use Drupal\Core\StringTranslation\PluralTranslatableMarkup;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\ys_migrate\Service\CsvImportServiceInterface;
 
@@ -32,10 +34,10 @@ class CsvImportBatch {
    * @param array $options
    *   Batch options: 'import_service_id' (service id of a service
    *   implementing \Drupal\ys_migrate\Service\CsvImportServiceInterface),
-   *   'skip_duplicates' (whether to skip duplicates), 'entity_label'
-   *   (singular noun for the imported entity, e.g. 'profile' or 'post'), and
-   *   optionally 'import_options' (passed on to processImport(), e.g.
-   *   ['publish' => TRUE] for posts).
+   *   'skip_duplicates' (whether to skip duplicates), 'entity_label' and
+   *   'entity_label_plural' (the imported item's noun, e.g. 'post' and
+   *   'posts', for the summary), and optionally 'import_options' (passed on
+   *   to processImport(), e.g. ['publish' => TRUE] for posts).
    * @param array $rows
    *   The full set of already-parsed CSV rows.
    * @param int $file_id
@@ -49,7 +51,9 @@ class CsvImportBatch {
   public static function build(array $options, array $rows, $file_id, $title) {
     $operations = [];
 
-    foreach (array_chunk($rows, self::CHUNK_SIZE) as $chunk) {
+    // A file with headers but no rows still runs one empty chunk, so the
+    // editor gets a summary rather than no message at all.
+    foreach (array_chunk($rows, self::CHUNK_SIZE) ?: [[]] as $chunk) {
       $operations[] = [[static::class, 'processChunk'], [$options, $chunk]];
     }
 
@@ -68,15 +72,14 @@ class CsvImportBatch {
   /**
    * Batch operation: imports one chunk and folds its results into $context.
    *
-   * Each chunk's 'errors', 'needs_media', 'needs_images' and 'needs_body' are
-   * appended as their own sub-array rather than merged into a single running
-   * list, so this stays O(1) per chunk regardless of how many rows have
-   * failed or need follow-up so far; finished() flattens the sub-arrays once,
-   * at the end.
+   * Each chunk's 'errors', 'duplicates', 'needs_media', 'needs_images' and
+   * 'needs_body' are appended as their own sub-array rather than merged into
+   * a single running list, so this stays O(1) per chunk regardless of how
+   * many rows have failed or need follow-up so far; finished() flattens the
+   * sub-arrays once, at the end.
    *
    * @param array $options
-   *   The 'import_service_id', 'skip_duplicates', 'entity_label' and
-   *   'import_options' options described in build().
+   *   The options described in build().
    * @param array $chunk
    *   The rows in this chunk.
    * @param array $context
@@ -86,9 +89,11 @@ class CsvImportBatch {
     if (!isset($context['results']['created'])) {
       $context['results'] = [
         'entity_label' => $options['entity_label'],
+        'entity_label_plural' => $options['entity_label_plural'],
         'created' => 0,
-        'skipped' => 0,
+        'published' => 0,
         'errors' => [],
+        'duplicates' => [],
         'needs_media' => [],
         'needs_images' => [],
         'needs_body' => [],
@@ -111,8 +116,12 @@ class CsvImportBatch {
     $chunk_result = $import_service->processImport($chunk, $options['skip_duplicates'], $options['import_options'] ?? []);
 
     $context['results']['created'] += $chunk_result['created'];
-    $context['results']['skipped'] += $chunk_result['skipped'];
+    $context['results']['published'] += $chunk_result['published'];
     $context['results']['errors'][] = $chunk_result['errors'];
+
+    if (!empty($chunk_result['duplicates'])) {
+      $context['results']['duplicates'][] = $chunk_result['duplicates'];
+    }
 
     if (!empty($chunk_result['needs_media'])) {
       $context['results']['needs_media'][] = $chunk_result['needs_media'];
@@ -149,9 +158,9 @@ class CsvImportBatch {
    *   Whether the batch completed without a fatal error.
    * @param array $results
    *   The accumulated $context['results'] from the last operation that ran,
-   *   with 'errors', 'needs_media', 'needs_images' and 'needs_body' still
-   *   shaped as one sub-array per chunk. Empty if the batch failed before its
-   *   first chunk completed.
+   *   with 'errors', 'duplicates', 'needs_media', 'needs_images' and
+   *   'needs_body' still shaped as one sub-array per chunk. Empty if the batch
+   *   failed before its first chunk completed.
    * @param array $operations
    *   The operations that were queued but never reached, if the batch
    *   stopped early.
@@ -166,6 +175,7 @@ class CsvImportBatch {
       // whole file, creating duplicates of rows that did succeed.
       if (isset($results['created'])) {
         $results['errors'] = static::flatten($results['errors'] ?? []);
+        $results['duplicates'] = static::flatten($results['duplicates'] ?? []);
         $results['needs_media'] = static::flatten($results['needs_media'] ?? []);
         $results['needs_images'] = static::flatten($results['needs_images'] ?? []);
         $results['needs_body'] = static::flatten($results['needs_body'] ?? []);
@@ -190,6 +200,7 @@ class CsvImportBatch {
     }
 
     $results['errors'] = static::flatten($results['errors'] ?? []);
+    $results['duplicates'] = static::flatten($results['duplicates'] ?? []);
     $results['needs_media'] = static::flatten($results['needs_media'] ?? []);
     $results['needs_images'] = static::flatten($results['needs_images'] ?? []);
     $results['needs_body'] = static::flatten($results['needs_body'] ?? []);
@@ -219,33 +230,17 @@ class CsvImportBatch {
    * unit tested without a messenger service.
    *
    * @param array $results
-   *   The accumulated results: 'entity_label', 'created', 'skipped', and
-   *   already-flat 'errors', 'needs_media', 'needs_images' and 'needs_body'
-   *   lists.
+   *   The accumulated results: 'entity_label', 'entity_label_plural',
+   *   'created', 'published', and already-flat 'errors', 'duplicates',
+   *   'needs_media', 'needs_images' and 'needs_body' lists.
    *
    * @return array
-   *   A list of [messenger method name, message] pairs.
+   *   A list of [messenger method name, message] pairs, starting with the
+   *   summary from buildSummary().
    */
   public static function buildMessages(array $results) {
     $label = $results['entity_label'] ?? 'item';
-    $messages = [];
-
-    if (!empty($results['created'])) {
-      $messages[] = [
-        'addStatus',
-        new TranslatableMarkup('Created @count @label(s).', ['@count' => $results['created'], '@label' => $label]),
-      ];
-    }
-
-    if (!empty($results['skipped'])) {
-      $messages[] = [
-        'addWarning',
-        new TranslatableMarkup(
-          'Skipped @count duplicate @label(s).',
-          ['@count' => $results['skipped'], '@label' => $label]
-        ),
-      ];
-    }
+    $messages = [static::buildSummary($results)];
 
     if (!empty($results['needs_media'])) {
       $messages[] = [
@@ -291,6 +286,70 @@ class CsvImportBatch {
     }
 
     return $messages;
+  }
+
+  /**
+   * Builds the summary line that opens the import results.
+   *
+   * One line says how many items were created and whether they are drafts or
+   * published, which rows were duplicates and how many failed, so an editor
+   * need not open each item to find out. It is a warning when any row
+   * failed; each failure is still listed as its own error after it.
+   *
+   * The data attribute is what import-summary.js reads to announce the line
+   * to screen readers, since a message already on the page when it loads is
+   * not announced.
+   *
+   * @param array $results
+   *   The accumulated results, as for buildMessages().
+   *
+   * @return array
+   *   A [messenger method name, message] pair.
+   */
+  public static function buildSummary(array $results) {
+    $created = $results['created'] ?? 0;
+    $published = $results['published'] ?? 0;
+    $drafts = $created - $published;
+    $duplicates = $results['duplicates'] ?? [];
+    $failed = count($results['errors'] ?? []);
+    $labels = [
+      '@singular' => $results['entity_label'] ?? 'item',
+      '@plural' => $results['entity_label_plural'] ?? 'items',
+    ];
+
+    $sentences = [];
+
+    // An import publishes all of its items or none, so in practice only one
+    // of these two is said; both are kept so a mixed result is still true.
+    if ($drafts) {
+      $sentences[] = new PluralTranslatableMarkup($drafts, 'Created 1 draft @singular.', 'Created @count draft @plural.', $labels);
+    }
+    if ($published) {
+      $sentences[] = new PluralTranslatableMarkup($published, 'Created 1 @singular and published it.', 'Created @count @plural and published them.', $labels);
+    }
+    if (!$created) {
+      $sentences[] = new TranslatableMarkup('No new @plural.', $labels);
+    }
+    // Named, so the editor can see which rows were already on the site
+    // without comparing the file against it.
+    if ($duplicates) {
+      $sentences[] = new PluralTranslatableMarkup(
+        count($duplicates),
+        '1 row was a duplicate and was skipped: @titles.',
+        '@count rows were duplicates and were skipped: @titles.',
+        ['@titles' => implode(', ', $duplicates)]
+      );
+    }
+    if ($failed) {
+      $sentences[] = new PluralTranslatableMarkup($failed, '1 row failed.', '@count rows failed.');
+    }
+
+    // Each sentence is already-escaped translated markup, its duplicate titles
+    // included, so joining them keeps the result safe to print as-is.
+    return [
+      $failed ? 'addWarning' : 'addStatus',
+      Markup::create('<span data-ys-migrate-import-summary>' . implode(' ', $sentences) . '</span>'),
+    ];
   }
 
 }

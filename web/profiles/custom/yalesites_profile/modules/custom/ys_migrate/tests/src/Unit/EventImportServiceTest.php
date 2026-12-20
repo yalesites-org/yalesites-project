@@ -166,9 +166,15 @@ class EventImportServiceTest extends UnitTestCase {
 
   /**
    * Captures the values the next node create() receives.
+   *
+   * The node says it is published when it was created in the published
+   * state, as content moderation makes it on save.
    */
   protected function captureNodeValues(?array &$captured): void {
     $node = $this->createMock(NodeInterface::class);
+    $node->method('isPublished')->willReturnCallback(function () use (&$captured) {
+      return ($captured['moderation_state'] ?? NULL) === 'published';
+    });
     $this->storages['node']->method('create')
       ->willReturnCallback(function ($values) use (&$captured, $node) {
         $captured = $values;
@@ -1051,7 +1057,7 @@ class EventImportServiceTest extends UnitTestCase {
     ], FALSE);
 
     $this->assertSame(2, $result['created']);
-    $this->assertSame(0, $result['skipped']);
+    $this->assertSame([], $result['duplicates']);
     $this->assertSame([], $result['errors']);
     $this->assertSame(['Had Image'], $result['needs_images']);
   }
@@ -1073,6 +1079,7 @@ class EventImportServiceTest extends UnitTestCase {
     ], FALSE, ['publish' => TRUE]);
 
     $this->assertSame(1, $result['created']);
+    $this->assertSame(1, $result['published']);
     $this->assertSame('published', $captured['moderation_state']);
     $this->assertArrayNotHasKey('status', $captured);
   }
@@ -1087,12 +1094,13 @@ class EventImportServiceTest extends UnitTestCase {
     $this->captureNodeValues($captured);
     $this->storages['node']->method('getQuery')->willReturn($this->mockQuery([]));
 
-    $this->eventImport->processImport([
+    $result = $this->eventImport->processImport([
       ['title' => 'Not Yet', 'start' => '2026-03-04 14:00'],
     ], FALSE, ['publish' => TRUE]);
 
     $this->assertFalse($this->eventImport->canPublish());
     $this->assertSame('draft', $captured['moderation_state']);
+    $this->assertSame(0, $result['published']);
   }
 
   /**
@@ -1118,7 +1126,7 @@ class EventImportServiceTest extends UnitTestCase {
     ], TRUE);
 
     $this->assertSame(0, $result['created']);
-    $this->assertSame(1, $result['skipped']);
+    $this->assertSame(['Already Here'], $result['duplicates']);
     $this->assertSame([], $result['errors']);
   }
 

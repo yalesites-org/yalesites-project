@@ -182,6 +182,10 @@ class ProfileCsvImportForm extends FormBase {
       '#button_type' => 'primary',
     ];
 
+    // The batch returns the editor to this form, where the import summary is
+    // shown; this announces it to screen readers.
+    $form['#attached']['library'][] = 'ys_migrate/import_summary';
+
     return $form;
   }
 
@@ -258,6 +262,7 @@ class ProfileCsvImportForm extends FormBase {
         'import_service_id' => 'ys_migrate.profile_import',
         'skip_duplicates' => $skip_duplicates,
         'entity_label' => 'profile',
+        'entity_label_plural' => 'profiles',
       ],
       $data,
       $fid,
