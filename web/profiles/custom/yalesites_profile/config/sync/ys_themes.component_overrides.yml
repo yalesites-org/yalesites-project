@@ -167,6 +167,18 @@ grand_hero:
       loop: 'Loop continuously'
       once: 'Play once and stop'
     default: loop
+  field_style_cta_type:
+    values:
+      links: Links
+      buttons: Buttons
+    default: links
+  field_button_style_consistency:
+    values:
+      both_filled: 'Both Filled'
+      both_outline: 'Both Outline'
+      filled_outline: 'Filled, Outline'
+      outline_filled: 'Outline, Filled'
+    default: filled_outline
 divider:
   field_style_position:
     values:
