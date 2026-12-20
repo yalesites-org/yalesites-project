@@ -472,6 +472,22 @@ function ys_themes_deploy_10309(&$sandbox) {
 }
 
 /**
+ * Sets the new Calls to Action Style dial to Links on existing Grand Heroes.
+ *
+ * The field is required, so an existing Grand Hero with no value cannot be
+ * re-saved until an editor picks one. Links is how every Grand Hero has always
+ * rendered its calls to action, so no block changes how it looks
+ * (YaleSites-Internal#2614).
+ */
+function ys_themes_deploy_10310(&$sandbox) {
+  $updated = _ys_themes_backfill_dials($sandbox, [
+    'grand_hero' => ['field_style_cta_type', 'links'],
+  ]);
+
+  return t('Set Calls to Action Style to Links on @count Grand Hero block(s).', ['@count' => $updated]);
+}
+
+/**
  * Writes a block revision's original "last updated" time back after a save.
  *
  * @param \Drupal\block_content\BlockContentInterface $block

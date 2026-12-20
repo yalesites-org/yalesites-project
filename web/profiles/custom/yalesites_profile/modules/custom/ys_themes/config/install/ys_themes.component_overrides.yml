@@ -167,6 +167,11 @@ grand_hero:
       loop: 'Loop continuously'
       once: 'Play once and stop'
     default: loop
+  field_style_cta_type:
+    values:
+      links: Links
+      buttons: Buttons
+    default: links
 divider:
   field_style_position:
     values:

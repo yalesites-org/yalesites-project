@@ -14,6 +14,7 @@ dependencies:
     - field.field.block_content.grand_hero.field_padding_options
     - field.field.block_content.grand_hero.field_replace_heading_with_image
     - field.field.block_content.grand_hero.field_style_color
+    - field.field.block_content.grand_hero.field_style_cta_type
     - field.field.block_content.grand_hero.field_style_position
     - field.field.block_content.grand_hero.field_style_variation
     - field.field.block_content.grand_hero.field_style_video_playback
@@ -100,6 +101,13 @@ content:
     settings: {  }
     third_party_settings: {  }
     weight: 3
+    region: content
+  field_style_cta_type:
+    type: list_key
+    label: hidden
+    settings: {  }
+    third_party_settings: {  }
+    weight: 13
     region: content
   field_style_position:
     type: list_key

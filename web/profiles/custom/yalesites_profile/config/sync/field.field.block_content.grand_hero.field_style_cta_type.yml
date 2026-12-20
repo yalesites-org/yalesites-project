@@ -1,0 +1,21 @@
+uuid: b3e90f16-8a24-4d7c-a5e1-47c2d9f06b18
+langcode: en
+status: true
+dependencies:
+  config:
+    - block_content.type.grand_hero
+    - field.storage.block_content.field_style_cta_type
+  module:
+    - options
+id: block_content.grand_hero.field_style_cta_type
+field_name: field_style_cta_type
+entity_type: block_content
+bundle: grand_hero
+label: 'Calls to Action Style'
+description: 'Links shows the calls to action as text links. Buttons shows the first as a filled button and the second as an outline button.'
+required: true
+translatable: false
+default_value: {  }
+default_value_callback: ys_themes_default_value_function
+settings: {  }
+field_type: list_string
