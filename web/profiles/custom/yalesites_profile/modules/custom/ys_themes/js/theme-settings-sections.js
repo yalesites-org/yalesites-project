@@ -22,7 +22,9 @@
             }
 
             // Show the chosen option's swatches and name in the summary.
-            const swatches = item.querySelector('[data-summary-swatches]');
+            const swatches = section.querySelector(
+              `[data-summary-swatches-for="${input.name}"]`,
+            );
             const chosenSwatches = label.querySelector('.colors');
             if (swatches) {
               swatches.innerHTML = chosenSwatches

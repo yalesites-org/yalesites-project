@@ -8,8 +8,9 @@
  *
  * Available variables:
  * - title: The section name.
- * - summary: One short line for the section, made of one entry per setting, each
- *   with 'setting', 'name' (read by screen readers only),
+ * - summary: One entry per setting. The color names read as one short line
+ *   under the title and the swatches sit together at the right, as in the
+ *   handoff mockup. Each has 'setting', 'name' (read by screen readers only),
  *   'value' (the chosen color name or palette name), 'swatches' (each with
  *   'slot', 'hex' and 'token_name') and 'follows_palette'.
  *
@@ -19,19 +20,29 @@
  * @ingroup themeable
  */
 #}
-<span class="ys-themes-section__title">{{ title }}</span>
-{% if summary %}
-  <span class="ys-themes-section__summary">
-    {% for row in summary %}
-      <span class="ys-themes-section__summary-item" data-summary-setting="{{ row.setting }}">
-        <span class="ys-themes-section__summary-name visually-hidden">{{ row.name }}:</span>
-        <span class="colors" aria-hidden="true" data-summary-swatches>
+<span class="ys-themes-section__heading">
+  <span class="ys-themes-section__text">
+    <span class="ys-themes-section__title">{{ title }}</span>
+    {% if summary %}
+      <span class="ys-themes-section__summary">
+        {% for row in summary %}
+          <span class="ys-themes-section__summary-item" data-summary-setting="{{ row.setting }}">
+            <span class="ys-themes-section__summary-name visually-hidden">{{ row.name }}:</span>
+            <span class="ys-themes-section__summary-value" data-summary-value>{{ row.value }}</span>{% if not loop.last %}<span aria-hidden="true">, </span>{% endif %}
+          </span>
+        {% endfor %}
+      </span>
+    {% endif %}
+  </span>
+  {% if summary %}
+    <span class="ys-themes-section__swatches" aria-hidden="true">
+      {% for row in summary %}
+        <span class="colors" data-summary-swatches data-summary-swatches-for="{{ row.setting }}">
           {% for swatch in row.swatches %}
             <span class="{{ row.follows_palette ? 'color component-color' : 'color' }}" data-slot="{{ swatch.slot }}" style="background: {{ swatch.hex }};"></span>
           {% endfor %}
         </span>
-        <span class="ys-themes-section__summary-value" data-summary-value>{{ row.value }}</span>
-      </span>
-    {% endfor %}
-  </span>
-{% endif %}
+      {% endfor %}
+    </span>
+  {% endif %}
+</span>

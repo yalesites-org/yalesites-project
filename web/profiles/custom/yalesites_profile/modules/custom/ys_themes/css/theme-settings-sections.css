@@ -11,6 +11,25 @@
  * - .ys-themes-sections--page: the full admin page, two columns that become
  *   one on narrow screens.
  */
+
+/*
+ * Closed-section header, as in the handoff mockup: the title and one short line
+ * of color names on the left, the current swatches and the arrow on the right.
+ */
+.ys-themes-section__heading,
+#drupal-off-canvas-wrapper .ys-themes-section__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.ys-themes-section__text,
+#drupal-off-canvas-wrapper .ys-themes-section__text {
+  display: block;
+  min-width: 0;
+}
+
 .ys-themes-section__title,
 #drupal-off-canvas-wrapper .ys-themes-section__title {
   display: block;
@@ -19,57 +38,58 @@
 
 .ys-themes-section__summary,
 #drupal-off-canvas-wrapper .ys-themes-section__summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.75rem;
-  margin-block-start: 0.25rem;
+  display: block;
+  margin-block-start: 0.125rem;
   font-size: 0.875rem;
   font-weight: 400;
+  overflow-wrap: anywhere;
 }
 
 .ys-themes-section__summary-item,
 #drupal-off-canvas-wrapper .ys-themes-section__summary-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  overflow-wrap: anywhere;
+  display: inline;
 }
 
-.ys-themes-section__summary .colors,
-#drupal-off-canvas-wrapper .ys-themes-section__summary .colors {
+.ys-themes-section__swatches,
+#drupal-off-canvas-wrapper .ys-themes-section__swatches {
   display: inline-flex;
-  gap: 2px;
+  flex: none;
+  gap: 0.5rem;
 }
 
-.ys-themes-section__summary .color,
-#drupal-off-canvas-wrapper .ys-themes-section__summary .color {
-  display: inline-block;
-  width: 1rem;
-  height: 1rem;
-  border: 1px solid currentcolor;
-  border-radius: 2px;
-}
-
-/* Smaller than the option swatches, which levers.css sizes by id. */
-#drupal-off-canvas
-  .ys-themes--global-settings
-  .ys-themes-section__summary
-  .colors {
+.ys-themes-section__swatches .colors,
+#drupal-off-canvas-wrapper .ys-themes-section__swatches .colors {
   display: inline-flex;
   margin: 0;
-  gap: 2px;
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
 }
 
+/* Square swatches. A palette is a strip of several, so each is narrower. */
+.ys-themes-section__swatches .color,
+#drupal-off-canvas-wrapper .ys-themes-section__swatches .color,
 #drupal-off-canvas
   .ys-themes--global-settings
-  .ys-themes-section__summary
+  .ys-themes-section__swatches
   .colors
   > span {
   display: inline-block;
-  width: 1rem;
-  height: 1rem;
+  width: 1.5rem;
+  height: 1.5rem;
   margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.ys-themes-section__swatches .colors:has(.color:nth-child(2)) .color,
+#drupal-off-canvas
+  .ys-themes--global-settings
+  .ys-themes-section__swatches
+  .colors:has(.color:nth-child(2))
+  > span {
+  width: 0.75rem;
 }
 
 .ys-themes-sections--page > .fieldset__wrapper,
@@ -88,7 +108,14 @@
 #drupal-off-canvas-wrapper .ys-themes-sections--panel > .fieldset-wrapper {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 0;
+}
+
+/* In the panel the rows run edge to edge, so drop the fieldset's own box. */
+#drupal-off-canvas-wrapper fieldset.ys-themes-sections--panel {
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 /* The grid or flex gap spaces the sections, so drop the margins Gin adds. */
@@ -100,8 +127,8 @@
 /*
  * Core's side panel styles every details element as a dark band that is 40px
  * wider than the panel (negative side margins), which scrolls the panel
- * sideways. Reset it to the same bordered card as the full page, using Gin's
- * variables so it follows the light or dark setting.
+ * sideways. Reset it to a flat row with a divider, as in the handoff mockup,
+ * using Gin's variables so it follows the light or dark setting.
  */
 #drupal-off-canvas-wrapper
   .ys-themes-sections--panel
@@ -109,9 +136,10 @@
   margin: 0;
   padding: 0;
   color: var(--gin-color-text);
-  border: 1px solid var(--gin-border-color);
-  border-radius: var(--gin-border-m);
-  background: var(--gin-bg-layer);
+  border: 0;
+  border-block-end: 1px solid var(--gin-border-color);
+  border-radius: 0;
+  background: transparent;
 }
 
 #drupal-off-canvas-wrapper
@@ -121,7 +149,7 @@
   position: relative;
   display: block;
   margin: 0;
-  padding: 1rem 1rem 1rem 2.5rem;
+  padding: 1rem 2.75rem 1rem 1rem;
   list-style: none;
   color: inherit;
   background: transparent;
@@ -135,27 +163,27 @@
   display: none;
 }
 
-/* A chevron, as on the full page: points right when closed, down when open. */
+/* A chevron at the right: points down when closed, up when open. */
 #drupal-off-canvas-wrapper
   .ys-themes-sections--panel
   details.ys-themes-section
   > summary::before {
   content: '';
   position: absolute;
-  inset-block-start: 1.375rem;
-  inset-inline-start: 1.125rem;
+  inset-block-start: calc(50% - 0.375rem);
+  inset-inline-end: 1.125rem;
   width: 0.5rem;
   height: 0.5rem;
   border-block-end: 2px solid currentcolor;
   border-inline-end: 2px solid currentcolor;
-  transform: rotate(-45deg);
+  transform: rotate(45deg);
 }
 
 #drupal-off-canvas-wrapper
   .ys-themes-sections--panel
   details.ys-themes-section[open]
   > summary::before {
-  transform: rotate(45deg);
+  transform: rotate(-135deg);
 }
 
 #drupal-off-canvas-wrapper
