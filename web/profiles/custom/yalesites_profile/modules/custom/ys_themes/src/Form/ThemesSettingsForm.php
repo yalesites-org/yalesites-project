@@ -39,6 +39,35 @@ class ThemesSettingsForm extends ConfigFormBase {
   protected $colorTokenResolver;
 
   /**
+   * The form's sections, in display order, with the settings each one holds.
+   *
+   * Every setting in ThemeSettingsManager::THEME_SETTINGS belongs to exactly
+   * one section.
+   */
+  const SECTIONS = [
+    'palette' => [
+      'title' => 'Color palette',
+      'settings' => ['global_theme'],
+    ],
+    'header' => [
+      'title' => 'Header',
+      'settings' => ['header_theme', 'header_accent'],
+    ],
+    'buttons' => [
+      'title' => 'Buttons',
+      'settings' => ['button_theme'],
+    ],
+    'navigation' => [
+      'title' => 'Content collection navigation',
+      'settings' => ['book_navigation'],
+    ],
+    'footer' => [
+      'title' => 'Footer',
+      'settings' => ['footer_theme', 'footer_accent'],
+    ],
+  ];
+
+  /**
    * Settings configuration form.
    *
    * @param array $form
@@ -64,30 +93,54 @@ class ThemesSettingsForm extends ConfigFormBase {
       ],
     ];
 
-    foreach ($allSettings as $settingName => $settingDetail) {
-      $options = [];
-      foreach ($settingDetail['values'] as $key => $value) {
-        $options[$key] = $value['label'];
-      }
-      $form['global_settings'][$settingName] = [
-        '#type' => 'radios',
-        '#title' => $this->t(
-          '@setting_name',
-          ['@setting_name' => $settingDetail['name']]
-        ),
-        '#options' => $options,
-        '#default_value' => $this->themeSettingsManager->getSetting($settingName) ?: $settingDetail['default'],
+    $isPanel = $this->isOffCanvas();
+    $form['global_settings']['#attributes']['class'][] = 'ys-themes-sections';
+    $form['global_settings']['#attributes']['class'][] = $isPanel ? 'ys-themes-sections--panel' : 'ys-themes-sections--page';
+
+    foreach (self::SECTIONS as $sectionKey => $section) {
+      $sectionSettings = array_intersect($section['settings'], array_keys($allSettings));
+      $form['global_settings'][$sectionKey] = [
+        '#type' => 'details',
+        // The side panel starts closed and the full page starts open.
+        '#open' => !$isPanel,
+        '#title' => [
+          '#theme' => 'ys_themes_section_title',
+          '#title' => $this->t('@section_title', ['@section_title' => $section['title']]),
+          '#summary' => $this->buildSectionSummary($sectionSettings, $allSettings),
+        ],
         '#attributes' => [
-          'class' => [
-            'ys-themes--setting',
-          ],
-          'data-prop-type' => $settingDetail['prop_type'],
-          'data-selector' => $settingDetail['selector'],
+          'class' => ['ys-themes-section'],
+          'data-section' => $sectionKey,
         ],
       ];
+
+      foreach ($sectionSettings as $settingName) {
+        $settingDetail = $allSettings[$settingName];
+        $options = [];
+        foreach ($settingDetail['values'] as $key => $value) {
+          $options[$key] = $value['label'];
+        }
+        $form['global_settings'][$sectionKey][$settingName] = [
+          '#type' => 'radios',
+          '#title' => $this->t(
+            '@setting_name',
+            ['@setting_name' => $settingDetail['name']]
+          ),
+          '#options' => $options,
+          '#default_value' => $this->themeSettingsManager->getSetting($settingName) ?: $settingDetail['default'],
+          '#attributes' => [
+            'class' => [
+              'ys-themes--setting',
+            ],
+            'data-prop-type' => $settingDetail['prop_type'],
+            'data-selector' => $settingDetail['selector'],
+          ],
+        ];
+      }
     }
 
     $form['#attached']['library'][] = 'ys_themes/levers';
+    $form['#attached']['library'][] = 'ys_themes/theme_settings_sections';
     // Every palette's colors, so selecting one can re-tint the swatches of the
     // settings that follow it without a round trip.
     $form['#attached']['drupalSettings']['ysThemes']['paletteColors'] = $this->colorTokenResolver->getSlotHexMap();
@@ -97,6 +150,51 @@ class ThemesSettingsForm extends ConfigFormBase {
     $form['#cache']['tags'][] = 'config:ys_themes.theme_settings';
 
     return $form;
+  }
+
+  /**
+   * Whether the form is being shown in the side panel (off-canvas dialog).
+   *
+   * @return bool
+   *   TRUE in the side panel, FALSE on the full admin page.
+   */
+  protected function isOffCanvas(): bool {
+    $format = (string) $this->getRequest()->query->get('_wrapper_format', '');
+    return str_starts_with($format, 'drupal_dialog.off_canvas');
+  }
+
+  /**
+   * Builds the always-visible summary of a section's current colors.
+   *
+   * @param string[] $settingNames
+   *   The settings in the section.
+   * @param array $allSettings
+   *   The theme settings, as returned by ThemeSettingsManager::getOptions().
+   *
+   * @return array
+   *   One row per setting: its name, the selected option's label, and the
+   *   option's swatches (each with 'slot', 'hex' and 'token_name').
+   */
+  protected function buildSectionSummary(array $settingNames, array $allSettings): array {
+    $rows = [];
+    foreach ($settingNames as $settingName) {
+      $detail = $allSettings[$settingName];
+      $value = $this->themeSettingsManager->getSetting($settingName) ?: $detail['default'];
+      $swatches = $this->colorTokenResolver->buildThemeSettingSwatches($settingName, $value);
+      // A palette is named by its label; the other settings are a bare
+      // ordinal ("One"), so they are named by their color(s).
+      $names = array_filter(array_column($swatches, 'token_name'));
+      $rows[] = [
+        'setting' => $settingName,
+        'name' => $detail['name'],
+        'value' => ($settingName === 'global_theme' || !$names)
+          ? ($detail['values'][$value]['label'] ?? $value)
+          : implode(', ', $names),
+        'swatches' => $swatches,
+        'follows_palette' => $settingName !== 'global_theme',
+      ];
+    }
+    return $rows;
   }
 
   /**
