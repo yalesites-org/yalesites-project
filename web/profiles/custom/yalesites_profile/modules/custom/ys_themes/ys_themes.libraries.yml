@@ -24,3 +24,12 @@ color_tokens:
   css:
     theme:
       css/color-tokens.css: {}
+theme_settings_sections:
+  css:
+    theme:
+      css/theme-settings-sections.css: {}
+  js:
+    js/theme-settings-sections.js: {}
+  dependencies:
+    - core/drupal
+    - core/once

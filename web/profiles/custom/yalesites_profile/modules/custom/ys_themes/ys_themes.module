@@ -318,6 +318,16 @@ function ys_themes_theme($existing, $type, $theme, $path) {
     ],
   ];
 
+  // Title of a section on the theme settings form: its name, plus a summary of
+  // the colors currently chosen in it, which stays visible while it is closed.
+  $items['ys_themes_section_title'] = [
+    'variables' => [
+      'title' => NULL,
+      'summary' => [],
+    ],
+    'template' => 'form/ys-themes-section-title',
+  ];
+
   // Swatch labels for the theme settings form. Formdazzle sets each radio's
   // label hook to form_element_label__ys_themes_settings_form__<setting>, and
   // core strips trailing __ segments until it finds a registered hook, so this

@@ -1,0 +1,99 @@
+/* The page and panel layouts never apply together, so their order is free. */
+/* stylelint-disable no-descending-specificity */
+
+/**
+ * Collapsible sections on the theme settings form.
+ *
+ * Shared rules use .ys-themes-section. Layout that differs is scoped to the
+ * modifier the form adds for where it is shown, so the side panel and the full
+ * admin page never restyle each other:
+ * - .ys-themes-sections--panel: the side panel, one column.
+ * - .ys-themes-sections--page: the full admin page, two columns that become
+ *   one on narrow screens.
+ */
+.ys-themes-section__title,
+#drupal-off-canvas-wrapper .ys-themes-section__title {
+  display: block;
+  font-weight: 700;
+}
+
+.ys-themes-section__summary,
+#drupal-off-canvas-wrapper .ys-themes-section__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-block-start: 0.25rem;
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.ys-themes-section__summary-item,
+#drupal-off-canvas-wrapper .ys-themes-section__summary-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.ys-themes-section__summary .colors,
+#drupal-off-canvas-wrapper .ys-themes-section__summary .colors {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.ys-themes-section__summary .color,
+#drupal-off-canvas-wrapper .ys-themes-section__summary .color {
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  border: 1px solid currentcolor;
+  border-radius: 2px;
+}
+
+/* Smaller than the option swatches, which levers.css sizes by id. */
+#drupal-off-canvas
+  .ys-themes--global-settings
+  .ys-themes-section__summary
+  .colors {
+  display: inline-flex;
+  margin: 0;
+  gap: 2px;
+}
+
+#drupal-off-canvas
+  .ys-themes--global-settings
+  .ys-themes-section__summary
+  .colors
+  > span {
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+}
+
+.ys-themes-sections--page > .fieldset__wrapper,
+.ys-themes-sections--page > .fieldset-wrapper,
+#drupal-off-canvas-wrapper .ys-themes-sections--page > .fieldset__wrapper,
+#drupal-off-canvas-wrapper .ys-themes-sections--page > .fieldset-wrapper {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+  align-items: start;
+}
+
+.ys-themes-sections--panel > .fieldset__wrapper,
+.ys-themes-sections--panel > .fieldset-wrapper,
+#drupal-off-canvas-wrapper .ys-themes-sections--panel > .fieldset__wrapper,
+#drupal-off-canvas-wrapper .ys-themes-sections--panel > .fieldset-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+@media (min-width: 48rem) {
+  .ys-themes-sections--page > .fieldset__wrapper,
+  .ys-themes-sections--page > .fieldset-wrapper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

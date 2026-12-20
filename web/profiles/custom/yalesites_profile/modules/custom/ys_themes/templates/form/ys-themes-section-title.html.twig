@@ -1,0 +1,36 @@
+{#
+/**
+ * @file
+ * Title of a section on the YaleSites theme settings form.
+ *
+ * Shows the section name and, beneath it, the colors currently chosen in the
+ * section, so they stay visible while the section is closed.
+ *
+ * Available variables:
+ * - title: The section name.
+ * - summary: One row per setting in the section, each with 'setting', 'name',
+ *   'value' (the chosen color name or palette name), 'swatches' (each with
+ *   'slot', 'hex' and 'token_name') and 'follows_palette'.
+ *
+ * Accessibility: the swatches are hidden from assistive technology because the
+ * color name beside them already says the same thing (WCAG 1.4.1).
+ *
+ * @ingroup themeable
+ */
+#}
+<span class="ys-themes-section__title">{{ title }}</span>
+{% if summary %}
+  <span class="ys-themes-section__summary">
+    {% for row in summary %}
+      <span class="ys-themes-section__summary-item" data-summary-setting="{{ row.setting }}">
+        <span class="ys-themes-section__summary-name">{{ row.name }}:</span>
+        <span class="colors" aria-hidden="true" data-summary-swatches>
+          {% for swatch in row.swatches %}
+            <span class="{{ row.follows_palette ? 'color component-color' : 'color' }}" data-slot="{{ swatch.slot }}" style="background: {{ swatch.hex }};"></span>
+          {% endfor %}
+        </span>
+        <span class="ys-themes-section__summary-value" data-summary-value>{{ row.value }}</span>
+      </span>
+    {% endfor %}
+  </span>
+{% endif %}
