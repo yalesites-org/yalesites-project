@@ -112,7 +112,7 @@
     "drupal/typogrify": "1.5.0",
     "drupal/upgrade_status": "4.3.11",
     "drupal/webform": "6.3.2",
-    "drupal/webprofiler": "11.2.3",
+    "drupal/webprofiler": "11.3.1",
     "drupal/workflow_buttons": "1.0-beta7",
     "jjj/chosen": "2.2.1",
     "mathjax/mathjax": "2.7.9",
@@ -145,6 +145,9 @@
         "renderPlain on a node render array causes RuntimeException if the node renders a view programmatically": "patches/drupal-core/3350137-9.patch",
         "Ajax exposed filters not working for multiple instances": "patches/drupal-core/3163299-140.patch"
       },
+      "drupal/chosen": {
+        "Declare core/drupal, core/jquery and core/once on chosen.bef so it loads after them with aggregation off (YaleSites-Internal#2573)": "patches/contrib/chosen/chosen-bef-library-dependencies.patch"
+      },
       "drupal/ai": {
         "Don't duplicate a title configured as contextual content (YaleSites-Internal#1617, drupal.org #3547137)": "patches/contrib/ai/ai-3547137-title-duplication.patch"
       },
@@ -158,7 +161,8 @@
         "Limit image styles on preview page": "patches/contrib/focal_point/2830678-46.patch"
       },
       "drupal/gin": {
-        "fix description toggle for CKEditor fields https://www.drupal.org/project/gin/issues/3316265": "patches/contrib/gin/3316265-mr-227.patch"
+        "fix description toggle for CKEditor fields https://www.drupal.org/project/gin/issues/3316265": "patches/contrib/gin/3316265-mr-227.patch",
+        "Declare core/drupal as a dependency of gin_description_toggle so it does not run before drupal.js on core 11.5 with JS aggregation off (YaleSites-Internal#2573)": "patches/contrib/gin/gin-description-toggle-library-dependencies.patch"
       },
       "drupal/gin_lb": {
         "Keep the views-exposed-form class so Views AJAX exposed filters work in Layout Builder; remove once a gin_lb release includes it (YaleSites-Internal#1791) https://www.drupal.org/project/gin_lb/issues/3563771": "patches/contrib/gin_lb/3563771-mr-121.diff",
