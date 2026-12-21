@@ -2583,6 +2583,33 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Group headings in the order D7 showed them: first appearance in its rows.
+   *
+   * Loop 2026-12-21 (Post Lab /people, Michael: "PI first"): a D7 list
+   * sorted by hand (Draggable Views) shows its groups in the order their
+   * first member comes, so the filter's order (Graduate Students first) was
+   * wrong. Groups no row names keep their order, after the others.
+   *
+   * @param string[] $groups
+   *   Group values, as viewGroups() returns them.
+   * @param string[] $row_values
+   *   The group field's value for each D7 row, in D7's sort order.
+   *
+   * @return string[]
+   *   The same groups, reordered.
+   */
+  public static function orderGroupsBySeen(array $groups, array $row_values): array {
+    $first = [];
+    foreach (array_values($row_values) as $i => $v) {
+      $first[(string) $v] ??= $i;
+    }
+    $pos = array_flip(array_values($groups));
+    $sorted = array_values($groups);
+    usort($sorted, static fn($a, $b) => [$first[$a] ?? PHP_INT_MAX, $pos[$a]] <=> [$first[$b] ?? PHP_INT_MAX, $pos[$b]]);
+    return $sorted;
+  }
+
+  /**
    * Links of a D7 side menu worth a page check, in D7's order.
    *
    * Loop 2026-12-21 (mbb.yale.edu): the People section's side menu linked

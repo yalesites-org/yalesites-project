@@ -2512,7 +2512,17 @@ if ($phase === 'post') {
     // shaped like the D7 list (HtmlToLayoutBuilder::viewGroups()).
     elseif ($kind === 'profiles') {
       $grouped = [];
-      foreach (HtmlToLayoutBuilder::viewGroups((array) ($lopts ?? [])) as $gname) {
+      $gnames = HtmlToLayoutBuilder::viewGroups((array) ($lopts ?? []));
+      // D7 sorted by hand (Draggable Views): groups come in the order their
+      // first member does (Post Lab: Principal Investigator first).
+      $gfield = (string) ($lopts['style_options']['grouping'][0]['field'] ?? '');
+      $by_hand = (bool) array_filter((array) ($lopts['sorts'] ?? []), static fn($sf) => is_array($sf) && ($sf['table'] ?? '') === 'draggableviews_structure');
+      if ($gnames && $by_hand && preg_match('/^field_[a-z0-9_]+$/', $gfield) && $d7->schema()->tableExists('draggableviews_structure') && $d7->schema()->tableExists("field_data_$gfield")) {
+        $gcol = $d7->schema()->fieldExists("field_data_$gfield", "{$gfield}_value") ? "{$gfield}_value" : "{$gfield}_tid";
+        $seen = $d7->query("SELECT f.$gcol FROM {draggableviews_structure} s JOIN {field_data_$gfield} f ON f.entity_id = s.entity_id AND f.deleted = 0 ORDER BY s.weight, s.dvid")->fetchCol();
+        $gnames = HtmlToLayoutBuilder::orderGroupsBySeen($gnames, array_map('strval', $seen));
+      }
+      foreach ($gnames as $gname) {
         if (ctype_digit($gname)) {
           $gname = (string) $d7->query('SELECT name FROM {taxonomy_term_data} WHERE tid = :t', [':t' => (int) $gname])->fetchField();
         }
