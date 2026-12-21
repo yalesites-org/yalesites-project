@@ -8108,6 +8108,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Staged URI of a D7 logo for the Site Name Image, or NULL if not SVG.
+   *
+   * Call-nursing-crest (Michael, loop-bucket board 2026-12-21): the
+   * platform-admin Site Name Image accepts SVG files only.
+   */
+  public static function siteNameImageUri(string $src): ?string {
+    $path = (string) parse_url($src, PHP_URL_PATH);
+    return preg_match('/\.svg$/i', $path) ? self::srcToUri($src, 'd7') : NULL;
+  }
+
+  /**
    * View block params set the way the D7 view showed its list.
    *
    * Demo board round 3 (Michael, Dec 8, findings 6 and 10): every View uses

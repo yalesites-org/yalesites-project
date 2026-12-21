@@ -3290,6 +3290,31 @@ if ($phase === 'post') {
     }
   }
 
+  // --- Site Name Image (Michael, loop-bucket board 2026-12-21,
+  // call-nursing-crest "auto"): a logo image D7 showed where the site name
+  // goes (Nursing's crest plus school name, measured by the probe) becomes
+  // the platform-admin Site Name Image. YaleSites takes SVG files only;
+  // any other file type is noted for the owner instead.
+  $logo = $probe['siteLogo'] ?? NULL;
+  if (is_array($logo) && !empty($logo['src'])) {
+    $logo_name = rawurldecode(basename((string) parse_url((string) $logo['src'], PHP_URL_PATH)));
+    $logo_uri = HtmlToLayoutBuilder::siteNameImageUri((string) $logo['src']);
+    if ($logo_uri === NULL) {
+      $out['notes'][] = "D7 showed a logo image as the site name ($logo_name); the YaleSites Site Name Image takes SVG files only, so the site name stays text (call-nursing-crest).";
+    }
+    elseif (!file_exists($logo_uri)) {
+      $out['notes'][] = "D7 showed a logo image as the site name ($logo_name), but the file was not among the staged D7 files: Site Name Image not set.";
+    }
+    else {
+      $files = \Drupal::entityTypeManager()->getStorage('file');
+      $logo_file = current($files->loadByProperties(['uri' => $logo_uri])) ?: $files->create(['uri' => $logo_uri, 'filename' => $logo_name]);
+      $logo_file->setPermanent();
+      $logo_file->save();
+      $set('ys_core.header_settings', 'site_name_image', [(int) $logo_file->id()], "D7 showed a logo image as the site name ($logo_name, {$logo['w']}x{$logo['h']}); platform-admin Site Name Image (call-nursing-crest)");
+      $out['notes'][] = "Site Name Image set from the D7 logo $logo_name: the header shows it instead of the site name text. Platform admins can change it under Site Branding.";
+    }
+  }
+
   // --- Utility navigation by position (loop 2026-12-21, Michael,
   // nursing-notes board, utility-nav-by-position; replaces the Dec 8
   // Environmental Humanities rule and utility-nav-menu-block): any menu D7
