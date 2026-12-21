@@ -38,6 +38,7 @@ use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\DocumentUsed;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExternalRedirect;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ListLabel;
 
 $phase = $extra[0] ?? 'pre';
 $host = $extra[1] ?? '';
@@ -2653,17 +2654,25 @@ if ($phase === 'post') {
         $seen = $d7->query("SELECT f.$gcol FROM {draggableviews_structure} s JOIN {field_data_$gfield} f ON f.entity_id = s.entity_id AND f.deleted = 0 ORDER BY s.weight, s.dvid")->fetchCol();
         $gnames = HtmlToLayoutBuilder::orderGroupsBySeen($gnames, array_map('strval', $seen));
       }
+      // A list field groups by its stored key; D7 headed each group with the
+      // key's label (loop round 4, EPE: "Postdocs" shows "Postdocs and Fellows").
+      $glabels = [];
+      if (preg_match('/^field_[a-z0-9_]+$/', $gfield)) {
+        $gcfg = @unserialize((string) $d7->query('SELECT data FROM {field_config} WHERE field_name = :f AND deleted = 0', [':f' => $gfield])->fetchField(), ['allowed_classes' => FALSE]) ?: [];
+        $glabels = is_array($gcfg['settings']['allowed_values'] ?? NULL) ? $gcfg['settings']['allowed_values'] : [];
+      }
       foreach ($gnames as $gname) {
         if (ctype_digit($gname)) {
           $gname = (string) $d7->query('SELECT name FROM {taxonomy_term_data} WHERE tid = :t', [':t' => (int) $gname])->fetchField();
         }
-        $gtids = $gname !== '' ? \Drupal::entityQuery('taxonomy_term')->accessCheck(FALSE)->condition('vid', 'affiliation')->condition('name', $gname)->execute() : [];
+        $glabel = ListLabel::label($gname, $glabels);
+        $gtids = $gname !== '' ? \Drupal::entityQuery('taxonomy_term')->accessCheck(FALSE)->condition('vid', 'affiliation')->condition('name', array_unique([$gname, $glabel]), 'IN')->execute() : [];
         $glisted = $gtids ? (int) \Drupal::entityQuery('node')->accessCheck(FALSE)->condition('type', 'profile')->condition('status', 1)->condition('field_affiliation', array_values($gtids), 'IN')->count()->execute() : 0;
         if ($glisted) {
           $gp = json_decode((string) ($views[''] ?? $params), TRUE) ?: [];
           $gp['filters']['terms_include'] = array_map('intval', array_values($gtids));
           $gp['operator'] = '+';
-          $grouped[$gname] = json_encode($gp);
+          $grouped[$glabel] = json_encode($gp);
         }
       }
       if (count($grouped) >= 2) {
