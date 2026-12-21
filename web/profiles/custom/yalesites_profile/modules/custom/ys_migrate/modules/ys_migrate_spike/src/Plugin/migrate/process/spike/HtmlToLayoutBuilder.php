@@ -7686,6 +7686,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * One columns piece per layout-table row (single cells are flattened later).
    */
   private static function tableColumns(\DOMElement $table, string $dest_dir): array {
+    if ($cards = self::rowCards($table)) {
+      return [$cards];
+    }
     $out = [];
     foreach (iterator_to_array($table->getElementsByTagName('tr')) as $tr) {
       // Only direct rows of this table, not of nested tables.
@@ -7721,6 +7724,81 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return $out;
+  }
+
+  /**
+   * A layout table whose rows are each a picture and a link, as Custom Cards.
+   *
+   * Loop 2026-12-21 (mbb.yale.edu /wellness): seven rows of "photo | link to
+   * a Wellness page" came over as seven pairs of columns, a big photo with a
+   * "Learn more" under it and the page's name off to the side. A row of
+   * same-shape boxes was already Custom Cards (repeatingCards()); the same
+   * boxes stacked down a table's rows are too. Each text link in a row is a
+   * card: its words are the heading, the photo linking to the same page (or
+   * the row's only photo) is the image. Three or more cards from three or
+   * more rows, every non-empty row a card row, no other words in a row.
+   */
+  public static function rowCards(\DOMElement $table): ?array {
+    $norm = static fn(string $h): string => strtolower(rtrim(preg_replace('#^(https?:)?//[^/]+#i', '', preg_replace('/#.*$/', '', trim($h))), '/'));
+    $clean = static fn(string $t): string => self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode($t)));
+    $cards = [];
+    $rows = 0;
+    foreach (iterator_to_array($table->getElementsByTagName('tr')) as $tr) {
+      $owner = $tr->parentNode;
+      while ($owner && strtolower($owner->nodeName) !== 'table') {
+        $owner = $owner->parentNode;
+      }
+      if ($owner !== $table) {
+        continue;
+      }
+      $imgs = iterator_to_array($tr->getElementsByTagName('img'));
+      if ($clean($tr->textContent) === '' && !$imgs) {
+        continue;
+      }
+      if (!$imgs || $tr->getElementsByTagName('table')->length) {
+        return NULL;
+      }
+      $row_cards = [];
+      $link_words = '';
+      foreach (iterator_to_array($tr->getElementsByTagName('a')) as $a) {
+        $label = $clean($a->textContent);
+        $href = trim((string) $a->getAttribute('href'));
+        if ($label === '' || $href === '' || $a->getElementsByTagName('img')->length) {
+          continue;
+        }
+        $link_words .= $label;
+        $img = NULL;
+        foreach ($imgs as $i) {
+          for ($up = $i->parentNode; $up instanceof \DOMElement && $up !== $tr; $up = $up->parentNode) {
+            if (strtolower($up->tagName) === 'a' && $norm((string) $up->getAttribute('href')) === $norm($href)) {
+              $img = $i;
+              break 2;
+            }
+          }
+        }
+        $img ??= count($imgs) === 1 ? $imgs[0] : NULL;
+        if (!$img) {
+          return NULL;
+        }
+        $alt = $clean((string) $img->getAttribute('alt'));
+        $row_cards[] = [
+          'heading' => $label,
+          'text' => '',
+          'href' => $href,
+          'title' => $label,
+          'img' => ['src' => (string) $img->getAttribute('src'), 'alt' => preg_match('/\.(jpe?g|png|gif|webp)$/i', $alt) ? '' : $alt],
+        ];
+      }
+      $rest = mb_strlen(str_replace(' ', '', $clean($tr->textContent))) - mb_strlen(str_replace(' ', '', $link_words));
+      // Only a picture and its link: a row with more words (a person's title
+      // and email) keeps its columns, so nothing is lost.
+      if (!$row_cards || $rest > 20) {
+        return NULL;
+      }
+      array_push($cards, ...$row_cards);
+      $rows++;
+    }
+    return $rows >= 3 && count($cards) >= 3 ? ['type' => 'cards', 'cards' => $cards] : NULL;
   }
 
   /**
