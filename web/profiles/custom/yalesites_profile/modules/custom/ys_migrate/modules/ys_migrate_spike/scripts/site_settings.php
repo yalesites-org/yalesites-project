@@ -1896,6 +1896,51 @@ if ($phase === 'post') {
       $side_temp[(int) $temp->id()] = ['menu' => $sm, 'path' => $sl['path'], 'title' => $sl['title']];
     }
   }
+  // --- Header list pages (loop round 5, wgss.yale.edu): News and Calendar
+  // were D7 Views pages linked only from the header (the utility navigation),
+  // not the main menu, so no list page was made and both utility links led
+  // to a page not found. A D7 Views page a header link opens goes through
+  // the Views page step below as a hidden main menu link, removed after.
+  $header_temp = [];
+  $main_uris = [];
+  foreach ($side_storage->loadByProperties(['menu_name' => 'main']) as $ml) {
+    $main_uris[(string) $ml->get('link')->uri] = TRUE;
+  }
+  $header_main_source = (string) ($var('menu_main_links_source') ?: 'main-menu');
+  foreach ($d7->query("SELECT module, delta, region FROM {block} WHERE theme = :t AND status = 1 AND visibility = 0 AND (pages = '' OR pages IS NULL)
+    AND module IN ('menu', 'system', 'menu_block', 'superfish', 'nice_menus', 'block') ORDER BY weight, bid", [':t' => (string) $var('theme_default')])->fetchAll() as $hb) {
+    if (!HtmlToLayoutBuilder::isHeaderRegion((string) $hb->region)) {
+      continue;
+    }
+    $hpaths = [];
+    if ($hb->module === 'block') {
+      foreach (HtmlToLayoutBuilder::headerLinkRow((string) $d7->query('SELECT body FROM {block_custom} WHERE bid = :d', [':d' => $hb->delta])->fetchField()) ?? [] as $l) {
+        $hpaths[] = [(string) $l['href'], (string) $l['title']];
+      }
+    }
+    else {
+      $hmenu = HtmlToLayoutBuilder::headerBlockMenu((string) $hb->module, (string) $hb->delta, $var);
+      $hmenu = $hmenu === 'secondary-menu' ? (string) ($var('menu_secondary_links_source') ?: 'user-menu') : $hmenu;
+      if ($hmenu === NULL || in_array($hmenu, ['main-menu', $header_main_source, 'user-menu', 'menu-social-buttons'], TRUE)) {
+        continue;
+      }
+      foreach ($d7->query('SELECT link_path, link_title FROM {menu_links} WHERE menu_name = :m AND hidden = 0 AND depth = 1', [':m' => $hmenu])->fetchAll() as $l) {
+        $hpaths[] = [(string) $l->link_path, (string) $l->link_title];
+      }
+    }
+    foreach ($hpaths as [$hpath, $htitle]) {
+      $hpath = trim((string) preg_replace('#^https?://(www\.)?' . preg_quote((string) $host, '#') . '#i', '', $hpath), '/');
+      if (!HtmlToLayoutBuilder::headerViewsPathCandidate($hpath) || isset($main_uris["internal:/$hpath"]) || isset($header_temp[$hpath])
+        // D7's router answers the path with a Views page (a "default tab"
+        // display's parent path too: wgss /calendar).
+        || !$d7->query("SELECT 1 FROM {menu_router} WHERE path = :p AND page_callback = 'views_page'", [':p' => $hpath])->fetchField()) {
+        continue;
+      }
+      $htemp = $side_storage->create(['menu_name' => 'main', 'title' => trim(html_entity_decode($htitle)) ?: $hpath, 'link' => ['uri' => "internal:/$hpath"], 'enabled' => FALSE, 'weight' => 950 + count($header_temp), 'expanded' => FALSE]);
+      $htemp->save();
+      $header_temp[$hpath] = (int) $htemp->id();
+    }
+  }
   foreach (\Drupal::entityTypeManager()->getStorage('menu_link_content')->loadByProperties(['menu_name' => 'main']) as $link) {
     $uri = (string) $link->get('link')->uri;
     if (!preg_match('#^(base|internal):/?([a-z0-9_\-/]+)$#i', $uri, $lm)) {
@@ -2760,6 +2805,23 @@ if ($phase === 'post') {
     $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 Views page /$path: a YaleSites page there now holds a View block ($kind" . ($category_note !== '' ? $category_note : ($filter !== '' ? ", affiliation {$filter}" : '')) . ($with_topics ? ', with a Category filter for its topics' : '') . ').';
     if ($calendar) {
       $out['notes'][] = "Calendar landing page /$path (calendar-landing-pages ruling): upcoming events, soonest first, then \"Past events\", newest first, 5 per page with a pager.";
+    }
+  }
+
+  // Header list pages, second half: the hidden links go; the pages stay at
+  // D7's paths, where the utility navigation links to them.
+  if ($header_temp) {
+    $header_made = [];
+    foreach ($header_temp as $hpath => $tid) {
+      if ($htemp = $side_storage->load($tid)) {
+        $htemp->delete();
+      }
+      if ($alias_manager->getPathByAlias("/$hpath") !== "/$hpath") {
+        $header_made[] = "/$hpath";
+      }
+    }
+    if ($header_made) {
+      $out['notes'][] = 'D7 list pages linked only from the header now exist at their D7 paths (header-list-pages): ' . implode(', ', $header_made) . '.';
     }
   }
 

@@ -9150,6 +9150,14 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Whether a header link's path could be a D7 Views page: a site path, not
+   * a node, a file, the front page or an external, mail or phone link.
+   */
+  public static function headerViewsPathCandidate(string $path): bool {
+    return $path !== '' && $path !== '<front>' && !preg_match('#^(node/\d+|https?:|mailto:|tel:|sites/|user)#i', $path) && (bool) preg_match('#^[a-z0-9_\-/]+$#i', $path);
+  }
+
+  /**
    * Whether a block of $lines lines, $bold of them bold-led, is a directory.
    *
    * Eight or more lines, over two thirds of them bold: names and roles.
