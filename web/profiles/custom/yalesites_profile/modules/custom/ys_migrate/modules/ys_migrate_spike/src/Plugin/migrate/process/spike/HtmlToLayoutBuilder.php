@@ -8147,6 +8147,31 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * An SVG with its own width and height, taken from its viewBox.
+   *
+   * Call-nursing-crest (loop round 3, Nursing): the YaleSites header inlines
+   * the Site Name Image, and an SVG with only a viewBox (Nursing's logo)
+   * collapses to zero width there, so the header showed no site name. Width
+   * and height from the viewBox let the theme's max-width scale it. An SVG
+   * that already has both, or has no usable viewBox, is unchanged.
+   */
+  public static function svgWithSize(string $svg): string {
+    if (!preg_match('/<svg\b[^>]*>/i', $svg, $m)) {
+      return $svg;
+    }
+    $tag = $m[0];
+    if (preg_match('/\swidth\s*=/i', $tag) && preg_match('/\sheight\s*=/i', $tag)) {
+      return $svg;
+    }
+    if (!preg_match('/\sviewBox\s*=\s*["\']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*["\']/i', $tag, $vb) || (float) $vb[1] <= 0 || (float) $vb[2] <= 0) {
+      return $svg;
+    }
+    $clean = preg_replace('/\s(width|height)\s*=\s*("[^"]*"|\'[^\']*\')/i', '', $tag);
+    $sized = preg_replace('/^<svg\b/i', sprintf('<svg width="%s" height="%s"', $vb[1], $vb[2]), $clean);
+    return substr_replace($svg, $sized, strpos($svg, $tag), strlen($tag));
+  }
+
+  /**
    * Whether a D7 menu path led nowhere on D7 itself.
    *
    * Dead-menu-links (Michael, loop-bucket board 2026-12-21): an internal

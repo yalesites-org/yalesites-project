@@ -3347,6 +3347,12 @@ if ($phase === 'post') {
       \Drupal::service('file_system')->prepareDirectory($logo_dir, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
       \Drupal::service('file_system')->copy($staged, $logo_uri, FileExists::Replace);
     }
+    // An SVG with only a viewBox shows at zero width in the header: give it
+    // its own size (call-nursing-crest, loop round 3).
+    if ($logo_uri !== NULL && file_exists($logo_uri) && ($svg_text = (string) file_get_contents($logo_uri)) !== '' && ($sized_svg = HtmlToLayoutBuilder::svgWithSize($svg_text)) !== $svg_text) {
+      file_put_contents($logo_uri, $sized_svg);
+      $out['notes'][] = "Site Name Image: the D7 logo SVG had no width or height of its own, so its size was set from its viewBox (it showed at zero width otherwise).";
+    }
     if ($logo_uri === NULL) {
       $out['notes'][] = "D7 showed a logo image as the site name ($logo_name); the YaleSites Site Name Image takes SVG files only, so the site name stays text (call-nursing-crest).";
     }
