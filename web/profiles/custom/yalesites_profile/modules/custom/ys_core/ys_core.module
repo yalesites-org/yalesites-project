@@ -1493,6 +1493,22 @@ function ys_core_menu_links_discovered_alter(&$links) {
 }
 
 /**
+ * Implements hook_metatag_tags_alter().
+ *
+ * Moves the Robots tag out of metatag's Advanced group into ys_search_engines,
+ * so a bundle can offer editors per-page noindex without the twenty-odd other
+ * Advanced tags. Stored values are keyed by tag ID, not group, so existing
+ * Robots values (the 403 defaults set noindex) are unaffected.
+ *
+ * @see \Drupal\ys_core\Plugin\metatag\Group\SearchEngines
+ */
+function ys_core_metatag_tags_alter(array &$definitions) {
+  if (isset($definitions['robots'])) {
+    $definitions['robots']['group'] = 'ys_search_engines';
+  }
+}
+
+/**
  * Implements hook_toolbar_alter().
  *
  * Remove Coffee module's "Go to" item from secondary toolbar and attach
