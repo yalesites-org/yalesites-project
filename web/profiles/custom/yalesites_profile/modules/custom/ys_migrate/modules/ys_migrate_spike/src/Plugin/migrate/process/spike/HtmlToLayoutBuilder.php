@@ -8095,6 +8095,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * The View card size that shows D7's cards per row, or NULL if unknown.
+   *
+   * List-cards-per-row (Michael, loop-bucket board 2026-12-21): Small cards
+   * are 4 to a row in a full-width section, Large 3.
+   */
+  public static function cardSizeFor(int $per_row): ?string {
+    if ($per_row <= 1) {
+      return NULL;
+    }
+    return $per_row >= 4 ? 'small' : 'large';
+  }
+
+  /**
    * View block params set the way the D7 view showed its list.
    *
    * Demo board round 3 (Michael, Dec 8, findings 6 and 10): every View uses
@@ -8128,6 +8141,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // into a list later by the sparse-teaser rule, a level 3 detail).
       $measured_bare_grid = ($p['view_mode'] ?? '') === 'card' && $shape['layout'] === 'grid' && !$shape['image'];
       $p['field_options'] = !$measured_bare_grid && ($shape['image'] || ($p['view_mode'] ?? '') === 'card') ? ['show_thumbnail' => 'show_thumbnail'] + (array) ($p['field_options'] ?? []) : array_diff_key((array) ($p['field_options'] ?? []), ['show_thumbnail' => 1]);
+    }
+    // List-cards-per-row (Michael, loop-bucket board 2026-12-21, change to
+    // the list shape fix): the card size that gives D7's cards per row. Small
+    // cards sit 4 to a row in a full-width section, Large 3 (ys_views_basic
+    // CARD_SIZE_OPTIONS). mbb Faculty showed 4 per row: Small.
+    if (($p['view_mode'] ?? '') === 'card' && ($size = self::cardSizeFor((int) ($shape['per_row'] ?? 0))) !== NULL) {
+      $p['card_size'] = $size;
     }
     $per = (int) $shape['per_page'];
     if (in_array($shape['pager'], ['full', 'mini'], TRUE) && $per > 0) {

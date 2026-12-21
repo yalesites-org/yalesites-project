@@ -2497,6 +2497,9 @@ final class D7Context {
       'style' => (string) ($o['style_plugin'] ?? 'default'),
       'image' => $image,
       'layout' => (string) ($live['layout'] ?? ''),
+      // List-cards-per-row (Michael, loop-bucket board 2026-12-21): how many
+      // cards D7 showed side by side, measured on the live page (0 unknown).
+      'per_row' => (int) ($live['perRow'] ?? 0),
       'pager' => $pager,
       'per_page' => $per,
       'exposed' => $exposed,
