@@ -3311,6 +3311,13 @@ if ($phase === 'post') {
   if (is_array($logo) && !empty($logo['src'])) {
     $logo_name = rawurldecode(basename((string) parse_url((string) $logo['src'], PHP_URL_PATH)));
     $logo_uri = HtmlToLayoutBuilder::siteNameImageUri((string) $logo['src']);
+    // The runner stages D7 files under d7_source; only files the site uses
+    // are copied to d7, so the logo is copied over here.
+    if ($logo_uri !== NULL && !file_exists($logo_uri) && file_exists($staged = str_replace('public://d7/', 'public://d7_source/', $logo_uri))) {
+      $logo_dir = dirname($logo_uri);
+      \Drupal::service('file_system')->prepareDirectory($logo_dir, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
+      \Drupal::service('file_system')->copy($staged, $logo_uri, FileExists::Replace);
+    }
     if ($logo_uri === NULL) {
       $out['notes'][] = "D7 showed a logo image as the site name ($logo_name); the YaleSites Site Name Image takes SVG files only, so the site name stays text (call-nursing-crest).";
     }
