@@ -82,4 +82,15 @@ class LoopRoundSixTest extends UnitTestCase {
     $long = '<div id="b">' . $row('Clinical', 'Short.') . $row('Social', str_repeat('A long teaser sentence. ', 20)) . '</div>';
     $this->assertSame('', D7Context::liveBlockCards($long, 'b'));
   }
+
+  /**
+   * An iframe address keeps plain ampersands between its parameters.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::embedCandidates
+   */
+  public function testEmbedAmpersands(): void {
+    $c = HtmlToLayoutBuilder::embedCandidates('<iframe height="600" src="https://calendar.google.com/calendar/embed?height=600&amp;mode=AGENDA&amp;src=abc"></iframe>');
+    $this->assertSame('<iframe height="600" src="https://calendar.google.com/calendar/embed?height=600&mode=AGENDA&src=abc"></iframe>', $c[0]);
+    $this->assertStringNotContainsString('&amp;', $c[1]);
+  }
 }

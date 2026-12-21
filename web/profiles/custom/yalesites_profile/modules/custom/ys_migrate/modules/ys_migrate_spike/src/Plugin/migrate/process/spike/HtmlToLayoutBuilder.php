@@ -10630,6 +10630,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
   public static function embedCandidates(string $code): array {
     $code = self::modernCalendarEmbed(self::modernMapEmbed($code));
+    // Loop round 6 (psychology /events): the iframe comes back from the DOM
+    // with "&amp;" between its address parameters, and the embed source kept
+    // them, so Google Calendar got broken parameters and asked visitors to
+    // sign in. The address keeps plain "&", as Google's own embed code has.
+    $code = (string) preg_replace_callback('/(<iframe\b[^>]*\bsrc\s*=\s*")(https:\/\/calendar\.google\.com\/[^"]*)(")/i', static fn($m) => $m[1] . str_replace('&amp;', '&', $m[2]) . $m[3], $code);
     $out = [$code];
     if (preg_match('/<iframe\b[^>]*\bsrc\s*=\s*(["\'])(.*?)\1/is', $code, $m) || preg_match('/<iframe\b[^>]*\bsrc\s*=\s*([^\s>]+)/is', $code, $m)) {
       $src = html_entity_decode(trim(end($m)), ENT_QUOTES | ENT_HTML5);
