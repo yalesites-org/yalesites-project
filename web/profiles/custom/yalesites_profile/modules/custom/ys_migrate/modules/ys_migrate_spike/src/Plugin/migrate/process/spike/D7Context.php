@@ -1346,8 +1346,11 @@ final class D7Context {
   public static function sidebarSide(string $region, ?array $sides = NULL): string {
     $sides ??= (array) \Drupal::state()->get('ys_migrate_spike.sidebar_sides', []);
     // A region named for its side (sidebar_left) is on that side when the
-    // probe didn't see it.
-    return ($sides[$region] ?? ($region === 'sidebar_left' ? 'left' : 'right')) === 'left' ? 'left' : 'right';
+    // probe didn't see it. Loop-bucket board (Michael, 2026-12-21,
+    // call-left-sidebar): so is D7's first sidebar, which Drupal themes draw
+    // on the left (mbb's undergraduate page). The probe only measures the
+    // homepage and list pages, so an interior page's left sidebar went right.
+    return ($sides[$region] ?? (in_array($region, ['sidebar_left', 'sidebar_first'], TRUE) ? 'left' : 'right')) === 'left' ? 'left' : 'right';
   }
 
   /**
