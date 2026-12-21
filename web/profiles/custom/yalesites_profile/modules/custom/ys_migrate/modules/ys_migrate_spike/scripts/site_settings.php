@@ -2232,6 +2232,53 @@ if ($phase === 'post') {
           $count = count($galleries);
         }
       }
+      elseif ($mode === 'gallery' && $items) {
+        // Call-galleries (loop round 3, MB&B): the list takes D7's shape
+        // (list-shape ruling): a Pages View of the page Category "Gallery",
+        // a list where D7 stacked the galleries, cards where it showed a
+        // grid. Each gallery page's first photo is its teaser image, as
+        // D7's list showed it.
+        $gterms = $etm->getStorage('taxonomy_term');
+        $gfound = $gterms->loadByProperties(['vid' => 'page_category', 'name' => 'Gallery']);
+        $gterm = $gfound ? reset($gfound) : $gterms->create(['vid' => 'page_category', 'name' => 'Gallery']);
+        $gterm->isNew() && $gterm->save();
+        foreach ($items as $it) {
+          $gpage = ($pid = $lookup('migrate_map_spike_pages', $it->nid)) ? $nodes->load($pid) : NULL;
+          if (!$gpage || !$gpage->hasField('field_category')) {
+            continue;
+          }
+          $have = array_map('intval', array_column($gpage->get('field_category')->getValue(), 'target_id'));
+          if (!in_array((int) $gterm->id(), $have, TRUE)) {
+            $gpage->set('field_category', array_map(static fn($t) => ['target_id' => $t], array_merge($have, [(int) $gterm->id()])));
+          }
+          if ($gpage->hasField('field_teaser_media') && $gpage->get('field_teaser_media')->isEmpty()) {
+            foreach ($gpage->get('layout_builder__layout')->getSections() as $gsection) {
+              foreach ($gsection->getComponents() as $gcomp) {
+                $gconf = $gcomp->get('configuration');
+                $gblock = ($gconf['id'] ?? '') === 'inline_block:gallery' ? $etm->getStorage('block_content')->loadRevision($gconf['block_revision_id']) : NULL;
+                $gitem = $gblock && !$gblock->get('field_gallery_items')->isEmpty() ? $gblock->get('field_gallery_items')->first()->entity : NULL;
+                if ($gitem && !$gitem->get('field_media')->isEmpty()) {
+                  $gpage->set('field_teaser_media', $gitem->get('field_media')->target_id);
+                  break 2;
+                }
+              }
+            }
+          }
+          $gpage->save();
+          $count++;
+        }
+        $gshape = (string) ($probe['viewsLayout']["{$row->name}-{$row->id}"]['layout'] ?? 'stack');
+        if ($count) {
+          $block = $etm->getStorage('block_content')->create([
+            'type' => 'view',
+            'info' => $page_title,
+            'reusable' => FALSE,
+            'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams('pages', (string) $gterm->id(), $gshape === 'grid' ? 'card' : 'list_item')],
+          ]);
+          $plugin = 'inline_block:view';
+          $gallery_shape = $gshape === 'grid' ? 'cards' : 'a list';
+        }
+      }
       elseif (!in_array($mode, ['accordion', 'post', 'media_view', 'photos'], TRUE)) {
         $cards = [];
         $with_text = 0;
@@ -2338,7 +2385,7 @@ if ($phase === 'post') {
       }
       $view_pages++;
       $out['notes'][] = sprintf('Menu link "%s" pointed at the D7 Views page /%s (%s): a YaleSites page there now holds %s (menu-linked-views-pages ruling).', $link->label(), $path, $row->name,
-        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => $plugin === 'inline_block:text' ? "a list of links to its $count post(s), in D7's order" : "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'media_view' => sprintf('a Pages View of the "%s" page Category (%d page(s)), media ruling', $media_label ?? '', $count), 'photos' => "a Gallery of $count photo(s), and $moved old item URL(s) redirect to it (media ruling)", 'gallery' => "Custom Cards of $count gallery page(s), newest first (call-galleries)", 'page' => "Custom Cards of $count page(s)" . (!empty($with_text) ? ", $with_text with the text D7 showed under the title (a long text is trimmed to its first paragraph; the full text is on each page)" : '')][$mode]);
+        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => $plugin === 'inline_block:text' ? "a list of links to its $count post(s), in D7's order" : "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'media_view' => sprintf('a Pages View of the "%s" page Category (%d page(s)), media ruling', $media_label ?? '', $count), 'photos' => "a Gallery of $count photo(s), and $moved old item URL(s) redirect to it (media ruling)", 'gallery' => sprintf('a Pages View of the "Gallery" page Category as %s (%d gallery page(s), A to Z; each one\'s first photo is its teaser image), call-galleries', $gallery_shape ?? 'a list', $count), 'page' => "Custom Cards of $count page(s)" . (!empty($with_text) ? ", $with_text with the text D7 showed under the title (a long text is trimmed to its first paragraph; the full text is on each page)" : '')][$mode]);
       if ($banner || $intro !== '') {
         $out['notes'][] = sprintf('/%s: what D7 showed above the list came too: %s (card-landing-banner-intro).', $path, implode(' and ', array_filter([$banner ? 'its header image as the Image Banner' : '', $intro !== '' ? 'the view\'s header text as a Text block above the list' : ''])));
       }
