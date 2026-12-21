@@ -3101,67 +3101,73 @@ if ($phase === 'post') {
     }
   }
 
-  // --- Demo board round 3 (Michael, Dec 8, Environmental Humanities): the
-  // links D7 showed in its header outside the main menu (a menu block in a
-  // header or topper region, on every page) are the utility navigation,
-  // in D7's order, outside links staying outside. Links already in the main
-  // menu aren't repeated. Up to five (the utility bar is one short row).
+  // --- Utility navigation by position (loop 2026-12-21, Michael,
+  // nursing-notes board, utility-nav-by-position; replaces the Dec 8
+  // Environmental Humanities rule and utility-nav-menu-block): any menu D7
+  // showed on every page in its header, outside the main menu, is the
+  // utility navigation, whatever drew it (a core menu block, the secondary
+  // links, menu_block, Superfish, Nice Menus, or a hand-typed row of links).
+  // Every link D7 showed comes over, in D7's order (weight, then title, as
+  // D7's menu tree sorts them); a title already used is not repeated.
   $utility_storage = \Drupal::entityTypeManager()->getStorage('menu_link_content');
   if (!$utility_storage->loadByProperties(['menu_name' => 'utility-navigation'])) {
     $theme_d7 = (string) $var('theme_default');
-    // Michael (chat, Dec 14, yale.edu): a menu_block module block in the
-    // header counts too (yale.edu's Calendars · Give · News · Directories).
-    // Its menu is in menu_block_<delta>_parent ("menu-name:0"); only
-    // top-level blocks of a menu, never the main menu.
-    $header_blocks = $d7->query("SELECT module, delta FROM {block} WHERE theme = :t AND status = 1 AND visibility = 0 AND (pages = '' OR pages IS NULL)
-      AND (region LIKE 'header%' OR region LIKE 'topper%' OR region LIKE '%utility%') AND ((module = 'menu' AND delta <> 'main-menu') OR (module = 'system' AND delta IN ('secondary-menu')) OR module = 'menu_block')
+    $main_source = (string) ($var('menu_main_links_source') ?: 'main-menu');
+    $header_blocks = $d7->query("SELECT module, delta, region FROM {block} WHERE theme = :t AND status = 1 AND visibility = 0 AND (pages = '' OR pages IS NULL)
+      AND module IN ('menu', 'system', 'menu_block', 'superfish', 'nice_menus', 'block')
       ORDER BY weight, bid", [':t' => $theme_d7])->fetchAll();
-    $header_menus = [];
+    $rows = [];
+    $menus_seen = [];
     foreach ($header_blocks as $hb) {
-      $menu = $hb->module === 'menu_block' ? HtmlToLayoutBuilder::menuBlockMenu((string) $var("menu_block_{$hb->delta}_parent"), (string) $var("menu_block_{$hb->delta}_level")) : (string) $hb->delta;
-      if ($menu !== NULL && $menu !== 'main-menu' && !in_array($menu, $header_menus, TRUE)) {
-        $header_menus[] = $menu;
+      if (!HtmlToLayoutBuilder::isHeaderRegion((string) $hb->region)) {
+        continue;
+      }
+      if ($hb->module === 'block') {
+        $body = (string) $d7->query('SELECT body FROM {block_custom} WHERE bid = :d', [':d' => $hb->delta])->fetchField();
+        foreach (HtmlToLayoutBuilder::headerLinkRow($body) ?? [] as $l) {
+          $rows[] = (object) ['link_path' => $l['href'], 'link_title' => $l['title'], 'from' => "block {$hb->delta}"];
+        }
+        continue;
+      }
+      $menu = HtmlToLayoutBuilder::headerBlockMenu((string) $hb->module, (string) $hb->delta, $var);
+      $menu = $menu === 'secondary-menu' ? (string) ($var('menu_secondary_links_source') ?: 'user-menu') : $menu;
+      if ($menu === NULL || in_array($menu, ['main-menu', $main_source, 'user-menu', 'menu-social-buttons'], TRUE) || isset($menus_seen[$menu])) {
+        continue;
+      }
+      $menus_seen[$menu] = TRUE;
+      foreach ($d7->query('SELECT link_path, link_title FROM {menu_links} WHERE menu_name = :m AND hidden = 0 AND depth = 1 ORDER BY weight, link_title, mlid', [':m' => $menu])->fetchAll() as $l) {
+        $rows[] = (object) ['link_path' => $l->link_path, 'link_title' => $l->link_title, 'from' => "menu $menu"];
       }
     }
-    $main_paths = array_flip(array_map('strtolower', $d7->query("SELECT link_path FROM {menu_links} WHERE menu_name = 'main-menu' AND hidden = 0")->fetchCol()));
     $added = [];
     $seen_titles = [];
-    foreach ($header_menus as $menu) {
-      $menu = $menu === 'secondary-menu' ? (string) ($var('menu_secondary_links_source') ?: 'user-menu') : $menu;
-      if ($menu === 'user-menu') {
+    $own = preg_quote((string) $host, '#');
+    foreach ($rows as $l) {
+      $title = trim(preg_replace('/\s+/u', ' ', html_entity_decode((string) $l->link_title)));
+      $key = strtolower($title);
+      if ($title === '' || isset($seen_titles[$key])) {
         continue;
       }
-      $links = $d7->query('SELECT link_path, link_title FROM {menu_links} WHERE menu_name = :m AND hidden = 0 AND depth = 1 ORDER BY weight, mlid', [':m' => $menu])->fetchAll();
-      $links = array_values(array_filter($links, static function ($l) use ($main_paths, &$seen_titles) {
-        $key = strtolower(trim((string) $l->link_title));
-        if (isset($main_paths[strtolower((string) $l->link_path)]) || isset($seen_titles[$key])) {
-          return FALSE;
-        }
-        return $seen_titles[$key] = TRUE;
-      }));
-      // A second header menu comes over whole or not at all: yale.edu's
-      // "Info for..." audience menu would otherwise lose 4 of its 5 links.
-      if ($added && count($added) + count($links) > 5) {
-        if ($links) {
-          $out['notes'][] = sprintf('Header menu "%s" (%d links) didn\'t fit the utility bar next to the first one: left out.', $menu, count($links));
-        }
-        continue;
+      $seen_titles[$key] = TRUE;
+      $path = preg_replace('#^https?://(www\.)?' . $own . '/?#i', '', trim((string) $l->link_path));
+      if (preg_match('#^(https?:|mailto:|tel:)#i', $path)) {
+        $uri = $path;
       }
-      foreach ($links as $i => $l) {
-        if (count($added) >= 5) {
-          continue;
-        }
-        $path = (string) $l->link_path;
-        $uri = preg_match('#^(https?:|mailto:|tel:)#i', $path) ? $path : 'internal:/' . ltrim((string) ($d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => $path])->fetchField() ?: $path), '/');
-        if ($path === '<front>') {
-          $uri = 'internal:/';
-        }
-        $utility_storage->create(['menu_name' => 'utility-navigation', 'title' => trim((string) $l->link_title), 'link' => ['uri' => $uri], 'weight' => $i, 'expanded' => FALSE])->save();
-        $added[] = '"' . trim((string) $l->link_title) . '"';
+      elseif ($path === '<front>' || $path === '' || $path === '/') {
+        $uri = 'internal:/';
       }
+      else {
+        $path = ltrim($path, '/');
+        $uri = 'internal:/' . ltrim((string) ($d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => $path])->fetchField() ?: $path), '/');
+      }
+      $utility_storage->create(['menu_name' => 'utility-navigation', 'title' => $title, 'link' => ['uri' => $uri], 'weight' => count($added), 'expanded' => FALSE])->save();
+      $added[] = '"' . $title . '"';
     }
     if ($added) {
-      $out['notes'][] = 'Header links outside the main menu became the utility navigation: ' . implode(', ', $added) . '.';
+      $out['notes'][] = 'Header links outside the main menu became the utility navigation (utility-nav-by-position): ' . implode(', ', $added) . '.';
+      if (count($added) > 5) {
+        $out['notes'][] = sprintf('The utility navigation has %d links (D7 showed them all): check how the YaleSites utility bar fits them.', count($added));
+      }
     }
   }
 

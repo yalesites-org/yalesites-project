@@ -2448,6 +2448,83 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Whether a D7 theme region sits in the page header (above the main nav).
+   *
+   * Loop 2026-12-21 (Michael, nursing-notes board, utility-nav-by-position):
+   * the utility navigation is decided by where D7 drew the links, not by
+   * which module drew them. Yale D7 themes name their header regions
+   * header_*, topper_*, branding, utility, page_top or menu (Nursing's
+   * Superfish utility menu sits in branding).
+   */
+  public static function isHeaderRegion(string $region): bool {
+    return (bool) preg_match('/^(header|topper|branding|utility|page_top|top_|menu|navigation|nav_|secondary)/i', trim($region));
+  }
+
+  /**
+   * The D7 menu a header block shows from its first level, or NULL.
+   *
+   * Loop 2026-12-21 (utility-nav-by-position): a core menu block, the
+   * system secondary or main menu, a menu_block, a Superfish block or a Nice
+   * Menus block all draw a menu; which one doesn't matter to the visitor.
+   *
+   * @param string $module
+   *   The D7 block module.
+   * @param string $delta
+   *   The D7 block delta.
+   * @param callable $var
+   *   Returns an unserialized D7 variable by name ('' when unset).
+   *
+   * @return string|null
+   *   The menu machine name ('secondary-menu' for core's secondary links,
+   *   which the caller resolves), or NULL when the block isn't a menu.
+   */
+  public static function headerBlockMenu(string $module, string $delta, callable $var): ?string {
+    return match ($module) {
+      'menu' => $delta,
+      'system' => in_array($delta, ['main-menu', 'secondary-menu', 'user-menu'], TRUE) ? $delta : NULL,
+      'menu_block' => self::menuBlockMenu((string) $var("menu_block_{$delta}_parent"), (string) $var("menu_block_{$delta}_level")),
+      'superfish' => self::menuBlockMenu((string) $var("superfish_menu_{$delta}")),
+      'nice_menus' => self::menuBlockMenu((string) $var("nice_menus_menu_{$delta}")),
+      default => NULL,
+    };
+  }
+
+  /**
+   * The links of a hand-written header block that is only a row of links.
+   *
+   * Loop 2026-12-21 (utility-nav-by-position): some D7 themes typed the
+   * utility links into a custom block instead of a menu. Two or more links,
+   * the links' words most of the block's words, no image or form (a logo
+   * block is not a link row).
+   *
+   * @return array<int, array{title: string, href: string}>|null
+   *   The links in order, or NULL.
+   */
+  public static function headerLinkRow(string $html): ?array {
+    if (trim($html) === '' || preg_match('/<(img|form|iframe|svg|video)\b/i', $html)) {
+      return NULL;
+    }
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?><div>' . $html . '</div>');
+    $plain = self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode($doc->textContent)));
+    $links = [];
+    $words = '';
+    foreach ($doc->getElementsByTagName('a') as $a) {
+      $title = self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode($a->textContent)));
+      $href = trim((string) $a->getAttribute('href'));
+      if ($title === '' || $href === '' || str_starts_with($href, '#')) {
+        continue;
+      }
+      $links[] = ['title' => $title, 'href' => $href];
+      $words .= $title;
+    }
+    if (count($links) < 2 || mb_strlen(str_replace(' ', '', $words)) < 0.6 * mb_strlen(str_replace(' ', '', $plain))) {
+      return NULL;
+    }
+    return $links;
+  }
+
+  /**
    * The YaleSites site name for a D7 site name.
    *
    * Michael (chat, 2026-12-14, yale.edu): YaleSites' brand bar above the
