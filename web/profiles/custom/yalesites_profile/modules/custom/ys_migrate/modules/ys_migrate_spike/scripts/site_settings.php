@@ -1258,6 +1258,16 @@ if ($phase === 'post') {
     $c = HtmlToLayoutBuilder::contactBlock([$t]);
     if ($c['found']) {
       $contact_src[] = $t;
+      // Michael (chat, 2026-12-21, footer-one-to-one, narrows
+      // footer-no-contact): what D7's footer showed comes over as close to
+      // one to one as the YaleSites footer allows, so a site title and
+      // address in the D7 footer stay in the footer text. Nothing is added
+      // that D7's footer didn't show. The Contact information block is
+      // still made from them as before.
+      if (!$c['roster']) {
+        $kept_texts[] = trim($t);
+        $out['notes'][] = 'Footer: D7\'s footer title and address stay in the footer text (footer-one-to-one): ' . mb_substr(trim(preg_replace('/\s+/', ' ', strip_tags($t))), 0, 160);
+      }
     }
     else {
       if ($c['kept'] !== '') {
@@ -1286,6 +1296,16 @@ if ($phase === 'post') {
   // (EALL's Accessibility at Yale).
   foreach ($columns as $i => $col) {
     $columns[$i]['links'] = array_values(array_filter($col['links'], static fn($l) => !preg_match('/accessibility at yale|privacy policy|copyright/i', $l['link_title'])));
+    // Michael (chat, 2026-12-21, footer-one-to-one): the YaleSites footer
+    // already links the Yale mark to yale.edu, so a D7 footer link to the
+    // yale.edu home page is a duplicate. Each drop is logged.
+    foreach ($columns[$i]['links'] as $k => $l) {
+      if (HtmlToLayoutBuilder::isYaleHomeLink((string) $l['link_url'])) {
+        $out['notes'][] = sprintf('Footer: "%s" (yale.edu) left out: the YaleSites footer already links the Yale mark there (footer-one-to-one).', $l['link_title']);
+        unset($columns[$i]['links'][$k]);
+      }
+    }
+    $columns[$i]['links'] = array_values($columns[$i]['links']);
   }
   $columns = array_values(array_filter($columns, static fn($c) => $c['links'] !== []));
   // Michael (chat 2026-12-21, footer-one-link-group-flows): one long D7 link

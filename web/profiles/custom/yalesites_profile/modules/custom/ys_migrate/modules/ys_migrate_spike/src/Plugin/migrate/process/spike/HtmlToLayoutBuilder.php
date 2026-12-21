@@ -2583,6 +2583,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * TRUE for a link to the yale.edu home page (the footer's own Yale mark).
+   */
+  public static function isYaleHomeLink(string $url): bool {
+    return (bool) preg_match('#^(https?:)?//(www\.)?yale\.edu/?(index\.html?)?$#i', trim($url));
+  }
+
+  /**
    * Group headings in the order D7 showed them: first appearance in its rows.
    *
    * Loop 2026-12-21 (Post Lab /people, Michael: "PI first"): a D7 list
