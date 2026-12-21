@@ -3200,10 +3200,13 @@ if ($phase === 'post') {
       continue;
     }
     $linked = D7Context::linkedNids($root_d7);
-    if (count(array_intersect(array_keys($children), $linked)) * 2 >= count($children)) {
+    $to_list = HtmlToLayoutBuilder::childrenToList(array_keys($children), $linked);
+    if ($to_list === NULL) {
       $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s already links to its child pages, so no second list.', $title, $landing->label());
       continue;
     }
+    $left_out_linked = array_diff_key($children, array_flip($to_list));
+    $children = array_intersect_key($children, array_flip($to_list));
     $terms = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
     $term = current($terms->loadByProperties(['vid' => 'tags', 'name' => $landing->label()])) ?: $terms->create(['vid' => 'tags', 'name' => $landing->label()]);
     $term->save();
@@ -3235,7 +3238,7 @@ if ($phase === 'post') {
     ], ['layout_builder_lock' => ['lock' => []]]);
     $landing->set('layout_builder__layout', $sections)->save();
     $child_lists++;
-    $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s lists its %d child pages at the bottom (landing-children; A to Z, D7 menu order was: %s).', $title, $landing->label(), count($children), implode(', ', array_map(static fn($c) => $c->label(), $children)));
+    $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s lists its %d child pages at the bottom (landing-children; A to Z, D7 menu order was: %s)%s.', $title, $landing->label(), count($children), implode(', ', array_map(static fn($c) => $c->label(), $children)), $left_out_linked ? '; left out because the page already links to them: ' . implode(', ', array_map(static fn($c) => $c->label(), $left_out_linked)) : '');
   }
   if ($child_lists) {
     $out['set']['landing:child_lists'] = ['value' => $child_lists, 'why' => 'D7 side menus: landing pages list their child pages instead of a content collection (loop-bucket board 2026-12-21)'];

@@ -8172,6 +8172,28 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * The child pages a landing page's list shows, or NULL for no list.
+   *
+   * Call-landing-children (loop-bucket board 2026-12-21): a landing page that
+   * already links to half or more of its children gets no list. Loop round 3
+   * (Nursing's Giving, decided overnight, low): children the page already
+   * links to are left out of the list, so no page shows twice.
+   *
+   * @param int[] $children
+   *   D7 nids of the child pages, in D7 menu order.
+   * @param int[] $linked
+   *   D7 nids the landing page links to (D7Context::linkedNids()).
+   */
+  public static function childrenToList(array $children, array $linked): ?array {
+    $children = array_map('intval', $children);
+    $already = array_intersect($children, array_map('intval', $linked));
+    if (!$children || count($already) * 2 >= count($children)) {
+      return NULL;
+    }
+    return array_values(array_diff($children, $already));
+  }
+
+  /**
    * Whether a D7 menu path led nowhere on D7 itself.
    *
    * Dead-menu-links (Michael, loop-bucket board 2026-12-21): an internal
