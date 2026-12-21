@@ -1779,6 +1779,44 @@ if ($phase === 'post') {
       }
     }
   }
+  // --- Side-menu list pages (loop 2026-12-21, mbb.yale.edu): the People
+  // section's side menu linked eight D7 people lists (Emeritus, Staff,
+  // Graduate Students...) no main menu link pointed at, so none came over.
+  // A list a visitor could open from any menu D7 showed beside the content
+  // comes over like a main menu one: its links go through the Views page
+  // step below as hidden main menu links, and afterwards the ones that lead
+  // somewhere hang under the main menu link of the same section (People),
+  // in D7's order (HtmlToLayoutBuilder::sideMenuLinks()).
+  $side_temp = [];
+  $side_storage = \Drupal::entityTypeManager()->getStorage('menu_link_content');
+  $side_main_source = (string) ($var('menu_main_links_source') ?: 'main-menu');
+  $d7_alias_of = static function (string $path) use ($d7): string {
+    return (string) ($d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => $path])->fetchField() ?: $path);
+  };
+  $side_main_children = array_map($d7_alias_of, $d7->query('SELECT link_path FROM {menu_links} WHERE menu_name = :m AND hidden = 0 AND depth >= 2', [':m' => $side_main_source])->fetchCol());
+  $side_menus = [];
+  foreach ($d7->query("SELECT module, delta, region FROM {block} WHERE theme = :t AND status = 1 AND module IN ('menu', 'menu_block') ORDER BY weight, bid", [':t' => (string) $var('theme_default')])->fetchAll() as $sb) {
+    if (HtmlToLayoutBuilder::isHeaderRegion((string) $sb->region) || preg_match('/footer|bottom/i', (string) $sb->region)) {
+      continue;
+    }
+    $sm = HtmlToLayoutBuilder::headerBlockMenu((string) $sb->module, (string) $sb->delta, $var);
+    if ($sm !== NULL && !in_array($sm, ['main-menu', $side_main_source, 'user-menu', 'menu-social-buttons', 'secondary-menu'], TRUE)) {
+      $side_menus[$sm] = TRUE;
+    }
+  }
+  foreach (array_keys($side_menus) as $sm) {
+    $rows = array_map(static fn($r) => ['title' => (string) $r->link_title, 'path' => $d7_alias_of((string) $r->link_path), 'depth' => (int) $r->depth, 'hidden' => (int) $r->hidden, 'weight' => (int) $r->weight],
+      $d7->query('SELECT link_title, link_path, depth, hidden, weight FROM {menu_links} WHERE menu_name = :m', [':m' => $sm])->fetchAll());
+    foreach (HtmlToLayoutBuilder::sideMenuLinks($rows, $side_main_children) as $i => $sl) {
+      $uri = preg_match('#^node/(\d+)$#', $sl['path'], $snm) ? (($sn = $node_for($snm[1])) ? "entity:node/$sn" : NULL) : 'internal:/' . $sl['path'];
+      if ($uri === NULL) {
+        continue;
+      }
+      $temp = $side_storage->create(['menu_name' => 'main', 'title' => $sl['title'], 'link' => ['uri' => $uri], 'enabled' => FALSE, 'weight' => 900 + count($side_temp), 'expanded' => FALSE]);
+      $temp->save();
+      $side_temp[(int) $temp->id()] = ['menu' => $sm, 'path' => $sl['path'], 'title' => $sl['title']];
+    }
+  }
   foreach (\Drupal::entityTypeManager()->getStorage('menu_link_content')->loadByProperties(['menu_name' => 'main']) as $link) {
     $uri = (string) $link->get('link')->uri;
     if (!preg_match('#^(base|internal):/?([a-z0-9_\-/]+)$#i', $uri, $lm)) {
@@ -2534,6 +2572,54 @@ if ($phase === 'post') {
     $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 Views page /$path: a YaleSites page there now holds a View block ($kind" . ($category_note !== '' ? $category_note : ($filter !== '' ? ", affiliation {$filter}" : '')) . ($with_topics ? ', with a Category filter for its topics' : '') . ').';
     if ($calendar) {
       $out['notes'][] = "Calendar landing page /$path (calendar-landing-pages ruling): upcoming events, soonest first, then \"Past events\", newest first, 5 per page with a pager.";
+    }
+  }
+
+  // Side-menu list pages, second half: the links that now lead to a page hang
+  // under the main menu link of their section, in D7's order; the rest go.
+  if ($side_temp) {
+    $side_parents = [];
+    foreach ($side_storage->loadByProperties(['menu_name' => 'main', 'enabled' => 1]) as $ml) {
+      if ((string) $ml->getParentId() !== '') {
+        continue;
+      }
+      $muri = (string) $ml->get('link')->uri;
+      $mpath = preg_match('#^entity:node/(\d+)$#', $muri, $mm) ? $alias_manager->getAliasByPath('/node/' . $mm[1]) : preg_replace('#^(internal|base):#', '', $muri);
+      $side_parents['menu_link_content:' . $ml->uuid()] = trim((string) $mpath, '/');
+    }
+    $side_kept = [];
+    foreach ($side_temp as $tid => $info) {
+      $temp = $side_storage->load($tid);
+      if (!$temp) {
+        continue;
+      }
+      $turi = (string) $temp->get('link')->uri;
+      if (preg_match('#^(internal|base):/?(.+)$#', $turi, $tm)) {
+        $resolved = $alias_manager->getPathByAlias('/' . trim($tm[2], '/'));
+        $turi = preg_match('#^/node/(\d+)$#', $resolved, $rm) ? 'entity:node/' . $rm[1] : '';
+      }
+      $parent = $turi !== '' ? HtmlToLayoutBuilder::sectionParentKey($info['path'], $side_parents) : NULL;
+      if ($parent === NULL) {
+        $temp->delete();
+        continue;
+      }
+      $side_kept[$parent][] = [$temp, $turi, $info];
+    }
+    foreach ($side_kept as $parent => $kids) {
+      // One link alone isn't a section: it stays a page, linked as D7 linked it.
+      if (count($kids) < 2) {
+        $kids[0][0]->delete();
+        continue;
+      }
+      foreach ($kids as $i => [$temp, $turi, $info]) {
+        $temp->set('link', ['uri' => $turi]);
+        $temp->set('parent', $parent);
+        $temp->set('enabled', TRUE);
+        $temp->set('weight', $i);
+        $temp->save();
+      }
+      $out['notes'][] = sprintf('Side menu "%s": %d link(s) D7 showed beside the content are now under the main menu link for /%s, in D7\'s order (side-menu-list-pages): %s.', $kids[0][2]['menu'], count($kids), $side_parents[$parent],
+        implode(', ', array_map(static fn($k) => '"' . $k[2]['title'] . '"', $kids)));
     }
   }
 

@@ -2490,6 +2490,70 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Links of a D7 side menu worth a page check, in D7's order.
+   *
+   * Loop 2026-12-21 (mbb.yale.edu): the People section's side menu linked
+   * eight D7 people lists (Emeritus, Staff, Graduate Students...) that no
+   * main menu link pointed at, so none of them came over and their profiles
+   * were reachable from nowhere. Every list a visitor could open from a menu
+   * D7 showed comes over, not only main menu ones. Top-level visible links
+   * to site paths, sorted as D7 sorts a menu (weight, then title), one per
+   * path and per title, minus paths the main menu already links.
+   *
+   * @param array<int, array{title: string, path: string, depth: int, hidden: int, weight: int}> $rows
+   *   The menu's links.
+   * @param string[] $main_paths
+   *   Site paths (no leading slash) the main menu links.
+   *
+   * @return array<int, array{title: string, path: string}>
+   *   The links to check.
+   */
+  public static function sideMenuLinks(array $rows, array $main_paths): array {
+    usort($rows, static fn($a, $b) => [(int) $a['weight'], strtolower(trim($a['title']))] <=> [(int) $b['weight'], strtolower(trim($b['title']))]);
+    $main = array_flip(array_map(static fn($p) => strtolower(trim($p, '/')), $main_paths));
+    $out = [];
+    $paths = [];
+    $titles = [];
+    foreach ($rows as $r) {
+      $path = strtolower(trim((string) $r['path'], '/ '));
+      $title = self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode((string) $r['title'])));
+      if ((int) $r['depth'] !== 1 || (int) $r['hidden'] || $title === '' || $path === '' || $path === '<front>'
+        || preg_match('#^(https?:|mailto:|tel:|\#)#i', $path) || isset($main[$path]) || isset($paths[$path]) || isset($titles[strtolower($title)])) {
+        continue;
+      }
+      $paths[$path] = TRUE;
+      $titles[strtolower($title)] = TRUE;
+      $out[] = ['title' => $title, 'path' => $path];
+    }
+    return $out;
+  }
+
+  /**
+   * The main menu path a side-menu link's section hangs under, or NULL.
+   *
+   * Loop 2026-12-21 (mbb): /people/emeritus belongs under the main menu's
+   * People link (/people/faculty): the same first path word.
+   *
+   * @param string $path
+   *   The side-menu link's site path.
+   * @param string[] $main_paths
+   *   Main menu top-level link paths, keyed by anything (the key is returned).
+   */
+  public static function sectionParentKey(string $path, array $main_paths): int|string|null {
+    $first = explode('/', strtolower(trim($path, '/')))[0];
+    if ($first === '' || !str_contains(trim($path, '/'), '/')) {
+      return NULL;
+    }
+    foreach ($main_paths as $key => $main) {
+      $main = strtolower(trim((string) $main, '/'));
+      if ($main === $first || str_starts_with($main, $first . '/')) {
+        return $key;
+      }
+    }
+    return NULL;
+  }
+
+  /**
    * The links of a hand-written header block that is only a row of links.
    *
    * Loop 2026-12-21 (utility-nav-by-position): some D7 themes typed the
