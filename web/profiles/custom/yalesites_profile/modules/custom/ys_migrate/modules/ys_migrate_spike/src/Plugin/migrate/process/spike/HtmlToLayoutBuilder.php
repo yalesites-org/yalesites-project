@@ -10951,9 +10951,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * book citation made a URI over 255 characters, and saving its file entity
    * stopped the posts migration. The file name is cut (extension kept) and
    * a short hash of the full name keeps it unique.
+   *
+   * Loop round 7 (wggc): a PDF's preview image is saved next to it as
+   * "<name>.pdf.jpg", so a PDF fitted to exactly 255 still overflowed when
+   * its preview was saved, and the posts migration stopped again. A PDF
+   * leaves room for that suffix.
    */
   public static function fitFileUri(string $uri): string {
-    if (mb_strlen($uri) <= self::FILE_URI_MAX) {
+    $max = preg_match('/\.pdf$/i', $uri) ? self::FILE_URI_MAX - 4 : self::FILE_URI_MAX;
+    if (mb_strlen($uri) <= $max) {
       return $uri;
     }
     $dir = dirname($uri);
@@ -10962,7 +10968,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $ext = $dot !== FALSE && strlen($base) - $dot <= 6 ? substr($base, $dot) : '';
     $name = $ext !== '' ? substr($base, 0, $dot) : $base;
     $hash = '-' . substr(md5($base), 0, 8);
-    $room = self::FILE_URI_MAX - mb_strlen($dir . '/') - mb_strlen($hash . $ext);
+    $room = $max - mb_strlen($dir . '/') - mb_strlen($hash . $ext);
     return $dir . '/' . rtrim(mb_substr($name, 0, max(1, $room)), ' ._-') . $hash . $ext;
   }
 
