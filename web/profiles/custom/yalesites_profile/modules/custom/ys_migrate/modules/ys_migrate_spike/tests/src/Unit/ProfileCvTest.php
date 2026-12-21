@@ -5,12 +5,17 @@ namespace Drupal\Tests\ys_migrate_spike\Unit;
 use Drupal\block_content\BlockContentInterface;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Database;
+use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\Core\Entity\EntityStorageInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\File\FileSystemInterface;
+use Drupal\file\FileInterface;
+use Drupal\media\MediaInterface;
 use Drupal\migrate\Row;
 use Drupal\Tests\UnitTestCase;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
+use Symfony\Component\Filesystem\Filesystem;
 
 /**
  * A faculty CV shown in D7's people card is linked from the profile.
@@ -154,6 +159,73 @@ class ProfileCvTest extends UnitTestCase {
 
     // No CV on this person: no button.
     $this->assertSame([], $buttons->invoke($plugin, new Row(['uid' => 43], ['uid' => ['type' => 'integer']])));
+  }
+
+  /**
+   * A CV file shown only in the people card becomes a document and a button.
+   *
+   * Nelc's shape (37 people): field_cv is a file (fid), hidden on the user
+   * display and shown in the people card. The file branch of
+   * profileButtons() stages the PDF as document media and links it.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::profileButtons
+   */
+  public function testProfileGetsItsCvFileButton(): void {
+    $this->d7();
+    Database::getConnection('default', 'd7_spike')->query('CREATE TABLE file_managed (fid INTEGER, uri TEXT)');
+    Database::getConnection('default', 'd7_spike')->query("INSERT INTO file_managed VALUES (77, 'public://people/cv/frahm-cv.pdf')");
+
+    // A public:// folder on disk with the runner's staged copy of the CV.
+    $root = sys_get_temp_dir() . '/ys_cv_' . bin2hex(random_bytes(4));
+    mkdir($root . '/d7_source/people/cv', 0777, TRUE);
+    file_put_contents($root . '/d7_source/people/cv/frahm-cv.pdf', '%PDF-1.4 test');
+    $real = static fn(string $uri): string => str_replace('public://', $root . '/', $uri);
+    $fs = $this->createMock(FileSystemInterface::class);
+    $fs->method('realpath')->willReturnCallback($real);
+    $fs->method('prepareDirectory')->willReturnCallback(static function (&$dir) use ($real) {
+      @mkdir($real($dir), 0777, TRUE);
+      return TRUE;
+    });
+    $fs->method('copy')->willReturnCallback(static function ($from, $to) use ($real) {
+      copy($real($from), $real($to));
+      return $to;
+    });
+    $container = new ContainerBuilder();
+    $container->set('file_system', $fs);
+    \Drupal::setContainer($container);
+
+    $created = ['block_content' => [], 'file' => [], 'media' => []];
+    $file = $this->createMock(FileInterface::class);
+    $file->method('id')->willReturn(5);
+    $storages = [];
+    foreach (['block_content' => BlockContentInterface::class, 'file' => NULL, 'media' => MediaInterface::class] as $type => $class) {
+      $storage = $this->createMock(EntityStorageInterface::class);
+      $storage->method('create')->willReturnCallback(function (array $values) use (&$created, $type, $class, $file) {
+        $created[$type][] = $values;
+        return $class ? $this->createMock($class) : $file;
+      });
+      $storages[] = [$type, $storage];
+    }
+    $etm = $this->createMock(EntityTypeManagerInterface::class);
+    $etm->method('getStorage')->willReturnMap($storages);
+    $plugin = new HtmlToLayoutBuilder([], 'spike_html_to_layout_builder', [], $etm, $this->createMock(UuidInterface::class));
+    $buttons = new \ReflectionMethod(HtmlToLayoutBuilder::class, 'profileButtons');
+
+    try {
+      $row = new Row(['uid' => 42, 'field_cv' => [['fid' => 77]]], ['uid' => ['type' => 'integer']]);
+      $this->assertCount(1, $buttons->invoke($plugin, $row));
+      // The CV is copied to the migrated files folder as document media.
+      $this->assertFileExists($root . '/d7/people/cv/frahm-cv.pdf');
+      $this->assertSame([['uri' => 'public://d7/people/cv/frahm-cv.pdf', 'status' => 1, 'uid' => 1]], $created['file']);
+      $this->assertSame('document', $created['media'][0]['bundle']);
+      $this->assertSame(['target_id' => 5], $created['media'][0]['field_media_file']);
+      // And the profile's button links to it.
+      $this->assertSame('button_link', $created['block_content'][0]['type']);
+      $this->assertSame([['uri' => 'internal:/sites/default/files/d7/people/cv/frahm-cv.pdf', 'title' => 'CV']], $created['block_content'][0]['field_button_link']);
+    }
+    finally {
+      (new Filesystem())->remove($root);
+    }
   }
 
 }
