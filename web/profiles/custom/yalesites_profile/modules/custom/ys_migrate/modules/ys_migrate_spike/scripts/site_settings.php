@@ -3347,63 +3347,77 @@ if ($phase === 'post') {
     else {
       $tree = D7Context::sectionTree((int) $root_mlid);
     }
-    $root_d7 = (int) ($tree[0]['nid'] ?? 0);
-    $root_new = $root_d7 ? $lookup('migrate_map_spike_pages', $root_d7) : NULL;
-    $landing = $root_new ? $nodes->load($root_new) : NULL;
-    if (!$landing) {
-      $out['notes'][] = "Section menu \"$title\": no content collection (call-collections), and no migrated landing page to list its pages on.";
-      continue;
-    }
-    $children = [];
-    foreach (array_slice($tree, 1) as $item) {
-      if ((int) ($item['parent'] ?? 0) === $root_d7 && ($nid = $lookup('migrate_map_spike_pages', $item['nid'])) && ($child = $nodes->load($nid)) && $child->bundle() === 'page' && $child->hasField('field_tags')) {
-        $children[(int) $item['nid']] = $child;
+    // Loop round 6 (psychology /graduate/admissions): a page in the section
+    // that D7 left empty except for a menu of its own child pages gets the
+    // same child list, so it isn't a blank page.
+    $jobs = [[(int) ($tree[0]['nid'] ?? 0), $title, TRUE]];
+    foreach (array_slice($tree, 1) as $sub) {
+      $sub_nid = (int) ($sub['nid'] ?? 0);
+      $has_kids = $sub_nid && array_filter(array_slice($tree, 1), static fn($i) => (int) ($i['parent'] ?? 0) === $sub_nid);
+      $sub_new = $has_kids ? $lookup('migrate_map_spike_pages', $sub_nid) : NULL;
+      $sub_page = $sub_new ? $nodes->load($sub_new) : NULL;
+      if ($sub_page && $sub_page->bundle() === 'page' && HtmlToLayoutBuilder::layoutIsEmpty($sub_page->get('layout_builder__layout')->getSections())) {
+        $jobs[] = [$sub_nid, $sub_page->label(), FALSE];
       }
     }
-    if (!$children) {
-      $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s has no child pages to list.', $title, $landing->label());
-      continue;
-    }
-    $linked = D7Context::linkedNids($root_d7);
-    $to_list = HtmlToLayoutBuilder::childrenToList(array_keys($children), $linked);
-    if ($to_list === NULL) {
-      $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s already links to its child pages, so no second list.', $title, $landing->label());
-      continue;
-    }
-    $left_out_linked = array_diff_key($children, array_flip($to_list));
-    $children = array_intersect_key($children, array_flip($to_list));
-    $terms = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
-    $term = current($terms->loadByProperties(['vid' => 'tags', 'name' => $landing->label()])) ?: $terms->create(['vid' => 'tags', 'name' => $landing->label()]);
-    $term->save();
-    foreach ($children as $child) {
-      $tids = array_map('strval', array_column($child->get('field_tags')->getValue(), 'target_id'));
-      if (!in_array((string) $term->id(), $tids, TRUE)) {
-        $child->get('field_tags')->appendItem(['target_id' => (int) $term->id()]);
-        $child->save();
+    foreach ($jobs as [$root_d7, $title, $is_root]) {
+      $root_new = $root_d7 ? $lookup('migrate_map_spike_pages', $root_d7) : NULL;
+      $landing = $root_new ? $nodes->load($root_new) : NULL;
+      if (!$landing) {
+        $is_root && $out['notes'][] = "Section menu \"$title\": no content collection (call-collections), and no migrated landing page to list its pages on.";
+        continue;
       }
+      $children = [];
+      foreach (array_slice($tree, 1) as $item) {
+        if ((int) ($item['parent'] ?? 0) === $root_d7 && ($nid = $lookup('migrate_map_spike_pages', $item['nid'])) && ($child = $nodes->load($nid)) && $child->bundle() === 'page' && $child->hasField('field_tags')) {
+          $children[(int) $item['nid']] = $child;
+        }
+      }
+      if (!$children) {
+        $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s has no child pages to list.', $title, $landing->label());
+        continue;
+      }
+      $linked = D7Context::linkedNids($root_d7);
+      $to_list = HtmlToLayoutBuilder::childrenToList(array_keys($children), $linked);
+      if ($to_list === NULL) {
+        $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s already links to its child pages, so no second list.', $title, $landing->label());
+        continue;
+      }
+      $left_out_linked = array_diff_key($children, array_flip($to_list));
+      $children = array_intersect_key($children, array_flip($to_list));
+      $terms = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+      $term = current($terms->loadByProperties(['vid' => 'tags', 'name' => $landing->label()])) ?: $terms->create(['vid' => 'tags', 'name' => $landing->label()]);
+      $term->save();
+      foreach ($children as $child) {
+        $tids = array_map('strval', array_column($child->get('field_tags')->getValue(), 'target_id'));
+        if (!in_array((string) $term->id(), $tids, TRUE)) {
+          $child->get('field_tags')->appendItem(['target_id' => (int) $term->id()]);
+          $child->save();
+        }
+      }
+      $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+        'type' => 'view',
+        'info' => 'Pages in ' . $landing->label(),
+        'reusable' => FALSE,
+        'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams('pages', (string) $term->id(), 'list_item')],
+      ]);
+      $block->save();
+      $sections = $landing->get('layout_builder__layout')->getSections();
+      $sections[] = new Section('layout_onecol', ['label' => 'Content Section'], [
+        new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+          'id' => 'inline_block:view',
+          'label' => 'Pages in ' . $landing->label(),
+          'provider' => 'layout_builder',
+          'label_display' => FALSE,
+          'view_mode' => 'full',
+          'block_revision_id' => $block->getRevisionId(),
+          'context_mapping' => [],
+        ]),
+      ], ['layout_builder_lock' => ['lock' => []]]);
+      $landing->set('layout_builder__layout', $sections)->save();
+      $child_lists++;
+      $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s lists its %d child pages at the bottom (landing-children; A to Z, D7 menu order was: %s)%s.', $title, $landing->label(), count($children), implode(', ', array_map(static fn($c) => $c->label(), $children)), $left_out_linked ? '; left out because the page already links to them: ' . implode(', ', array_map(static fn($c) => $c->label(), $left_out_linked)) : '');
     }
-    $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
-      'type' => 'view',
-      'info' => 'Pages in ' . $landing->label(),
-      'reusable' => FALSE,
-      'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams('pages', (string) $term->id(), 'list_item')],
-    ]);
-    $block->save();
-    $sections = $landing->get('layout_builder__layout')->getSections();
-    $sections[] = new Section('layout_onecol', ['label' => 'Content Section'], [
-      new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
-        'id' => 'inline_block:view',
-        'label' => 'Pages in ' . $landing->label(),
-        'provider' => 'layout_builder',
-        'label_display' => FALSE,
-        'view_mode' => 'full',
-        'block_revision_id' => $block->getRevisionId(),
-        'context_mapping' => [],
-      ]),
-    ], ['layout_builder_lock' => ['lock' => []]]);
-    $landing->set('layout_builder__layout', $sections)->save();
-    $child_lists++;
-    $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s lists its %d child pages at the bottom (landing-children; A to Z, D7 menu order was: %s)%s.', $title, $landing->label(), count($children), implode(', ', array_map(static fn($c) => $c->label(), $children)), $left_out_linked ? '; left out because the page already links to them: ' . implode(', ', array_map(static fn($c) => $c->label(), $left_out_linked)) : '');
   }
   if ($child_lists) {
     $out['set']['landing:child_lists'] = ['value' => $child_lists, 'why' => 'D7 side menus: landing pages list their child pages instead of a content collection (loop-bucket board 2026-12-21)'];

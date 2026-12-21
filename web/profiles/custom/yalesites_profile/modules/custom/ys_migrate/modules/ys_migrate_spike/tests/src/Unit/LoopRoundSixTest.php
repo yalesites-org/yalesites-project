@@ -25,6 +25,51 @@ class LoopRoundSixTest extends UnitTestCase {
   }
 
   /**
+   * A layout with no blocks is empty.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::layoutIsEmpty
+   */
+  public function testLayoutIsEmpty(): void {
+    $empty = new class {
+
+      public function getLayoutId(): string {
+        return 'layout_onecol';
+      }
+
+      public function getComponents(): array {
+        return [];
+      }
+
+    };
+    $full = new class {
+
+      public function getLayoutId(): string {
+        return 'layout_onecol';
+      }
+
+      public function getComponents(): array {
+        return ['a' => 1];
+      }
+
+    };
+    $meta = new class {
+
+      public function getLayoutId(): string {
+        return 'ys_layout_page_meta';
+      }
+
+      public function getComponents(): array {
+        return ['title' => 1];
+      }
+
+    };
+    $this->assertTrue(HtmlToLayoutBuilder::layoutIsEmpty([$meta, $empty]));
+    $this->assertTrue(HtmlToLayoutBuilder::layoutIsEmpty([]));
+    $this->assertTrue(HtmlToLayoutBuilder::layoutIsEmpty([$empty]));
+    $this->assertFalse(HtmlToLayoutBuilder::layoutIsEmpty([$empty, $full]));
+  }
+
+  /**
    * Short teaser rows are cards; a row with long text means no cards.
    *
    * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::liveBlockCards

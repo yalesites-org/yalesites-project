@@ -9150,6 +9150,27 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Whether a layout has no blocks in its content sections.
+   *
+   * The page's own title and banner sections (page meta, moderation control)
+   * don't count.
+   *
+   * @param array $sections
+   *   Layout Builder sections (getLayoutId() and getComponents()).
+   */
+  public static function layoutIsEmpty(array $sections): bool {
+    foreach ($sections as $section) {
+      if (in_array($section->getLayoutId(), ['ys_layout_banner', 'ys_layout_page_meta'], TRUE)) {
+        continue;
+      }
+      if ($section->getComponents()) {
+        return FALSE;
+      }
+    }
+    return TRUE;
+  }
+
+  /**
    * The text with only the first occurrence of a part removed.
    *
    * Loop round 6 (psychology): removing every occurrence of a card's
