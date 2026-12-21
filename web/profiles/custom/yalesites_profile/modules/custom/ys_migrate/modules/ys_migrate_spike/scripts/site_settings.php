@@ -3186,6 +3186,33 @@ if ($phase === 'post') {
     $out['set']['posts:field_show_social_media_sharing'] = ['value' => $n, 'why' => 'D7 showed ShareThis buttons'];
   }
 
+  // --- Loop cycle 3 (EPE /videos): D7 lists of video items showed each
+  // video's thumbnail (video_embed_field saved it as a site file). An item
+  // with no teaser image gets that thumbnail, so its list keeps the photo.
+  $vthumbs = 0;
+  $vbuilder = NULL;
+  foreach ($d7->query("SELECT field_name FROM {field_config} WHERE type = 'video_embed_field' AND deleted = 0")->fetchCol() as $vfield) {
+    if (!preg_match('/^field_[a-z0-9_]+$/', (string) $vfield) || !$d7->schema()->tableExists("field_data_$vfield") || !$d7->schema()->fieldExists("field_data_$vfield", "{$vfield}_thumbnail_path")) {
+      continue;
+    }
+    foreach ($d7->query("SELECT entity_id, {$vfield}_thumbnail_path AS thumb FROM {field_data_$vfield} WHERE entity_type = 'node' AND deleted = 0 AND delta = 0")->fetchAll() as $v) {
+      $vsrc = HtmlToLayoutBuilder::publicUriSrc((string) $v->thumb);
+      $vnid = $vsrc ? ($lookup('migrate_map_spike_posts', $v->entity_id) ?: $lookup('migrate_map_spike_pages', $v->entity_id)) : NULL;
+      $vnode = $vnid ? $nodes->load($vnid) : NULL;
+      if (!$vnode || !$vnode->hasField('field_teaser_media') || !$vnode->get('field_teaser_media')->isEmpty()) {
+        continue;
+      }
+      $vbuilder ??= HtmlToLayoutBuilder::create(\Drupal::getContainer(), ['file_dest_dir' => 'd7'], 'spike_html_to_layout_builder', []);
+      if ($vmedia = $vbuilder->imageMediaFor($vsrc)) {
+        $vnode->set('field_teaser_media', $vmedia->id())->save();
+        $vthumbs++;
+      }
+    }
+  }
+  if ($vthumbs) {
+    $out['notes'][] = "Video thumbnails: $vthumbs item(s) with a video and no image got the video's D7 thumbnail as their teaser image, as D7's lists showed it.";
+  }
+
   // --- Events: the poster in the body is the teaser image (board, saga).
   if ($db->schema()->tableExists('migrate_map_spike_events')) {
     foreach ($db->query('SELECT destid1 FROM {migrate_map_spike_events} WHERE destid1 IS NOT NULL')->fetchCol() as $nid) {

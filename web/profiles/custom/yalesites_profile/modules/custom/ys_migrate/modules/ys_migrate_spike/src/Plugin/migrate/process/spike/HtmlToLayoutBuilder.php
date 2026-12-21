@@ -10542,6 +10542,27 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * The image media for an <img src>, migrated or made from an upload.
    */
+  /**
+   * The D7 site-relative src of a public:// file (D7 staged files).
+   *
+   * Loop cycle 3 (EPE): video_embed_field stores each video's thumbnail as
+   * public://video_embed_field_thumbnails/<provider>/<id>.jpg. NULL for
+   * anything that isn't a public file.
+   */
+  public static function publicUriSrc(string $uri): ?string {
+    if (!preg_match('#^public://(.+)$#', $uri, $m) || str_contains($m[1], '..')) {
+      return NULL;
+    }
+    return '/sites/default/files/' . implode('/', array_map('rawurlencode', explode('/', $m[1])));
+  }
+
+  /**
+   * A Media image for a D7 image src, made the way body images are.
+   */
+  public function imageMediaFor(string $src, string $alt = ''): ?object {
+    return $this->mediaForSrc($src, $alt);
+  }
+
   private function mediaForSrc(string $src, string $alt): ?object {
     // POC round 2 (saga): editors pasted images inline as data: URIs. Save
     // each one as a file so it comes over like any other image. When D7's
