@@ -123,10 +123,23 @@ class ExtraFields extends ProcessPluginBase {
       $skip = array_merge($skip, array_values(array_filter(PersonNode::picks((string) $type))));
     }
     $fields = [];
+    // Loop round 7 (wggc papers): a page-like type's own image and file
+    // fields D7 showed (the paper's photo above its text, the PDF link) were
+    // dropped; only galleries came over.
+    $lead_images = [];
+    $file_fields = [];
     foreach ($instances as $i) {
       $data = @unserialize((string) $i->data, ['allowed_classes' => FALSE]) ?: [];
       if (in_array($i->field_name, $skip, TRUE) || !FieldShown::shown($data)) {
         continue;
+      }
+      if ($page_mode && !$collections_only && $entity === 'node') {
+        if ($i->type === 'image' && (int) $i->cardinality === 1) {
+          $lead_images[] = (string) $i->field_name;
+        }
+        elseif ($i->type === 'file') {
+          $file_fields[] = ['name' => (string) $i->field_name, 'label' => ($data['display']['default']['label'] ?? 'above') === 'hidden' ? '' : trim((string) ($data['label'] ?? ''))];
+        }
       }
       // Rule gaps (Michael, 2026-12-03, terms): every migrated node keeps its
       // D7 terms as real terms, pages included.
@@ -258,10 +271,27 @@ class ExtraFields extends ProcessPluginBase {
       $out[$profile || self::isByline($f) ? 'top' : 'bottom'] .= $page_mode && count($values) > 1 && $f['type'] === 'entityreference'
         ? self::listLine($f['label'], $values) : self::line($f['label'], $values);
     }
+    $gallery = $page_mode && (\Drupal::state()->get('ys_migrate_spike.listed_types', [])[(string) $type] ?? '') === 'gallery';
+    if ($lead_images && !$gallery) {
+      try {
+        $out['top'] = self::galleryHtml($lead_images, (int) $nid) . $out['top'];
+      }
+      catch (\Exception) {
+      }
+    }
+    foreach ($file_fields as $ff) {
+      try {
+        if ($links = self::fileLinks($ff['name'], (int) $nid)) {
+          $out['bottom'] .= self::line($ff['label'], $links);
+        }
+      }
+      catch (\Exception) {
+      }
+    }
     // Batch-3 calls board (Michael, 2026-11-02, menu-linked-views-pages): a
     // listed type with a multi-image field (eall's galleries) shows those
     // images under the body; three or more become a Gallery block.
-    if ($page_mode && (\Drupal::state()->get('ys_migrate_spike.listed_types', [])[(string) $type] ?? '') === 'gallery') {
+    if ($gallery) {
       try {
         $out['bottom'] .= self::galleryHtml(array_values(array_filter(array_map(static fn($i) => $i->type === 'image' ? (string) $i->field_name : '', $instances))), (int) $nid);
       }
@@ -488,6 +518,40 @@ class ExtraFields extends ProcessPluginBase {
       $imgs .= '<img src="' . htmlspecialchars($img['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($img['alt'], ENT_QUOTES) . '">';
     }
     return $imgs !== '' ? "<div>$imgs</div>" : '';
+  }
+
+  /**
+   * Links to a node's files in a D7 file field, as D7's file formatter drew.
+   *
+   * @return string[]
+   *   Each an <a> to the file's /sites/default/files/ URL, named by its
+   *   description or file name.
+   */
+  public static function fileLinks(string $field, int $nid): array {
+    if (!preg_match('/^field_[a-z0-9_]+$/', $field)) {
+      return [];
+    }
+    $db = D7Context::db();
+    if (!$db->schema()->tableExists("field_data_$field")) {
+      return [];
+    }
+    $desc = $db->schema()->fieldExists("field_data_$field", "{$field}_description") ? "a.{$field}_description" : "''";
+    $links = [];
+    foreach ($db->query("SELECT fm.uri, fm.filename, $desc AS description FROM {field_data_$field} a JOIN {file_managed} fm ON fm.fid = a.{$field}_fid
+      WHERE a.entity_type = 'node' AND a.entity_id = :n AND a.deleted = 0 AND fm.uri LIKE 'public://%' ORDER BY a.delta", [':n' => $nid])->fetchAll() as $f) {
+      $links[] = self::fileLink((string) $f->uri, (string) $f->filename, (string) $f->description);
+    }
+    return $links;
+  }
+
+  /**
+   * One file link: its public URL, named by its description or file name.
+   */
+  public static function fileLink(string $uri, string $filename, string $description = ''): string {
+    $rel = substr($uri, strlen('public://'));
+    $url = '/sites/default/files/' . implode('/', array_map('rawurlencode', explode('/', $rel)));
+    $name = trim($description) !== '' ? trim($description) : $filename;
+    return '<a href="' . htmlspecialchars($url, ENT_QUOTES) . '">' . htmlspecialchars($name, ENT_NOQUOTES) . '</a>';
   }
 
   /**
