@@ -2359,7 +2359,12 @@ final class D7Context {
       // Demo board (Michael, Dec 8, Chubb "Fall 2026 Chubb Fellow"): a view
       // of a type that became posts (fellows) is a post list, whatever the
       // view is called.
-      return self::typesArePosts($types, $map) ? 'post_list' : NULL;
+      if (self::typesArePosts($types, $map)) {
+        return 'post_list';
+      }
+      // Loop round 6 (psychology /events): a view of an event-like type that
+      // became events (talks) is an event list, whatever the view is called.
+      return self::typesAreEvents($types, $map) ? 'event_list' : NULL;
     }
     try {
       $types = self::viewDisplayTypes($view_delta);
@@ -2619,6 +2624,21 @@ final class D7Context {
       'exposed' => $exposed,
       'sort' => $sort,
     ];
+  }
+
+  /**
+   * Whether every D7 type a list shows became events.
+   */
+  public static function typesAreEvents(array $types, array $map): bool {
+    if (!$types) {
+      return FALSE;
+    }
+    foreach ($types as $t) {
+      if (($map[(string) $t] ?? ($t === 'event' ? 'event' : NULL)) !== 'event') {
+        return FALSE;
+      }
+    }
+    return TRUE;
   }
 
   /**

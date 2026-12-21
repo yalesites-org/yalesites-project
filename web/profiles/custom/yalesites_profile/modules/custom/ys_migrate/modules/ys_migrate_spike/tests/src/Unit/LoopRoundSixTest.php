@@ -105,4 +105,16 @@ class LoopRoundSixTest extends UnitTestCase {
     $this->assertTrue(HtmlToLayoutBuilder::pageDrawsMain('<main>no block ids</main>'));
   }
 
+  /**
+   * A list of a type that became events is an event list.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::typesAreEvents
+   */
+  public function testTypesAreEvents(): void {
+    $map = ['talks' => 'event', 'news' => 'post'];
+    $this->assertTrue(D7Context::typesAreEvents(['talks'], $map));
+    $this->assertTrue(D7Context::typesAreEvents(['event'], $map));
+    $this->assertFalse(D7Context::typesAreEvents(['talks', 'news'], $map));
+    $this->assertFalse(D7Context::typesAreEvents([], $map));
+  }
 }
