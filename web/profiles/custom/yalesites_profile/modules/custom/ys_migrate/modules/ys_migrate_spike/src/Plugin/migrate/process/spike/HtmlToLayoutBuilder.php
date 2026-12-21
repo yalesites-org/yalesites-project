@@ -6127,7 +6127,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $blocks[] = $block;
           break;
         }
-        $this->report("Embed didn't match a ys_embed source, flagged for the embed audit: {$part['src']}");
+        // My-maps (Michael, loop-bucket board 2026-12-21): not built; the
+        // platform ticket yalesites-org/YaleSites-Internal#1315 covers it.
+        $this->report(self::isMyMaps((string) $part['src'])
+          ? "Google My Maps map not carried over (yalesites-org/YaleSites-Internal#1315): {$part['src']}"
+          : "Embed didn't match a ys_embed source, flagged for the embed audit: {$part['src']}");
         $blocks[] = $this->placeholder($part['src']);
         break;
 
@@ -8131,6 +8135,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return FALSE;
     }
     return !$has_target && !$routed;
+  }
+
+  /**
+   * Whether an embed is a Google My Maps map (google.com/maps/d/...).
+   */
+  public static function isMyMaps(string $src): bool {
+    return (bool) preg_match('#^(https?:)?//(www\.)?google\.[a-z.]+/maps/d/#i', trim($src));
   }
 
   /**
