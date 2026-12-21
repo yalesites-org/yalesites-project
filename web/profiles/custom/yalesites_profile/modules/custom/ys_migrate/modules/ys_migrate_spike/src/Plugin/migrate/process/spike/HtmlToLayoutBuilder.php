@@ -8134,6 +8134,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Whether a D7 router entry is the Yale template's photo galleries list.
+   *
+   * Call-galleries (Michael, loop-bucket board 2026-12-21, "a page per
+   * gallery plus a list page"): the Yale D7 template lists its "slideshow"
+   * posts on /galleries, a view defined in code (no views_display row), so
+   * only D7's router shows it: views_page with the "galleries" view.
+   */
+  public static function isTemplateGalleriesRoute(string $page_callback, string $page_arguments): bool {
+    $args = @unserialize($page_arguments, ['allowed_classes' => FALSE]);
+    return $page_callback === 'views_page' && is_array($args) && ($args[0] ?? NULL) === 'galleries';
+  }
+
+  /**
    * Whether a D7 menu path led nowhere on D7 itself.
    *
    * Dead-menu-links (Michael, loop-bucket board 2026-12-21): an internal

@@ -304,6 +304,29 @@ if ($phase === 'pre') {
     $out['notes'][] = sprintf('D7 type "%s" (%d published) has a main menu link to one of its items (/%s): its items came over as %s (menu-linked-views-pages ruling).', $mtype, $types[$mtype] ?? 0, $mpath,
       ['gallery' => 'pages, each with its images as a Gallery', 'post' => 'posts', 'page' => 'pages'][$listed[$mtype]]);
   }
+  // Call-galleries (Michael, loop-bucket board 2026-12-21, "a page per
+  // gallery plus a list page"): the Yale template's photo galleries
+  // ("slideshow" posts its code-defined /galleries view lists) come over as
+  // a page per gallery, each with its photos as a Gallery, at its D7 URL;
+  // /galleries lists them as cards (post phase). A site whose homepage is a
+  // slideshow node keeps the front-only rule (changlab).
+  if (!empty($types['slideshow']) && !isset($map['slideshow']) && !isset($listed['slideshow']) && $d7->schema()->tableExists('menu_router')) {
+    $groute = $d7->query("SELECT page_callback, page_arguments FROM {menu_router} WHERE path = 'galleries'")->fetchObject();
+    $front_src = (string) $var('site_frontpage');
+    $landed_src = trim((string) ($probe['landedPath'] ?? ''), '/');
+    $landed_src = $landed_src === '' || preg_match('#^node/\d+$#', $landed_src) ? $landed_src : (string) $d7->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $landed_src])->fetchField();
+    $front_slideshow = FALSE;
+    foreach ([$front_src, $landed_src] as $fsrc) {
+      if (preg_match('#^node/(\d+)$#', $fsrc, $fm) && $d7->query('SELECT type FROM {node} WHERE nid = :n', [':n' => $fm[1]])->fetchField() === 'slideshow') {
+        $front_slideshow = TRUE;
+      }
+    }
+    if ($groute && !$front_slideshow && HtmlToLayoutBuilder::isTemplateGalleriesRoute((string) $groute->page_callback, (string) $groute->page_arguments)) {
+      $listed['slideshow'] = 'gallery';
+      $map['slideshow'] = 'page';
+      $out['notes'][] = sprintf('D7 photo galleries ("slideshow", %d published) came over as a page per gallery at its D7 URL, each with its photos as a Gallery; /galleries lists them as cards (call-galleries).', $types['slideshow']);
+    }
+  }
   // Unmigrated-content audit (Michael's rulings, 2026-12-18): types no rule
   // above takes go through the recovery rules (TypeMap::recoveryRule), each
   // type in exactly one. People records: profiles, one Affiliation per type.
@@ -1923,6 +1946,12 @@ if ($phase === 'post') {
     if ($biblio_list) {
       $row = (object) ['name' => 'biblio', 'base_table' => 'node', 'id' => 'page', 'display_options' => ''];
     }
+    // Call-galleries (loop-bucket board 2026-12-21): the Yale template's
+    // /galleries view is defined in code; it listed the slideshow posts
+    // newest first, so its page is Custom Cards of their pages.
+    if (!$row && $path === 'galleries' && (((array) \Drupal::state()->get('ys_migrate_spike.listed_types', []))['slideshow'] ?? '') === 'gallery') {
+      $row = (object) ['name' => 'galleries', 'base_table' => 'node', 'id' => 'page', 'display_options' => serialize(['filters' => ['type' => ['value' => ['slideshow' => 'slideshow']]], 'sorts' => ['created' => ['order' => 'DESC']]])];
+    }
     // A view defined in code (a Yale D7 feature module, as instrumentation's
     // news) has no views_display row. When D7 had no node at the path and its
     // last word names a list kind, the path is that view's page (hub feedback
@@ -2309,7 +2338,7 @@ if ($phase === 'post') {
       }
       $view_pages++;
       $out['notes'][] = sprintf('Menu link "%s" pointed at the D7 Views page /%s (%s): a YaleSites page there now holds %s (menu-linked-views-pages ruling).', $link->label(), $path, $row->name,
-        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => $plugin === 'inline_block:text' ? "a list of links to its $count post(s), in D7's order" : "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'media_view' => sprintf('a Pages View of the "%s" page Category (%d page(s)), media ruling', $media_label ?? '', $count), 'photos' => "a Gallery of $count photo(s), and $moved old item URL(s) redirect to it (media ruling)", 'page' => "Custom Cards of $count page(s)" . (!empty($with_text) ? ", $with_text with the text D7 showed under the title (a long text is trimmed to its first paragraph; the full text is on each page)" : '')][$mode]);
+        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => $plugin === 'inline_block:text' ? "a list of links to its $count post(s), in D7's order" : "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'media_view' => sprintf('a Pages View of the "%s" page Category (%d page(s)), media ruling', $media_label ?? '', $count), 'photos' => "a Gallery of $count photo(s), and $moved old item URL(s) redirect to it (media ruling)", 'gallery' => "Custom Cards of $count gallery page(s), newest first (call-galleries)", 'page' => "Custom Cards of $count page(s)" . (!empty($with_text) ? ", $with_text with the text D7 showed under the title (a long text is trimmed to its first paragraph; the full text is on each page)" : '')][$mode]);
       if ($banner || $intro !== '') {
         $out['notes'][] = sprintf('/%s: what D7 showed above the list came too: %s (card-landing-banner-intro).', $path, implode(' and ', array_filter([$banner ? 'its header image as the Image Banner' : '', $intro !== '' ? 'the view\'s header text as a Text block above the list' : ''])));
       }
