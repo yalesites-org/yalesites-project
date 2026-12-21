@@ -1413,7 +1413,25 @@ final class D7Context {
       $block->php = TRUE;
       $block->body = static::withoutPhp((string) $block->body);
     }
+    // Loop round 7 (wggc): a block that is only a D7 login link (a "Login"
+    // button image linking to /user) came over as a homepage image link to
+    // the YaleSites login. Same ruling as footer login links: dropped.
+    if ($block && self::loginOnly((string) $block->body)) {
+      return NULL;
+    }
     return $block;
+  }
+
+  /**
+   * Whether HTML is nothing but links to the D7 login (user, user/login, cas).
+   */
+  public static function loginOnly(string $html): bool {
+    $login = '#<a\b[^>]*\bhref\s*=\s*["\'](?:https?://[^/"\']+)?/?(?:user(?:/login)?|cas)/?(?:\?[^"\']*)?["\'][^>]*>.*?</a>#is';
+    if (!preg_match($login, $html)) {
+      return FALSE;
+    }
+    $rest = preg_replace($login, '', $html);
+    return trim(html_entity_decode(strip_tags((string) $rest), ENT_QUOTES | ENT_HTML5), " \t\n\r\0\x0B\xC2\xA0") === '' && !preg_match('/<(img|iframe|video)\b/i', (string) $rest);
   }
 
   /**
