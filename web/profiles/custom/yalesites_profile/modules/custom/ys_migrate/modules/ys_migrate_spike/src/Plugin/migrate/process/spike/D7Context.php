@@ -894,6 +894,50 @@ final class D7Context {
   }
 
   /**
+   * Whether a D7 people view placed as a block shows a user field.
+   *
+   * Yalesites-org/d7-migration#56 (nelc, yalesite813): the Yale template
+   * hides field_cv on the user display and shows it in the "people card",
+   * a block of the users view in the sidebar of each person's page. Counts
+   * a views block enabled in the default theme, on a view of D7 users,
+   * whose display (or the view's default display) lists the field and
+   * doesn't exclude it.
+   */
+  public static function userFieldInViewBlock(string $field): bool {
+    $db = self::db();
+    if (!$db->schema()->tableExists('views_view') || !$db->schema()->tableExists('views_display')) {
+      return FALSE;
+    }
+    $deltas = $db->query("SELECT delta FROM {block} WHERE module = 'views' AND theme = :t AND status = 1 AND region <> '-1'",
+      [':t' => (string) self::variable('theme_default')])->fetchCol();
+    foreach ($deltas as $delta) {
+      [$view, $display] = explode('-', self::viewDelta((string) $delta), 2) + [1 => 'default'];
+      $rows = $db->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND v.base_table = 'users' AND d.id IN (:d[])",
+        [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+      $fields = NULL;
+      foreach ([$display, 'default'] as $id) {
+        $o = isset($rows[$id]) ? (@unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) ?: []) : [];
+        if ($fields === NULL && isset($o['fields'])) {
+          $fields = (array) $o['fields'];
+        }
+      }
+      foreach ($fields ?? [] as $f) {
+        if (($f['field'] ?? '') === $field && empty($f['exclude'])) {
+          return TRUE;
+        }
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Whether D7 showed a user field on a person's page, either way above.
+   */
+  public static function userFieldOnProfile(string $field): bool {
+    return self::userFieldShown($field) || self::userFieldInViewBlock($field);
+  }
+
+  /**
    * A D7 managed file's URI, or ''.
    */
   public static function fileUri(int $fid): string {

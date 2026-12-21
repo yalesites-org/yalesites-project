@@ -10387,13 +10387,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($web !== '' && D7Context::userFieldShown('field_website')) {
       $links[] = ['uri' => self::linkUri(LinkUri::uri($web)), 'title' => 'Website'];
     }
-    // Luogroup's CV is a link field (a Google Drive URL), not a file.
+    // Yalesites-org/d7-migration#56 (nelc): the CV may be hidden on the
+    // user display and shown in the people card block instead.
     $cv_link = trim((string) ($row->getSourceProperty('field_cv')[0]['url'] ?? ''));
-    if ($cv_link !== '' && D7Context::userFieldShown('field_cv')) {
+    $cv = (string) ($row->getSourceProperty('field_cv')[0]['fid'] ?? '');
+    $cv_shown = ($cv_link !== '' || $cv !== '') && D7Context::userFieldOnProfile('field_cv');
+    // Luogroup's CV is a link field (a Google Drive URL), not a file.
+    if ($cv_link !== '' && $cv_shown) {
       $links[] = ['uri' => self::linkUri(LinkUri::uri($cv_link)), 'title' => 'CV'];
     }
-    $cv = (string) ($row->getSourceProperty('field_cv')[0]['fid'] ?? '');
-    $uri = $cv !== '' && D7Context::userFieldShown('field_cv') ? D7Context::fileUri((int) $cv) : '';
+    $uri = $cv !== '' && $cv_shown ? D7Context::fileUri((int) $cv) : '';
     if (str_starts_with($uri, 'public://')) {
       $rel = substr($uri, strlen('public://'));
       if ($this->mediaFromStaged('public://' . $this->destDir() . '/' . $rel, 'document', 'field_media_file', '')) {
