@@ -849,7 +849,15 @@ final class D7Context {
     }
     $body = $db->schema()->tableExists('field_data_body') ? (string) $db->query("SELECT body_value FROM {field_data_body} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => $nid])->fetchField() : '';
     preg_match_all('/href="([^"]+)"/i', $body, $m);
-    foreach ($m[1] as $href) {
+    $hrefs = $m[1];
+    // A picked stand-in item (Nursing's redirect type) leads to its target.
+    foreach ($out as $ref) {
+      $item = self::viewModeItem($ref, 'default');
+      if ($item && !str_starts_with($item['href'], '/node/')) {
+        $hrefs[] = $item['href'];
+      }
+    }
+    foreach ($hrefs as $href) {
       $path = trim((string) parse_url(html_entity_decode($href), PHP_URL_PATH), '/');
       if (preg_match('#^node/(\d+)$#', $path, $n)) {
         $out[] = (int) $n[1];
