@@ -6183,6 +6183,60 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Lifts an [accordion] shortcode out of the boxes it sits in.
+   *
+   * Nursing-notes board (Michael, 2026-12-21, accordion-tags-anywhere): the
+   * shortcode becomes an Accordion wherever D7 put it, not only at the top
+   * of the body. Nursing's Master of Nursing page wraps it in a spacing div.
+   * A box sitting next to a column with a picture is a people grid (CCAB),
+   * where the people View wins over the accordion ("views > collapsable
+   * content"), so that one stays as it is.
+   *
+   * @return int
+   *   How many wrappers were lifted.
+   */
+  public static function liftAccordionWrappers(\DOMElement $root): int {
+    $lifted = 0;
+    $wrappers = ['div', 'section', 'article', 'center', 'span', 'font'];
+    do {
+      $changed = FALSE;
+      foreach (iterator_to_array($root->getElementsByTagName('*')) as $el) {
+        if ($el === $root || !$el->parentNode || !in_array(strtolower($el->tagName), $wrappers, TRUE)) {
+          continue;
+        }
+        $opens = FALSE;
+        foreach ($el->childNodes as $c) {
+          if (($c instanceof \DOMElement || $c instanceof \DOMText) && preg_match('/^\[accordion[^\]]*\]$/i', self::trimSpace($c->textContent))) {
+            $opens = TRUE;
+            break;
+          }
+        }
+        if (!$opens) {
+          continue;
+        }
+        $beside_picture = FALSE;
+        foreach ($el->parentNode->childNodes as $sib) {
+          if ($sib !== $el && $sib instanceof \DOMElement && (strtolower($sib->tagName) === 'img' || $sib->getElementsByTagName('img')->length)) {
+            $beside_picture = TRUE;
+            break;
+          }
+        }
+        if ($beside_picture) {
+          continue;
+        }
+        while ($el->firstChild) {
+          $el->parentNode->insertBefore($el->firstChild, $el);
+        }
+        $el->parentNode->removeChild($el);
+        $lifted++;
+        $changed = TRUE;
+        break;
+      }
+    } while ($changed);
+    return $lifted;
+  }
+
+  /**
    * Splits body HTML into ordered parts.
    *
    * @return array<int, array<string, mixed>>
@@ -6232,6 +6286,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     self::definitionLists($doc, $root);
     if (BlockGaps::markLinkGrids($doc, $root)) {
       self::$splitNotes[] = 'Back-to-back headed link lists became one Link Grid, a column per list (block-gap-link-grid-multi)';
+    }
+    if (self::liftAccordionWrappers($root)) {
+      self::$splitNotes[] = 'An accordion shortcode inside a box was lifted out so it became an Accordion (accordion-tags-anywhere)';
     }
 
     $pieces = [];
