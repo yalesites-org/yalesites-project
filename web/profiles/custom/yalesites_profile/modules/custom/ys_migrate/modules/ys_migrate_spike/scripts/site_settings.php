@@ -3970,6 +3970,38 @@ if ($phase === 'post') {
     $out['notes'][] = 'Teaser images turned off on lists whose first page mostly has none: ' . implode('; ', $off) . '.';
   }
 
+  // --- Empty filters (loop round 4, EPE Essay Library): a post, event or
+  // resource list whose items have no category or no date offers no
+  // Category or Year filter (it would read "No options available").
+  $empty_filters = [];
+  $filter_ids = [];
+  foreach (['block_content__field_view_params', 'block_content__field_view_resource_params'] as $t) {
+    if ($db->schema()->tableExists($t)) {
+      $filter_ids = array_merge($filter_ids, $db->query("SELECT DISTINCT entity_id FROM {{$t}}")->fetchCol());
+    }
+  }
+  $type_has = static function (array $types, string $table, string $column) use ($db): bool {
+    return $db->schema()->tableExists($table) && (bool) $db->query("SELECT 1 FROM {{$table}} f JOIN {node_field_data} n ON n.nid = f.entity_id WHERE n.status = 1 AND n.type IN (:t[]) AND f.$column IS NOT NULL LIMIT 1", [':t[]' => $types])->fetchField();
+  };
+  foreach ($block_store->loadMultiple(array_unique($filter_ids)) as $block) {
+    $params = $list_params($block);
+    $types = array_values((array) ($params['filters']['types'] ?? []));
+    $opts = (array) ($params['exposed_filter_options'] ?? []);
+    if (!$params || !$types || array_diff($types, ['post', 'event', 'resource']) || (!isset($opts['show_category_filter']) && !isset($opts['show_year_filter']))) {
+      continue;
+    }
+    $date_table = $types === ['event'] ? ['node__field_event_date', 'field_event_date_value'] : ['node__field_publish_date', 'field_publish_date_value'];
+    [$params, $dropped] = HtmlToLayoutBuilder::withoutEmptyFilters($params, $type_has($types, 'node__field_category', 'field_category_target_id'), $type_has($types, ...$date_table));
+    if ($dropped) {
+      $field = $block->hasField('field_view_params') && !$block->get('field_view_params')->isEmpty() ? 'field_view_params' : 'field_view_resource_params';
+      $block->set($field, ['params' => json_encode($params)])->save();
+      $empty_filters[] = sprintf('%s (%s)', $block->label(), implode(' and ', $dropped));
+    }
+  }
+  if ($empty_filters) {
+    $out['notes'][] = 'Filters with nothing to pick left off: ' . implode('; ', $empty_filters) . '.';
+  }
+
   // --- Rule gaps (Michael, 2026-12-03, list-blocks): every list is the
   // platform's per-type list block (Posts, Events, Pages, Profiles or
   // Resources, in its card, condensed or list display), not the generic View

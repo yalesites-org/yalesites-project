@@ -8463,6 +8463,33 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * A list's filters with the ones that would offer no choices taken off.
+   *
+   * Loop round 4 (EPE, 2026-12-21): the Essay Library list showed a Category
+   * filter reading "No options available" and a Published Year filter, but
+   * none of its 41 publications had a category or a year. A filter with
+   * nothing to pick is dropped; the search box stays.
+   *
+   * @return array
+   *   [the params, the labels of the filters dropped].
+   */
+  public static function withoutEmptyFilters(array $params, bool $has_category, bool $has_year): array {
+    $opts = (array) ($params['exposed_filter_options'] ?? []);
+    $dropped = [];
+    if (!$has_category && isset($opts['show_category_filter'])) {
+      unset($opts['show_category_filter']);
+      $params['category_filter_label'] = NULL;
+      $dropped[] = 'Category';
+    }
+    if (!$has_year && isset($opts['show_year_filter'])) {
+      unset($opts['show_year_filter']);
+      $dropped[] = 'Year';
+    }
+    $params['exposed_filter_options'] = $opts;
+    return [$params, $dropped];
+  }
+
+  /**
    * Resource View params with the Year and Category filters turned on.
    *
    * Publications ruling (Michael, 2026-12-18, yalesites-org/d7-migration#42):
