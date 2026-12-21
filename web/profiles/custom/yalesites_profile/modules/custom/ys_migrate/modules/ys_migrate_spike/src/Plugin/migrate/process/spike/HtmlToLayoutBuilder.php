@@ -6240,11 +6240,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         if (!$opens) {
           continue;
         }
+        // A people grid is a row of a few columns: a picture column beside
+        // the box. A picture elsewhere on the page (a photo above the text)
+        // doesn't count.
         $beside_picture = FALSE;
-        foreach ($el->parentNode->childNodes as $sib) {
-          if ($sib !== $el && $sib instanceof \DOMElement && (strtolower($sib->tagName) === 'img' || $sib->getElementsByTagName('img')->length)) {
-            $beside_picture = TRUE;
-            break;
+        $row = array_filter(iterator_to_array($el->parentNode->childNodes), static fn($n) => $n instanceof \DOMElement);
+        if ($el->parentNode !== $root && count($row) <= 4) {
+          foreach ($row as $sib) {
+            if ($sib !== $el && in_array(strtolower($sib->tagName), ['div', 'td', 'section'], TRUE) && $sib->getElementsByTagName('img')->length
+              && mb_strlen(self::trimSpace($sib->textContent)) < 200) {
+              $beside_picture = TRUE;
+              break;
+            }
           }
         }
         if ($beside_picture) {

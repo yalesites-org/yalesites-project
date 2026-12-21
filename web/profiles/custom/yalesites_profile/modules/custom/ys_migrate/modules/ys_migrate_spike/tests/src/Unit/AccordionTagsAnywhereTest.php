@@ -24,6 +24,9 @@ class AccordionTagsAnywhereTest extends UnitTestCase {
     $this->assertCount(1, $acc);
     $this->assertSame(['Pathways Forward', 'Who Can Apply'], array_column($acc[0]['items'], 'heading'));
     $this->assertStringNotContainsString('[accordion]', json_encode($parts));
+    // Nursing build: a page photo placed above the text is not a people column.
+    $parts = HtmlToLayoutBuilder::splitHtml('<p><img src="/sites/default/files/mn.jpg" alt=""></p>' . $html);
+    $this->assertCount(1, array_filter($parts, static fn($p) => $p['type'] === 'accordion'));
   }
 
   /**
