@@ -789,7 +789,10 @@ final class D7Context {
     }
     $out = [];
     foreach ($items as $i) {
-      $out[] = '<h2>' . $esc($i['title']) . '</h2>'
+      // A box (no button: Nursing's contact box) takes a small heading, as
+      // D7 drew it; a stack of picks on the page takes section headings.
+      $h = $buttons ? 'h2' : 'h3';
+      $out[] = "<$h>" . $esc($i['title']) . "</$h>"
         . ($i['img'] ? '<p><img src="' . htmlspecialchars($i['img']['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($i['img']['alt'], ENT_QUOTES) . '"></p>' : '')
         . $i['html']
         . ($buttons ? '<p><a class="btn" href="' . htmlspecialchars($i['href'], ENT_QUOTES) . '">' . $esc($i['title']) . '</a></p>' : '');

@@ -45,6 +45,8 @@ class PageFieldBoxesTest extends UnitTestCase {
     ]], FALSE);
     $this->assertStringContainsString('Office of Admissions', $html);
     $this->assertStringNotContainsString('/node/145', $html);
+    // A sidebar box keeps a small heading, as D7 drew it.
+    $this->assertStringStartsWith('<h3>Reach Out', $html);
   }
 
 }
