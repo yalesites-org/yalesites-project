@@ -831,6 +831,37 @@ final class D7Context {
   }
 
   /**
+   * D7 nodes a node already links to: its references and body links.
+   *
+   * Landing-children (loop-bucket board 2026-12-21): a landing page that
+   * already leads to its child pages gets no second list of them.
+   *
+   * @return int[]
+   */
+  public static function linkedNids(int $nid): array {
+    $db = self::db();
+    $type = (string) $db->query('SELECT type FROM {node} WHERE nid = :n', [':n' => $nid])->fetchField();
+    $out = [];
+    foreach ($db->query("SELECT i.field_name FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0 AND c.type = 'entityreference'", [':b' => $type])->fetchCol() as $f) {
+      if (preg_match('/^[a-z0-9_]+$/', $f)) {
+        array_push($out, ...array_map('intval', $db->query("SELECT {$f}_target_id FROM {field_data_$f} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => $nid])->fetchCol()));
+      }
+    }
+    $body = $db->schema()->tableExists('field_data_body') ? (string) $db->query("SELECT body_value FROM {field_data_body} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => $nid])->fetchField() : '';
+    preg_match_all('/href="([^"]+)"/i', $body, $m);
+    foreach ($m[1] as $href) {
+      $path = trim((string) parse_url(html_entity_decode($href), PHP_URL_PATH), '/');
+      if (preg_match('#^node/(\d+)$#', $path, $n)) {
+        $out[] = (int) $n[1];
+      }
+      elseif ($path !== '' && ($src = (string) $db->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $path])->fetchField()) && preg_match('#^node/(\d+)$#', $src, $n)) {
+        $out[] = (int) $n[1];
+      }
+    }
+    return array_values(array_unique($out));
+  }
+
+  /**
    * A referenced D7 node as a card: teaser image, title, teaser text, link.
    */
   public static function nodeCardHtml(int $nid): string {

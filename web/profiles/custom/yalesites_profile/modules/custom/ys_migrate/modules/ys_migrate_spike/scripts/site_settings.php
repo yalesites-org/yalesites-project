@@ -3125,67 +3125,79 @@ if ($phase === 'post') {
     }
   }
 
-  // --- Content collections from D7 section menus (board round 3, hebrew).
-  $book = \Drupal::service('book.manager');
+  // --- D7 section menus (Michael, loop-bucket board 2026-12-21,
+  // call-collections "never" and call-landing-children "build"): a D7 side
+  // menu never becomes a content collection (it repeated the main menu on
+  // every page). Instead its landing page lists its child pages, so the
+  // landing page still leads into its section. The list is a pages View
+  // filtered by a tag named after the landing page (sorted A to Z). A landing
+  // page that already links to most of its children (Nursing's Academics
+  // picks) gets no second list.
+  $child_lists = 0;
   foreach (\Drupal::state()->get('ys_migrate_spike.collections', []) as $root_mlid => $title) {
-    // Flat section menus arrive with their tree already worked out.
     if (is_array($title)) {
       [$tree, $title] = [$title['tree'], $title['title']];
     }
     else {
-      // Night-calls board (Michael, 2026-10-25, english): no collection when
-      // the main menu already shows the whole section (three levels or
-      // fewer); deeper sections keep theirs.
-      $root = $d7->query('SELECT menu_name, depth FROM {menu_links} WHERE mlid = :m', [':m' => $root_mlid])->fetchAssoc();
-      if ($root && $root['menu_name'] === 'main-menu') {
-        $deepest = (int) $d7->query('SELECT MAX(depth) FROM {menu_links} WHERE p' . (int) $root['depth'] . ' = :m AND hidden = 0', [':m' => $root_mlid])->fetchField();
-        if ($deepest <= 3) {
-          $out['notes'][] = "Section menu \"$title\": the main menu shows the whole section ($deepest levels), so no content collection was made (night-calls board).";
-          continue;
-        }
-      }
       $tree = D7Context::sectionTree((int) $root_mlid);
     }
-    // Michael (hub feedback 2026-10-27, music and bell lab): a section menu
-    // that repeats what the main menu already shows is one navigation too
-    // many. D7 showed both (the sidebar block and the header menu), so the
-    // main menu wins: no collection when 80%+ of the section's pages are in
-    // the main menu's first three levels.
-    $in_main ??= array_flip(array_map(static fn($p) => (int) substr($p, 5), $d7->query(
-      "SELECT link_path FROM {menu_links} WHERE menu_name = 'main-menu' AND hidden = 0 AND depth <= 3 AND link_path LIKE 'node/%'")->fetchCol()));
-    $section_nids = array_filter(array_map(static fn($i) => (int) ($i['nid'] ?? 0), $tree ?: []));
-    $repeated = count(array_filter($section_nids, static fn($n) => isset($in_main[$n])));
-    if (count($section_nids) > 1 && $repeated / count($section_nids) >= 0.8) {
-      $out['notes'][] = "Section menu \"$title\": $repeated of " . count($section_nids) . " pages are already in the main menu, so no content collection was made (hub feedback 2026-10-27).";
+    $root_d7 = (int) ($tree[0]['nid'] ?? 0);
+    $root_new = $root_d7 ? $lookup('migrate_map_spike_pages', $root_d7) : NULL;
+    $landing = $root_new ? $nodes->load($root_new) : NULL;
+    if (!$landing) {
+      $out['notes'][] = "Section menu \"$title\": no content collection (call-collections), and no migrated landing page to list its pages on.";
       continue;
     }
-    $root_new = $tree ? $lookup('migrate_map_spike_pages', $tree[0]['nid']) : NULL;
-    if (!$root_new) {
-      $out['notes'][] = "Section menu \"$title\" has no migrated landing page: no collection made.";
-      continue;
-    }
-    // Round 2 (globalscholars): a landing page two section menus share is
-    // already in a collection; a page is in one collection only. The first
-    // one keeps it, the overlap is reported.
-    if ($existing = $book->loadBookLink((int) $root_new, FALSE)) {
-      if ((int) $existing['bid'] !== (int) $root_new) {
-        $out['notes'][] = sprintf('Section menu "%s": its landing page %s is already in another content collection, so no second collection was made.', $title, $nodes->load($root_new)?->label());
-        continue;
-      }
-    }
-    else {
-      $book->saveBookLink(['nid' => (int) $root_new, 'bid' => (int) $root_new, 'pid' => 0, 'weight' => 0], TRUE);
-    }
-    $members = [];
+    $children = [];
     foreach (array_slice($tree, 1) as $item) {
-      $nid = $lookup('migrate_map_spike_pages', $item['nid']);
-      $parent = $lookup('migrate_map_spike_pages', $item['parent']);
-      if ($nid && $parent && !$book->loadBookLink((int) $nid, FALSE)) {
-        $book->saveBookLink(['nid' => (int) $nid, 'bid' => (int) $root_new, 'pid' => (int) $parent, 'weight' => $item['weight']], TRUE);
-        $members[] = $nodes->load($nid)?->label();
+      if ((int) ($item['parent'] ?? 0) === $root_d7 && ($nid = $lookup('migrate_map_spike_pages', $item['nid'])) && ($child = $nodes->load($nid)) && $child->bundle() === 'page' && $child->hasField('field_tags')) {
+        $children[(int) $item['nid']] = $child;
       }
     }
-    $out['set']["collection:$root_mlid"] = ['value' => $members, 'why' => sprintf('D7 section menu "%s": %s is the collection, with %d page(s)', $title, $nodes->load($root_new)?->label(), count($members))];
+    if (!$children) {
+      $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s has no child pages to list.', $title, $landing->label());
+      continue;
+    }
+    $linked = D7Context::linkedNids($root_d7);
+    if (count(array_intersect(array_keys($children), $linked)) * 2 >= count($children)) {
+      $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s already links to its child pages, so no second list.', $title, $landing->label());
+      continue;
+    }
+    $terms = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+    $term = current($terms->loadByProperties(['vid' => 'tags', 'name' => $landing->label()])) ?: $terms->create(['vid' => 'tags', 'name' => $landing->label()]);
+    $term->save();
+    foreach ($children as $child) {
+      $tids = array_map('strval', array_column($child->get('field_tags')->getValue(), 'target_id'));
+      if (!in_array((string) $term->id(), $tids, TRUE)) {
+        $child->get('field_tags')->appendItem(['target_id' => (int) $term->id()]);
+        $child->save();
+      }
+    }
+    $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+      'type' => 'view',
+      'info' => 'Pages in ' . $landing->label(),
+      'reusable' => FALSE,
+      'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams('pages', (string) $term->id(), 'list_item')],
+    ]);
+    $block->save();
+    $sections = $landing->get('layout_builder__layout')->getSections();
+    $sections[] = new Section('layout_onecol', ['label' => 'Content Section'], [
+      new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+        'id' => 'inline_block:view',
+        'label' => 'Pages in ' . $landing->label(),
+        'provider' => 'layout_builder',
+        'label_display' => FALSE,
+        'view_mode' => 'full',
+        'block_revision_id' => $block->getRevisionId(),
+        'context_mapping' => [],
+      ]),
+    ], ['layout_builder_lock' => ['lock' => []]]);
+    $landing->set('layout_builder__layout', $sections)->save();
+    $child_lists++;
+    $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s lists its %d child pages at the bottom (landing-children; A to Z, D7 menu order was: %s).', $title, $landing->label(), count($children), implode(', ', array_map(static fn($c) => $c->label(), $children)));
+  }
+  if ($child_lists) {
+    $out['set']['landing:child_lists'] = ['value' => $child_lists, 'why' => 'D7 side menus: landing pages list their child pages instead of a content collection (loop-bucket board 2026-12-21)'];
   }
 
   // --- Redirects into nothing: a D7 redirect whose target isn't a YaleSites
