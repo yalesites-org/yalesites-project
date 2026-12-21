@@ -1944,6 +1944,23 @@ if ($phase === 'post') {
       $header_temp[$hpath] = (int) $htemp->id();
     }
   }
+  // Loop round 6 (psychology.yale.edu): a list's "More news" button pointed
+  // at /news, a D7 Views page D7 linked only from that button (its menu link
+  // was hidden), so it led to page not found. A button that opens a D7 Views
+  // page gets the page the same way.
+  if ($db->schema()->tableExists('block_content__field_button_link')) {
+    foreach ($db->query("SELECT DISTINCT field_button_link_uri AS uri, field_button_link_title AS title FROM {block_content__field_button_link} WHERE field_button_link_uri LIKE 'internal:/%'")->fetchAll() as $bl) {
+      $hpath = trim(substr((string) $bl->uri, strlen('internal:')), '/');
+      if (!HtmlToLayoutBuilder::headerViewsPathCandidate($hpath) || isset($main_uris["internal:/$hpath"]) || isset($header_temp[$hpath])
+        || !$d7->query("SELECT 1 FROM {menu_router} WHERE path = :p AND page_callback = 'views_page'", [':p' => $hpath])->fetchField()) {
+        continue;
+      }
+      $label = (string) ($d7->query("SELECT link_title FROM {menu_links} WHERE link_path = :p ORDER BY hidden, mlid LIMIT 1", [':p' => $hpath])->fetchField() ?: trim((string) preg_replace('/^(more|all|see all|view all)\s+|\.{2,}$|…$/i', '', trim((string) $bl->title))));
+      $htemp = $side_storage->create(['menu_name' => 'main', 'title' => html_entity_decode($label) ?: $hpath, 'link' => ['uri' => "internal:/$hpath"], 'enabled' => FALSE, 'weight' => 950 + count($header_temp), 'expanded' => FALSE]);
+      $htemp->save();
+      $header_temp[$hpath] = (int) $htemp->id();
+    }
+  }
   foreach (\Drupal::entityTypeManager()->getStorage('menu_link_content')->loadByProperties(['menu_name' => 'main']) as $link) {
     $uri = (string) $link->get('link')->uri;
     if (!preg_match('#^(base|internal):/?([a-z0-9_\-/]+)$#i', $uri, $lm)) {
@@ -2824,7 +2841,7 @@ if ($phase === 'post') {
       }
     }
     if ($header_made) {
-      $out['notes'][] = 'D7 list pages linked only from the header now exist at their D7 paths (header-list-pages): ' . implode(', ', $header_made) . '.';
+      $out['notes'][] = 'D7 list pages linked only from the header or a list\'s More button now exist at their D7 paths (header-list-pages): ' . implode(', ', $header_made) . '.';
     }
   }
 
