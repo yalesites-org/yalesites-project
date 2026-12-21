@@ -7795,7 +7795,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // The link first: its words can contain the heading's (archaeology,
     // "Apply to the Doctoral Program" under "Doctoral Program").
     foreach (array_filter([$a, $heading ?? $strong]) as $n) {
-      $rest = str_replace($n->textContent, '', $rest);
+      $rest = self::withoutFirst($rest, $n->textContent);
     }
     $text = $clean($rest);
     if ($heading_text === '' || mb_strlen($text) > $max) {
@@ -9147,6 +9147,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $last_fake = $level;
     }
+  }
+
+  /**
+   * The text with only the first occurrence of a part removed.
+   *
+   * Loop round 6 (psychology): removing every occurrence of a card's
+   * heading also cut it out of its text ("The Clinical Psychology area").
+   */
+  public static function withoutFirst(string $text, string $part): string {
+    if ($part === '' || ($at = strpos($text, $part)) === FALSE) {
+      return $text;
+    }
+    return substr($text, 0, $at) . substr($text, $at + strlen($part));
   }
 
   /**

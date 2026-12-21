@@ -3872,10 +3872,17 @@ final class D7Context {
       }
       $rest = $row->textContent;
       // The button first: its words can contain the heading's.
+      // Loop round 6 (psychology): only the first match goes; the heading's
+      // words in the text stay ("The Clinical Psychology area is").
       foreach (array_filter([$button, $heading_node]) as $n) {
-        $rest = str_replace($n->textContent, '', $rest);
+        $rest = HtmlToLayoutBuilder::withoutFirst($rest, $n->textContent);
       }
       $text = $clean(html_entity_decode($rest, ENT_QUOTES | ENT_HTML5));
+      // Loop round 6 (psychology /research): rows with long text are full
+      // teasers, not cards; the card step would drop them (4 of 5 areas lost).
+      if (mb_strlen($text) > 300) {
+        return '';
+      }
       $label = $clean($a->textContent);
       $cards[] = '<div><h3>' . $esc($heading) . '</h3>' . ($text !== '' ? '<p>' . $esc($text) . '</p>' : '')
         . '<p><a href="' . htmlspecialchars((string) $a->getAttribute('href'), ENT_QUOTES) . '">' . $esc($button ? $label : 'Learn more') . '</a></p></div>';
