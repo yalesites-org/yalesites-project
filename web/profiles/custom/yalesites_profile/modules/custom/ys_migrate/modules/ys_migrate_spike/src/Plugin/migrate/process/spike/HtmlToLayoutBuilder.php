@@ -9142,7 +9142,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // numbered line ("1. Elective Coursework", "2. Workshop: \u{201C}Topics\u{201D}")
       // is a heading too; past its number only a sentence ending rules it out.
       $numbered = preg_match('/^\(?([IVXLC]+|\d{1,2}|[A-H])[.)]\s*(.+)$/u', $text, $nm);
-      $bad = $numbered ? preg_match('/[.;?!]$|[.;?!]\s/u', $nm[2]) : preg_match('/[.:;?!"\'\x{201C}\x{201D}\x{2018}\x{2019}]/u', $text);
+      // Loop round 4 (EPE Lectures): a middle initial is not sentence
+      // punctuation ("The Robert H. Litowitz Lecture Series").
+      $bad = $numbered ? preg_match('/[.;?!]$|[.;?!]\s/u', $nm[2]) : preg_match('/[.:;?!"\'\x{201C}\x{201D}\x{2018}\x{2019}]/u', preg_replace('/(?<=\s)\p{Lu}\.(?=\s\p{Lu})/u', '', $text));
       // In a repeated run of bold titles (fakeHeadings()), the punctuation
       // and length limits give way: a course title may hold a colon.
       if (!$ends || mb_strlen($text) < 3 || mb_strlen($text) > ($relaxed ? 200 : 120) || ($bad && !$relaxed)) {
