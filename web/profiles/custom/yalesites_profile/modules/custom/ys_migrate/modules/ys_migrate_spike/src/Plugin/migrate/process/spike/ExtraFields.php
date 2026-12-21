@@ -148,6 +148,19 @@ class ExtraFields extends ProcessPluginBase {
     }
     usort($fields, static fn($a, $b) => $a['weight'] <=> $b['weight']);
     foreach ($fields as $f) {
+      // Nursing-notes board (Michael, 2026-12-21, page-field-boxes-as-shown):
+      // a field D7 also places as a sidebar box (Related Links, the contact
+      // box) comes over once, in that box (HtmlToLayoutBuilder), not again
+      // as a line under the body.
+      if ($entity === 'node' && $f['type'] !== 'taxonomy_term_reference') {
+        try {
+          if (D7Context::fieldIsFieldblock((string) $type, $f['name'], D7Context::SIDEBAR_REGIONS)) {
+            continue;
+          }
+        }
+        catch (\Exception) {
+        }
+      }
       if ($f['type'] === 'field_collection') {
         // Live check (2026-11-13, andovernewton homepage): a collection D7
         // also places as a field block (the About, Academics, People tiles)

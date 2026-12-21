@@ -474,9 +474,11 @@ final class D7Context {
   /**
    * Whether D7 places this node field as an enabled field block.
    */
-  public static function fieldIsFieldblock(string $bundle, string $field): bool {
+  public static function fieldIsFieldblock(string $bundle, string $field, array $regions = []): bool {
     $theme = (string) (@unserialize((string) self::db()->query("SELECT value FROM {variable} WHERE name = 'theme_default'")->fetchField(), ['allowed_classes' => FALSE]) ?: '');
-    $deltas = array_flip(self::db()->query("SELECT delta FROM {block} WHERE module = 'fieldblock' AND status = 1 AND theme = :t", [':t' => $theme])->fetchCol());
+    $deltas = array_flip($regions
+      ? self::db()->query("SELECT delta FROM {block} WHERE module = 'fieldblock' AND status = 1 AND theme = :t AND region IN (:r[])", [':t' => $theme, ':r[]' => $regions])->fetchCol()
+      : self::db()->query("SELECT delta FROM {block} WHERE module = 'fieldblock' AND status = 1 AND theme = :t", [':t' => $theme])->fetchCol());
     foreach (self::db()->query("SELECT name, value FROM {variable} WHERE name LIKE :n", [':n' => 'fieldblock-node-' . $bundle . '-%'])->fetchAll() as $v) {
       if (array_key_exists($field, (array) (@unserialize((string) $v->value, ['allowed_classes' => FALSE]) ?: [])) && isset($deltas[md5($v->name . '-' . $field)])) {
         return TRUE;
@@ -606,7 +608,16 @@ final class D7Context {
     $items = [];
     if ($type === 'entityreference' || $type === 'node_reference') {
       $col = $type === 'entityreference' ? "{$field}_target_id" : "{$field}_nid";
-      foreach ($db->query("SELECT $col FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol() as $ref) {
+      $refs = $db->query("SELECT $col FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol();
+      // Nursing-notes board (Michael, 2026-12-21, page-field-boxes-as-shown):
+      // a reference D7 draws as the item itself (Nursing's contact box) comes
+      // over in full, in that view mode, with no link D7 didn't show.
+      $data = @unserialize((string) $db->query("SELECT data FROM {field_config_instance} WHERE entity_type = 'node' AND bundle = :b AND field_name = :f AND deleted = 0", [':b' => $f[1], ':f' => $field])->fetchField(), ['allowed_classes' => FALSE]) ?: [];
+      $shown = $data['display'][$f[2]] ?? $data['display']['default'] ?? [];
+      if ($type === 'entityreference' && ($shown['type'] ?? '') === 'entityreference_entity_view') {
+        return $heading . self::pickedHtml(array_map('intval', $refs), (string) ($shown['settings']['view_mode'] ?? 'default'), FALSE);
+      }
+      foreach ($refs as $ref) {
         $items[] = self::nodeCardHtml((int) $ref);
       }
     }
@@ -638,6 +649,185 @@ final class D7Context {
     }
     $body = implode('', array_map(static fn($h) => "<div>$h</div>", $items));
     return $heading . ($cards ? '<div data-spike-cards="long">' . $body . '</div>' : $body);
+  }
+
+  /**
+   * How a field shows in a view mode: [formatter, settings], or NULL if hidden.
+   *
+   * Nursing-notes board (Michael, 2026-12-21): a view mode with its own
+   * settings on the bundle (any field has an entry for it) shows only the
+   * fields set for it; any other view mode falls back to the default display,
+   * as D7 does.
+   */
+  public static function fieldDisplay(array $data, string $view_mode, bool $customized): ?array {
+    $d = $customized ? ($data['display'][$view_mode] ?? NULL) : ($data['display']['default'] ?? NULL);
+    if (!is_array($d) || ($d['type'] ?? 'hidden') === 'hidden') {
+      return NULL;
+    }
+    return [(string) $d['type'], (array) ($d['settings'] ?? []), (int) ($d['weight'] ?? 0)];
+  }
+
+  /**
+   * A referenced D7 node the way D7 draws it in a view mode.
+   *
+   * Nursing-notes board (Michael, 2026-12-21, hand-picked-cards-placed and
+   * page-field-boxes-as-shown): a picked item keeps D7's own words, photo
+   * and link, from the fields that view mode shows, in their order.
+   *
+   * @return array|null
+   *   ['title', 'html' (its shown text and boxes), 'img' => ['src', 'alt'] or
+   *   NULL, 'href' (its link field, else the node)], or NULL when unpublished.
+   */
+  public static function viewModeItem(int $nid, string $view_mode): ?array {
+    $db = self::db();
+    $node = $db->query('SELECT nid, title, type, status FROM {node} WHERE nid = :n', [':n' => $nid])->fetchObject();
+    if (!$node || !(int) $node->status) {
+      return NULL;
+    }
+    $instances = $db->query("SELECT i.field_name, i.data, c.type FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+      WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0", [':b' => $node->type])->fetchAll();
+    $datas = [];
+    $customized = FALSE;
+    foreach ($instances as $i) {
+      $datas[$i->field_name] = @unserialize((string) $i->data, ['allowed_classes' => FALSE]) ?: [];
+      $customized = $customized || ($view_mode !== 'default' && isset($datas[$i->field_name]['display'][$view_mode]));
+    }
+    $shown = [];
+    $href = '';
+    foreach ($instances as $i) {
+      $f = (string) $i->field_name;
+      if (!preg_match('/^[a-z0-9_]+$/', $f) || !$db->schema()->tableExists("field_data_$f")) {
+        continue;
+      }
+      // The item's link: its own link or page-reference field, shown or not
+      // (D7's templates link the card there; Nursing's redirect and card types).
+      if ($href === '' && preg_match('/link|url|redirect/', $f)) {
+        if ($i->type === 'link_field') {
+          $href = trim((string) $db->query("SELECT {$f}_url FROM {field_data_$f} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $nid])->fetchField());
+          $href = $href !== '' ? LinkUri::uri($href) : '';
+        }
+        elseif ($i->type === 'entityreference') {
+          $ref = (int) $db->query("SELECT {$f}_target_id FROM {field_data_$f} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $nid])->fetchField();
+          $href = $ref ? "/node/$ref" : '';
+        }
+        if ($href !== '') {
+          continue;
+        }
+      }
+      if ($display = self::fieldDisplay($datas[$f], $view_mode, $customized)) {
+        $shown[] = [$display[2], $f, (string) $i->type, $display[0]];
+      }
+    }
+    sort($shown);
+    $img = NULL;
+    $html = '';
+    $where = "WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta";
+    foreach ($shown as [, $f, $type, $formatter]) {
+      if ($type === 'image') {
+        $row = $img ? NULL : $db->query("SELECT {$f}_fid fid, {$f}_alt alt FROM {field_data_$f} $where", [':n' => $nid])->fetchObject();
+        if ($row && ($uri = self::fileUri((int) $row->fid)) !== '') {
+          $img = ['src' => preg_replace('#^public://#', '/sites/default/files/', $uri), 'alt' => (string) $row->alt];
+        }
+      }
+      elseif (in_array($type, ['text', 'text_long', 'text_with_summary'], TRUE)) {
+        foreach ($db->query("SELECT {$f}_value FROM {field_data_$f} $where", [':n' => $nid])->fetchCol() as $v) {
+          $v = trim((string) $v);
+          if ($v === '') {
+            continue;
+          }
+          $html .= $formatter === 'text_plain' || !preg_match('/^\s*</', $v) ? '<p>' . htmlspecialchars(html_entity_decode(strip_tags($v), ENT_QUOTES | ENT_HTML5), ENT_NOQUOTES) . '</p>' : $v;
+        }
+      }
+      elseif ($type === 'field_collection') {
+        foreach ($db->query("SELECT {$f}_value FROM {field_data_$f} $where", [':n' => $nid])->fetchCol() as $item) {
+          $html .= self::collectionItemHtml($f, (int) $item);
+        }
+      }
+    }
+    return [
+      'title' => HtmlToLayoutBuilder::trimSpace(html_entity_decode((string) $node->title, ENT_QUOTES | ENT_HTML5)),
+      'html' => $html,
+      'img' => $img,
+      'href' => $href !== '' ? $href : "/node/$nid",
+    ];
+  }
+
+  /**
+   * Hand-picked D7 items as HTML the converter places as D7 showed them.
+   *
+   * Nursing-notes board (Michael, 2026-12-21, hand-picked-cards-placed;
+   * replaces landing-featured-pages-view, 2026-11-13): each pick keeps its
+   * own words, photo and link, in D7's order. Picks with photos (most of
+   * them) are Custom Cards. Without photos each is its heading, its text and,
+   * when D7 showed one, a button to it (a Content Spotlight needs a photo).
+   *
+   * @param int[] $refs
+   *   Referenced node ids, in D7's order.
+   */
+  public static function pickedHtml(array $refs, string $view_mode, bool $buttons): string {
+    return self::pickedItemsHtml(array_values(array_filter(array_map(static fn($r) => self::viewModeItem((int) $r, $view_mode), $refs))), $buttons);
+  }
+
+  /**
+   * Picked items (viewModeItem() shape) as cards or a stack; see pickedHtml().
+   */
+  public static function pickedItemsHtml(array $items, bool $buttons): string {
+    if (!$items) {
+      return '';
+    }
+    $esc = static fn(string $s): string => htmlspecialchars($s, ENT_NOQUOTES);
+    $with_img = count(array_filter($items, static fn($i) => $i['img'] !== NULL));
+    if (count($items) >= 2 && $with_img * 2 >= count($items)) {
+      $cards = '';
+      foreach ($items as $i) {
+        $text = HtmlToLayoutBuilder::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($i['html']), ENT_QUOTES | ENT_HTML5)));
+        $cards .= '<div>' . ($i['img'] ? '<p><img src="' . htmlspecialchars($i['img']['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($i['img']['alt'], ENT_QUOTES) . '"></p>' : '')
+          . '<h3>' . $esc($i['title']) . '</h3>' . ($text !== '' ? '<p>' . $esc($text) . '</p>' : '')
+          . '<p><a href="' . htmlspecialchars($i['href'], ENT_QUOTES) . '">' . $esc($i['title']) . '</a></p></div>';
+      }
+      return '<div data-spike-cards="long">' . $cards . '</div>';
+    }
+    $out = [];
+    foreach ($items as $i) {
+      $out[] = '<h2>' . $esc($i['title']) . '</h2>'
+        . ($i['img'] ? '<p><img src="' . htmlspecialchars($i['img']['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($i['img']['alt'], ENT_QUOTES) . '"></p>' : '')
+        . $i['html']
+        . ($buttons ? '<p><a class="btn" href="' . htmlspecialchars($i['href'], ENT_QUOTES) . '">' . $esc($i['title']) . '</a></p>' : '');
+    }
+    return implode($buttons ? '<hr>' : '', $out);
+  }
+
+  /**
+   * Image fields D7 shows as a block above a page's text: [['src', 'alt', 'shape']].
+   *
+   * Nursing-notes board (Michael, 2026-12-21, page-field-boxes-as-shown):
+   * Nursing shows each page's Banner Images field as a field block at the
+   * top of the content (56 pages). A banner-shaped one is the page banner, a
+   * smaller one an image at the top, like a D7 header image block.
+   */
+  public static function pageFieldImages(int $nid, string $type, bool $is_front): array {
+    $db = self::db();
+    $theme = (string) self::variable('theme_default');
+    $main = $db->query("SELECT weight FROM {block} WHERE theme = :t AND module = 'system' AND delta = 'main' AND status = 1", [':t' => $theme])->fetchField();
+    $out = [];
+    foreach (self::blocksOn($nid, $type, array_merge(['content'], self::HEADER_REGIONS, self::ABOVE_REGIONS), $is_front) as $b) {
+      if ($b->module !== 'fieldblock' || ($b->region === 'content' && $main !== FALSE && (int) $b->weight >= (int) $main)) {
+        continue;
+      }
+      $f = self::fieldblockField((string) $b->delta);
+      if (!$f || $f[0] !== 'node' || !preg_match('/^[a-z0-9_]+$/', (string) $f[3])
+        || (string) $db->query('SELECT type FROM {field_config} WHERE field_name = :f AND deleted = 0', [':f' => $f[3]])->fetchField() !== 'image'
+        || (string) $db->query('SELECT type FROM {node} WHERE nid = :n', [':n' => $nid])->fetchField() !== $f[1]) {
+        continue;
+      }
+      $row = $db->query("SELECT {$f[3]}_fid fid, {$f[3]}_alt alt FROM {field_data_{$f[3]}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $nid])->fetchObject();
+      if (!$row || ($uri = self::fileUri((int) $row->fid)) === '') {
+        continue;
+      }
+      $src = preg_replace('#^public://#', '/sites/default/files/', $uri);
+      $out[] = ['src' => $src, 'alt' => (string) $row->alt, 'shape' => self::stagedImageShape($src) ?? 'photo', 'field' => (string) $f[3]];
+    }
+    return $out;
   }
 
   /**

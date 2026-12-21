@@ -327,6 +327,24 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $banner = $this->headerHero($hb);
         }
       }
+      // Nursing-notes board (Michael, 2026-12-21, page-field-boxes-as-shown):
+      // a page's own image field D7 shows as a block above the text (Nursing's
+      // Banner Images) is the page banner when banner-shaped, else an image
+      // at the top, like a header image block.
+      try {
+        $field_images = D7Context::pageFieldImages((int) $nid, $type, $is_front);
+      }
+      catch (\Exception) {
+        $field_images = [];
+      }
+      foreach ($field_images as $hb) {
+        if ($hb['shape'] === 'banner' && !$banner && ($banner = $this->headerHero($hb))) {
+          $this->report("Page photo field D7 showed above the text became the page banner (page-field-boxes-as-shown): {$hb['field']}");
+          continue;
+        }
+        $html = '<p><img src="' . htmlspecialchars($hb['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($hb['alt'], ENT_QUOTES) . '"></p>' . $html;
+        $this->report("Page photo field D7 showed above the text became an image at the top (page-field-boxes-as-shown): {$hb['field']}");
+      }
     }
 
     // Round 4 (urbanization): D7's node-embed filter drew [[nid:103]] as the
