@@ -1161,6 +1161,9 @@ if ($phase === 'post') {
       // <script> printed the code as text; D7 ran it, never showed it.
       $body = preg_replace('#<(script|style|noscript)\b.*?</\1>#is', '', $body);
       $body = $platform_dupes($body);
+      // Loop 2026-12-21 (mbb): screen-reader-only labels and icon-font links
+      // (the Yale mark) aren't footer text; the YaleSites footer has its own.
+      $body = HtmlToLayoutBuilder::dropHiddenText($body);
       // Michael (2026-10-24): a pasted newsletter signup form (environment-
       // review's Mailchimp embed) can't work on YaleSites. Drop the form and
       // the heading that labels it, and say so; a person decides.

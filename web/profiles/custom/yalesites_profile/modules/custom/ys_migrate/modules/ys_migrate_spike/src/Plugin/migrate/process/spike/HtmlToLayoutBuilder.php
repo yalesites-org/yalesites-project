@@ -2490,6 +2490,46 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * HTML without the text D7 never showed on screen.
+   *
+   * Loop 2026-12-21 (mbb.yale.edu footer): D7 drew the Yale mark in its footer
+   * as an icon-font link whose only words, "Yale", were a screen-reader label
+   * (class element-invisible). Copied as text, it showed as a stray "Yale"
+   * link in the YaleSites footer (5 of 405 run sites). Screen-reader-only
+   * labels go, and then any link left with no words and no image.
+   */
+  public static function dropHiddenText(string $html): string {
+    if (!preg_match('/element-invisible|visually-hidden|sr-only|element-hidden|y-icons/i', $html)) {
+      return $html;
+    }
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-hidden-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    $xp = new \DOMXPath($doc);
+    $hidden = '//*[contains(concat(" ", normalize-space(@class), " "), " element-invisible ") or contains(concat(" ", normalize-space(@class), " "), " visually-hidden ")'
+      . ' or contains(concat(" ", normalize-space(@class), " "), " sr-only ") or contains(concat(" ", normalize-space(@class), " "), " element-hidden ")]';
+    foreach (iterator_to_array($xp->query($hidden)) as $n) {
+      $n->parentNode?->removeChild($n);
+    }
+    // An icon-font link (the Yale mark) shows a glyph, not its words.
+    foreach (iterator_to_array($xp->query('//a[contains(concat(" ", normalize-space(@class), " "), " y-icons ")]')) as $a) {
+      if (!$a->getElementsByTagName('img')->length) {
+        $a->parentNode?->removeChild($a);
+      }
+    }
+    foreach (iterator_to_array($xp->query('//a')) as $a) {
+      if (self::trimSpace(html_entity_decode($a->textContent)) === '' && !$a->getElementsByTagName('img')->length) {
+        $a->parentNode?->removeChild($a);
+      }
+    }
+    $root = $doc->getElementById('spike-hidden-root');
+    $out = '';
+    foreach ($root->childNodes as $c) {
+      $out .= $doc->saveHTML($c);
+    }
+    return $out;
+  }
+
+  /**
    * The group headings a D7 list view showed, in D7's order, or [].
    *
    * Loop 2026-12-21 (Michael, Post Lab /people; mbb.yale.edu /people/faculty):
