@@ -1981,8 +1981,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         continue;
       }
       // Section rules board (Michael, 2026-12-03, sidebars): the side the
-      // live D7 theme draws this region on (poc/d7probe.cjs).
-      $sides[D7Context::sidebarSide((string) ($b->region ?? ''))] = TRUE;
+      // live D7 theme draws this region on (poc/d7probe.cjs). A field block
+      // with nothing to show on this page (Nursing's featured people box on
+      // the right) draws no sidebar there (call-left-sidebar, loop 2026-12-21).
+      if ($b->module !== 'fieldblock' || D7Context::fieldblockHasValue($nid, (string) $b->delta)) {
+        $sides[D7Context::sidebarSide((string) ($b->region ?? ''))] = TRUE;
+      }
       // Ruling 4 (Michael, Dec 6): the monthly news archive is dropped on
       // purpose (YaleSites has no archive by month), with a line for the owner.
       if ($b->module === 'views' && (preg_match('/^archive\b|archive-block|_archive/i', (string) $b->delta) || preg_match('/^(news\s+)?archives?$/i', $label))) {
