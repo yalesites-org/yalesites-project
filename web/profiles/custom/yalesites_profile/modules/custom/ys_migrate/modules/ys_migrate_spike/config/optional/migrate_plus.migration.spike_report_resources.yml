@@ -16,6 +16,8 @@ process:
   title:
     - { plugin: callback, callable: strip_tags, source: title }
     - { plugin: callback, callable: html_entity_decode }
+    # Loop round 6 (psychology): D7 titles with a leading space sorted first in A to Z lists.
+    - { plugin: callback, callable: trim }
   status: status
   created: created
   changed: changed
