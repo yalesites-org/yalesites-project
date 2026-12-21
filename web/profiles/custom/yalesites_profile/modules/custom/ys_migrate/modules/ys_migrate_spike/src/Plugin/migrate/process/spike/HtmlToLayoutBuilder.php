@@ -9053,6 +9053,35 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $strict += self::fakeHeadingLine($p, FALSE, TRUE) ? 1 : 0;
     }
     $forced = count($titles) >= 3 && $strict * 2 >= count($titles) ? $titles : [];
+    // Loop round 4 (caas Executive Officers box): a block that is mostly
+    // bold lines (roles and names) is a directory, not a run of headings;
+    // promoting some of them made random lines headings.
+    $lines = 0;
+    $bold = 0;
+    foreach (iterator_to_array($xpath->query('.//p', $root)) as $p) {
+      if (trim(html_entity_decode($p->textContent), " \t\n\r\0\x0B\u{00A0}") === '' || self::fakeHeadingIgnored($p)) {
+        continue;
+      }
+      $lines++;
+      // A directory is short lines only: any long paragraph (a bio, a
+      // section's text) means its bold lines may be real headings.
+      if (mb_strlen(trim($p->textContent)) > 150) {
+        $lines = 0;
+        break;
+      }
+      // Bold-led: the first thing in the line is bold ("Hans Dam" over his
+      // university counts, as does "President").
+      foreach ($p->childNodes as $c) {
+        if ($c instanceof \DOMText && trim($c->nodeValue, " \t\n\r\0\x0B\u{00A0}") === '') {
+          continue;
+        }
+        $bold += $c instanceof \DOMElement && in_array(strtolower($c->tagName), ['strong', 'b'], TRUE) ? 1 : 0;
+        break;
+      }
+    }
+    if (self::isBoldDirectory($lines, $bold)) {
+      return;
+    }
     foreach (iterator_to_array($xpath->query('.//h1 | .//h2 | .//h3 | .//h4 | .//h5 | .//h6 | .//p', $root)) as $el) {
       $tag = strtolower($el->tagName);
       if ($tag !== 'p') {
@@ -9118,6 +9147,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $last_fake = $level;
     }
+  }
+
+  /**
+   * Whether a block of $lines lines, $bold of them bold-led, is a directory.
+   *
+   * Eight or more lines, over two thirds of them bold: names and roles.
+   */
+  public static function isBoldDirectory(int $lines, int $bold): bool {
+    return $lines >= 8 && $bold * 3 > $lines * 2;
   }
 
   /**
