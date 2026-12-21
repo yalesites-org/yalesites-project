@@ -1382,7 +1382,10 @@ if ($phase === 'post') {
     $set('ys_core.footer_settings', 'footer_variation', 'mega',
       sprintf('D7 footer has content: %d text block(s), %d link list(s), %d logo(s)', count($texts), count($columns), count($logos)));
     if ($texts) {
-      $set('ys_core.footer_settings', 'content.text', ['value' => implode("\n", $texts), 'format' => 'basic_html'], 'D7 footer message and text blocks');
+      // Loop round 5 (wgss): D7's "<br />" plus a line break became two
+      // breaks under basic_html's line-break filter, so every address line
+      // had a blank line after it. The same ruling as body text.
+      $set('ys_core.footer_settings', 'content.text', ['value' => HtmlToLayoutBuilder::footerTextBreaks(implode("\n", $texts)), 'format' => 'basic_html'], 'D7 footer message and text blocks');
     }
     foreach (array_slice($columns, 0, 2) as $i => $col) {
       $n = $i + 1;

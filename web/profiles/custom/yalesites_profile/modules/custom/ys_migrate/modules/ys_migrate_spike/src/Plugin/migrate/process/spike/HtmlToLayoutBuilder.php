@@ -9150,6 +9150,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Footer text with no line break left after a <br>.
+   *
+   * Basic HTML's line-break filter adds a second break for the newline D7
+   * kept after each "<br />", so address lines got a blank line between them.
+   */
+  public static function footerTextBreaks(string $html): string {
+    return (string) preg_replace('#(<br\s*/?>)[ \t]*\r?\n\s*#i', '$1', $html);
+  }
+
+  /**
    * Whether a header link's path could be a D7 Views page: a site path, not
    * a node, a file, the front page or an external, mail or phone link.
    */
