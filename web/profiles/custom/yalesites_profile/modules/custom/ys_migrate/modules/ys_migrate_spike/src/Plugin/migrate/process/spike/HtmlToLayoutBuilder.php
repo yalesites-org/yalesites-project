@@ -2052,6 +2052,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // Section rules board (Michael, 2026-12-03, lists): a D7 news or events
       // list in the sidebar is the condensed list block there.
       if ($b->module === 'views' && in_array($kind = D7Context::listKindFor((string) $b->delta), ['post_list', 'event_list'], TRUE)) {
+        // Board (round 3, reimaginingchurch), now in the sidebar too (loop
+        // round 4, caas): a list placed on the page but empty there (D7
+        // showed nothing: a "Tags" list of events with no tags) doesn't come
+        // over.
+        if (!self::liveShowsBlock($bundle === 'page' ? D7Context::liveBlockIds($nid) : NULL, D7Context::blockCssId('views', (string) $b->delta))) {
+          continue;
+        }
         $filter = $kind === 'event_list' ? '@' . D7Context::eventPeriod((string) $b->delta) : '';
         // Demo board (Michael, Dec 8, Chubb "Fall 2026 Chubb Fellow"): a
         // sidebar list of only some of the post types shows only those.
@@ -4827,6 +4834,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return ['route' => $text ? 'tabs' : 'lists', 'embeds' => $embeds];
+  }
+
+  /**
+   * Whether the live D7 page draws a block: TRUE unless the page was fetched
+   * and the block is not on it.
+   *
+   * @param string[]|null $live
+   *   D7Context::liveBlockIds() for the page, NULL when unknown.
+   */
+  public static function liveShowsBlock(?array $live, string $css_id): bool {
+    return $live === NULL || in_array($css_id, $live, TRUE);
   }
 
   /**
