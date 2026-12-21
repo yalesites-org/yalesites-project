@@ -2000,6 +2000,69 @@ final class D7Context {
   ];
 
   /**
+   * A D7 view display's options, with the default display's filling gaps.
+   *
+   * Views keeps a section (sorts, relationships, pager) on the display only
+   * when the display overrides it; otherwise the default display's applies.
+   */
+  public static function viewMergedOptions(string $view_delta): array {
+    $view_delta = self::viewDelta($view_delta);
+    [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
+    $db = self::db();
+    if (!$db->schema()->tableExists('views_display')) {
+      return [];
+    }
+    $rows = $db->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
+      [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    $own = isset($rows[$display]) ? (@unserialize((string) $rows[$display], ['allowed_classes' => FALSE]) ?: []) : [];
+    $default = isset($rows['default']) ? (@unserialize((string) $rows['default'], ['allowed_classes' => FALSE]) ?: []) : [];
+    return $own + $default;
+  }
+
+  /**
+   * The hand-sorted queue a D7 view orders by, or NULL.
+   *
+   * Loop round 3 (Nursing): the homepage carousel lists only the slides in
+   * its "feature_carousel" queue, in the queue's order (a nodequeue sort on a
+   * required queue relationship), six at a time. Read oldest first, the
+   * banner led with a 2016 slide that was no longer in the queue.
+   *
+   * @return array|null
+   *   ['names' => queue machine names, 'qids' => queue ids, 'order' =>
+   *   'ASC'|'DESC', 'limit' => int|null].
+   */
+  public static function queueOrder(array $options): ?array {
+    $sort = NULL;
+    foreach ((array) ($options['sorts'] ?? []) as $s) {
+      if (($s['table'] ?? '') === 'nodequeue_nodes' && ($s['field'] ?? '') === 'position') {
+        $sort = $s;
+        break;
+      }
+    }
+    if (!$sort) {
+      return NULL;
+    }
+    $names = $qids = [];
+    foreach ((array) ($options['relationships'] ?? []) as $rel) {
+      if (($rel['field'] ?? '') === 'nodequeue_rel') {
+        $names = array_merge($names, array_values(array_filter(array_map('strval', (array) ($rel['names'] ?? [])))));
+        $qids = array_merge($qids, array_values(array_filter(array_map('intval', (array) ($rel['qids'] ?? [])))));
+      }
+    }
+    if (!$names && !$qids) {
+      return NULL;
+    }
+    $pager = (array) ($options['pager'] ?? []);
+    $per = (int) ($pager['options']['items_per_page'] ?? 0);
+    return [
+      'names' => $names,
+      'qids' => $qids,
+      'order' => strtoupper((string) ($sort['order'] ?? 'ASC')) === 'DESC' ? 'DESC' : 'ASC',
+      'limit' => in_array($pager['type'] ?? '', ['some', 'full', 'mini'], TRUE) && $per > 0 ? $per : NULL,
+    ];
+  }
+
+  /**
    * Puts the slide whose file is $file (a basename) first; order otherwise kept.
    */
   public static function slideFirst(array $slides, ?string $file): array {
@@ -2123,11 +2186,25 @@ final class D7Context {
         }
       }
       $cols .= ", '" . $show['type'] . "' AS kind";
-      $slides = $db->query("SELECT n.title, f.{$image}_fid AS fid, fm.uri$cols FROM {node} n
-        JOIN {field_data_$image} f ON f.entity_id = n.nid AND f.entity_type = 'node' AND f.delta = 0
-        LEFT JOIN {file_managed} fm ON fm.fid = f.{$image}_fid
-        $join WHERE n.type = :type AND n.status = 1 ORDER BY n.created {$show['order']}, n.nid {$show['order']}",
-        [':type' => $show['type']])->fetchAll(\PDO::FETCH_ASSOC);
+      // Loop round 3 (Nursing): a carousel sorted by a hand-sorted queue
+      // shows only the queue's slides, in its order (queueOrder()).
+      $queue = $db->schema()->tableExists('nodequeue_nodes') ? self::queueOrder(self::viewMergedOptions((string) $b->delta)) : NULL;
+      if ($queue) {
+        $qids = array_merge($queue['qids'], $queue['names'] ? array_map('intval', $db->query('SELECT qid FROM {nodequeue_queue} WHERE name IN (:n[])', [':n[]' => $queue['names']])->fetchCol()) : []);
+        $slides = $qids ? $db->query("SELECT n.title, f.{$image}_fid AS fid, fm.uri$cols FROM {node} n
+          JOIN {nodequeue_nodes} nq ON nq.nid = n.nid AND nq.qid IN (:q[])
+          JOIN {field_data_$image} f ON f.entity_id = n.nid AND f.entity_type = 'node' AND f.delta = 0
+          LEFT JOIN {file_managed} fm ON fm.fid = f.{$image}_fid
+          $join WHERE n.type = :type AND n.status = 1 ORDER BY nq.position {$queue['order']}, n.nid ASC" . ($queue['limit'] ? ' LIMIT ' . (int) $queue['limit'] : ''),
+          [':type' => $show['type'], ':q[]' => $qids])->fetchAll(\PDO::FETCH_ASSOC) : [];
+      }
+      else {
+        $slides = $db->query("SELECT n.title, f.{$image}_fid AS fid, fm.uri$cols FROM {node} n
+          JOIN {field_data_$image} f ON f.entity_id = n.nid AND f.entity_type = 'node' AND f.delta = 0
+          LEFT JOIN {file_managed} fm ON fm.fid = f.{$image}_fid
+          $join WHERE n.type = :type AND n.status = 1 ORDER BY n.created {$show['order']}, n.nid {$show['order']}",
+          [':type' => $show['type']])->fetchAll(\PDO::FETCH_ASSOC);
+      }
       if ($slides) {
         // Round 1: the slide live D7 shows first leads (cbic's newest slide
         // was a text logo; the page opened on an instrument photo).
