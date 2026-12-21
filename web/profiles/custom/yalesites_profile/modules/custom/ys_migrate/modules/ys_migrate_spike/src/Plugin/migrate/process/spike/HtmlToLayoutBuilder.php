@@ -8119,6 +8119,21 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Whether a D7 menu path led nowhere on D7 itself.
+   *
+   * Dead-menu-links (Michael, loop-bucket board 2026-12-21): an internal
+   * path with no node, alias, view or router entry was a page not found on
+   * D7. External links and the front page never count as dead.
+   */
+  public static function deadOnD7(string $path, bool $has_target, bool $routed): bool {
+    $path = trim($path, '/');
+    if ($path === '' || $path === '<front>' || preg_match('#^(https?:|mailto:|tel:|//)#i', $path)) {
+      return FALSE;
+    }
+    return !$has_target && !$routed;
+  }
+
+  /**
    * View block params set the way the D7 view showed its list.
    *
    * Demo board round 3 (Michael, Dec 8, findings 6 and 10): every View uses

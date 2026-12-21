@@ -1944,6 +1944,18 @@ if ($phase === 'post') {
       $out['notes'][] = "Menu link \"{$link->label()}\" points at /$path, the D7 people directory (a view defined in code): it became a profiles list page.";
     }
     if (!$row) {
+      // Dead-menu-links (Michael, loop-bucket board 2026-12-21, call-dead-
+      // menu-links "drop"): a link D7 itself had nothing at (no node, alias,
+      // view or router path: a page not found on D7 too) is dropped and
+      // listed for the owner in the hand-off.
+      $routed = $d7->schema()->tableExists('menu_router')
+        && $d7->query('SELECT 1 FROM {menu_router} WHERE path IN (:p[])', [':p[]' => array_values(array_unique([$path, dirname($path) . '/%', $path . '/%']))])->fetchField();
+      if (HtmlToLayoutBuilder::deadOnD7($path, FALSE, (bool) $routed)) {
+        $out['notes'][] = "Menu link \"{$link->label()}\" dropped (call-dead-menu-links): /$path was already a page not found on D7. Owner to decide whether to rebuild it.";
+        $out['dead_menu_links'][] = ['title' => $link->label(), 'path' => "/$path"];
+        $link->delete();
+        continue;
+      }
       $out['notes'][] = "Menu link \"{$link->label()}\" points at /$path: no D7 node, alias or Views page there, so no page made.";
       continue;
     }
