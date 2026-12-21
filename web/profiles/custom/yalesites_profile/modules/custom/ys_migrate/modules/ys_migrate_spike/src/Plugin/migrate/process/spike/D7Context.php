@@ -2173,6 +2173,11 @@ final class D7Context {
       if ($b->module !== 'views' || !($show = self::slideshowFor((string) $b->delta)) || !($image = $first($show['image']))) {
         continue;
       }
+      // Loop round 5 (wgss): a slideshow placed on the homepage that live D7
+      // doesn't draw there (its view shows nothing) is no banner.
+      if ($nid && !HtmlToLayoutBuilder::liveShowsBlock(self::liveBlockIds($nid), self::blockCssId('views', (string) $b->delta))) {
+        continue;
+      }
       $join = $cols = '';
       foreach (['caption' => '_value', 'link' => '_url'] as $key => $suffix) {
         if ($f = $first($show[$key])) {
