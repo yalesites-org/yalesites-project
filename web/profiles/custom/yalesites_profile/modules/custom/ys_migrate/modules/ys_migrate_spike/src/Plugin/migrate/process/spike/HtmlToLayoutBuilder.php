@@ -2530,6 +2530,27 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Footer link columns with one long D7 link group flowed into two.
+   *
+   * Michael (chat 2026-12-21, footer-one-link-group-flows): when the D7
+   * footer has one link group of more than 5 links, the first YaleSites
+   * column keeps D7's heading and the first 5 links, and the rest flow into
+   * the second column with no heading, so the footer stays short.
+   *
+   * @param array<int, array{heading: string, links: array}> $columns
+   *   The footer link columns.
+   */
+  public static function flowFooterColumns(array $columns, int $per = 5): array {
+    if (count($columns) !== 1 || count($columns[0]['links']) <= $per) {
+      return $columns;
+    }
+    return [
+      ['heading' => $columns[0]['heading'], 'links' => array_slice($columns[0]['links'], 0, $per)],
+      ['heading' => '', 'links' => array_slice($columns[0]['links'], $per)],
+    ];
+  }
+
+  /**
    * The group headings a D7 list view showed, in D7's order, or [].
    *
    * Loop 2026-12-21 (Michael, Post Lab /people; mbb.yale.edu /people/faculty):

@@ -1288,6 +1288,15 @@ if ($phase === 'post') {
     $columns[$i]['links'] = array_values(array_filter($col['links'], static fn($l) => !preg_match('/accessibility at yale|privacy policy|copyright/i', $l['link_title'])));
   }
   $columns = array_values(array_filter($columns, static fn($c) => $c['links'] !== []));
+  // Michael (chat 2026-12-21, footer-one-link-group-flows): one long D7 link
+  // group fills the first column (5 links, D7's heading) and flows into the
+  // second with no heading. Login links go first, so they don't count.
+  $columns = array_map(static fn($c) => ['links' => array_values(array_filter($c['links'], static fn($l) => !preg_match('#(^|/)(user(/login)?|cas)(\?|$)#', (string) $l['link_url'])))] + $c, $columns);
+  $flowed = HtmlToLayoutBuilder::flowFooterColumns($columns);
+  if (count($flowed) !== count($columns)) {
+    $out['notes'][] = sprintf('Footer: D7\'s one link list (%d links) fills both link columns, 5 in the first under its heading and the rest in the second with no heading (footer-one-link-group-flows).', count($columns[0]['links']));
+    $columns = $flowed;
+  }
   // Batch-2 calls board (Michael, 2026-10-29, Yale-Smithsonian): partner or
   // school logos on the homepage (the converter set them aside) join the
   // footer logos.
