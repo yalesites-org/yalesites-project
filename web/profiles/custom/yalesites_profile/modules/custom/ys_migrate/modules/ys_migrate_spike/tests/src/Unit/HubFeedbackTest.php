@@ -141,6 +141,11 @@ class HubFeedbackTest extends UnitTestCase {
     $this->assertSame('mini', HtmlToLayoutBuilder::bannerSize(1956, 400));
     $this->assertSame('mini', HtmlToLayoutBuilder::bannerSize(2400, 600));
     // A typical header photo (978x300 up to about 978x620) is Short.
+    // Banner-never-shorter (loop 2026-12-21): Post Lab's 978x325 and MBB's
+    // 1440x444 (shown 978x301) were Mini under "closest" and looked squished.
+    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(978, 325));
+    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(1440, 444));
+    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(978, 300));
     $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(978, 340));
     $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(978, 535));
     $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(2000, 1000));

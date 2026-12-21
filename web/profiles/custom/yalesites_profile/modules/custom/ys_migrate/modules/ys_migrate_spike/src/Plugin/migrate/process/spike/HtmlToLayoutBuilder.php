@@ -9846,29 +9846,30 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Image Banner Media Size for a D7 banner image.
    *
-   * The size whose height is closest to the height D7 showed the banner at
-   * (banner-height-closest). Unknown sizes stay Short.
+   * The shortest size at least as tall as D7 showed the banner (a little
+   * under is fine); Tall only for a banner D7 showed about 625px or more.
+   * Unknown sizes stay Short.
    */
   public static function bannerSize(int $width, int $height): string {
     // Closest height (Michael, 2026-12-15, replaces "Always Short" from
-    // 2026-12-02): pick the Image Banner size nearest the height D7 showed
-    // the banner at, now that Mini exists. D7 drew header images at most
-    // D7_PAGE_WIDTH wide, so a wider file is scaled down to that first.
-    // YaleSites heights (component-library-twig yds-image-banner.scss):
+    // 2026-12-02), narrowed by banner-never-shorter (loop 2026-12-21, Michael's
+    // Post Lab note: the homepage banner looked squished). "Closest" picked
+    // Mini for any banner D7 showed under 336px, so a typical 978x325 header
+    // photo was cut to a thin strip. A banner is never set shorter than D7
+    // showed it, with about 10% slack for thin strips. D7 drew header images
+    // at most D7_PAGE_WIDTH wide, so a wider file is scaled down to that
+    // first. YaleSites heights (component-library-twig yds-image-banner.scss):
     // Mini 14rem (224px), Short 28rem (448px), Tall 95vh minus the header
     // (about 800px on a laptop).
     if ($width <= 0 || $height <= 0) {
       return 'short';
     }
     $shown = $height * min(1, self::D7_PAGE_WIDTH / $width);
-    $sizes = ['mini' => 224, 'short' => 448, 'tall' => 800];
-    $best = 'short';
-    foreach ($sizes as $size => $px) {
-      if (abs($shown - $px) < abs($shown - $sizes[$best])) {
-        $best = $size;
-      }
+    if ($shown <= 224 * 1.1) {
+      return 'mini';
     }
-    return $best;
+    // Tall stays where "closest" put it: nearer 800px than 448px.
+    return $shown >= (448 + 800) / 2 ? 'tall' : 'short';
   }
 
   /**
