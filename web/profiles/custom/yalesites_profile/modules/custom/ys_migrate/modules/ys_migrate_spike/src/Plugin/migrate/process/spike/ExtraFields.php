@@ -131,7 +131,11 @@ class ExtraFields extends ProcessPluginBase {
       // Rule gaps (Michael, 2026-12-03, terms): every migrated node keeps its
       // D7 terms as real terms, pages included.
       $term_field = $i->type === 'taxonomy_term_reference' && !$profile;
-      if (!$term_field && (in_array($i->type, ['field_collection', 'paragraphs'], TRUE) ? !$page_mode : ($collections_only || (!in_array($i->type, ['taxonomy_term_reference', 'entityreference'], TRUE) && !in_array($i->type, self::TEXT_TYPES, TRUE))))) {
+      // Nursing-notes board (Michael, 2026-12-21, hand-picked-cards-placed):
+      // items D7 draws in place (a homepage's picked cards) come over on
+      // pages and homepage nodes alike.
+      $picked = $page_mode && $i->type === 'entityreference' && ($data['display']['default']['type'] ?? '') === 'entityreference_entity_view';
+      if (!$term_field && !$picked && (in_array($i->type, ['field_collection', 'paragraphs'], TRUE) ? !$page_mode : ($collections_only || (!in_array($i->type, ['taxonomy_term_reference', 'entityreference'], TRUE) && !in_array($i->type, self::TEXT_TYPES, TRUE))))) {
         continue;
       }
       $fields[] = [
@@ -144,6 +148,7 @@ class ExtraFields extends ProcessPluginBase {
         'link_pages' => $page_mode,
         'cardinality' => (int) ($i->cardinality ?? -1),
         'widget' => (string) ($data['widget']['type'] ?? ''),
+        'view_mode' => ($data['display']['default']['type'] ?? '') === 'entityreference_entity_view' ? (string) ($data['display']['default']['settings']['view_mode'] ?? 'default') : '',
       ];
     }
     usort($fields, static fn($a, $b) => $a['weight'] <=> $b['weight']);
@@ -197,6 +202,18 @@ class ExtraFields extends ProcessPluginBase {
       if ($page_mode && $f['type'] === 'entityreference' && in_array($f['name'], D7Context::SECTION_FIELDS, TRUE) && D7Context::sectionSite()) {
         try {
           $out['bottom'] .= self::sectionMarkers($f['name'], (int) $nid);
+        }
+        catch (\Exception) {
+        }
+        continue;
+      }
+      // Nursing-notes board (Michael, 2026-12-21, hand-picked-cards-placed,
+      // replaces landing-featured-pages-view): items D7 draws in place come
+      // over hand-placed, in D7's order, with D7's words, photo and button.
+      if ($page_mode && $f['type'] === 'entityreference' && $f['view_mode'] !== '') {
+        try {
+          $refs = D7Context::db()->query("SELECT {$f['name']}_target_id FROM {field_data_{$f['name']}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => (int) $nid])->fetchCol();
+          $out['bottom'] .= D7Context::pickedHtml(array_map('intval', $refs), $f['view_mode'], TRUE);
         }
         catch (\Exception) {
         }
