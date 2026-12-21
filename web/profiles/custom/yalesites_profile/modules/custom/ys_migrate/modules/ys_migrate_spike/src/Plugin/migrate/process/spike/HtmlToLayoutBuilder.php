@@ -2590,6 +2590,63 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * A footer heading or link label in Title Case (footer-title-case).
+   *
+   * Michael (chat, 2026-12-21, mbb): no ALL CAPS in footers, whether D7
+   * typed the caps or styled them with CSS. Each main word gets a capital
+   * first letter and, when D7 typed it all in caps, lowercase after it.
+   * Words with marks or digits (MB&B, U.S., 2026), known acronyms (NIH,
+   * YSN) and small words mid-label (of, and, the) are handled as a person
+   * would write them. A label already in mixed case keeps its own letters
+   * (PhD, McDonald) and only gains capitals on main words.
+   *
+   * @param string $label
+   *   The label as D7 had it.
+   * @param string[] $acronyms
+   *   Extra words to keep in caps (the site's own initials).
+   */
+  public static function footerTitleCase(string $label, array $acronyms = []): string {
+    $small = ['a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'with'];
+    $keep = array_map('mb_strtoupper', array_merge(['NIH', 'NSF', 'YSN', 'YSM', 'USA', 'UK', 'LGBTQ', 'DEI', 'FAQ', 'FAQS', 'CV', 'PDF', 'RSS', 'MD', 'PHD', 'II', 'III', 'IV', 'OPAC', 'HR', 'CT'], $acronyms));
+    $all_caps = (bool) preg_match('/\p{Lu}/u', $label) && !preg_match('/\p{Ll}/u', $label);
+    $words = preg_split('/(\s+)/u', trim($label), -1, PREG_SPLIT_DELIM_CAPTURE);
+    $n = 0;
+    foreach ($words as $i => $w) {
+      if ($w === '' || preg_match('/^\s+$/u', $w)) {
+        continue;
+      }
+      $parts = explode('-', $w);
+      foreach ($parts as $k => $p) {
+        $letters = preg_replace('/[^\p{L}]/u', '', $p);
+        if ($letters === '') {
+          continue;
+        }
+        $first = $n === 0 && $k === 0;
+        if ($all_caps) {
+          if (preg_match('/[^\p{L}\'\x{2019}(),:;!?"]/u', $p) || in_array(mb_strtoupper($letters), $keep, TRUE)) {
+            continue;
+          }
+          $lower = mb_strtolower($p);
+          $parts[$k] = !$first && in_array($lower, $small, TRUE) ? $lower : self::upperFirstLetter($lower);
+        }
+        elseif (!($first === FALSE && in_array($p, $small, TRUE))) {
+          $parts[$k] = self::upperFirstLetter($p);
+        }
+      }
+      $words[$i] = implode('-', $parts);
+      $n++;
+    }
+    return implode('', $words);
+  }
+
+  /**
+   * The string with its first letter (after any punctuation) capitalized.
+   */
+  private static function upperFirstLetter(string $s): string {
+    return preg_replace_callback('/\p{L}/u', static fn($m) => mb_strtoupper($m[0]), $s, 1);
+  }
+
+  /**
    * Group headings in the order D7 showed them: first appearance in its rows.
    *
    * Loop 2026-12-21 (Post Lab /people, Michael: "PI first"): a D7 list

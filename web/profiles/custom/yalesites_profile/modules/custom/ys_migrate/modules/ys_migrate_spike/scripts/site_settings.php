@@ -1345,6 +1345,15 @@ if ($phase === 'post') {
     return $url;
   };
 
+  // Footer-title-case inputs: D7 styled the footer in caps (probe), and the
+  // site's own initials (MB&B) stay as written.
+  $footer_upper = !empty($probe['footerUpper']);
+  $site_initials = [];
+  foreach ([(string) $var('site_name'), ...array_map(static fn($t) => strip_tags((string) $t), $texts)] as $src) {
+    if (preg_match_all('/\b\p{Lu}{2,}(?:&\p{Lu}+)?\b/u', $src, $am)) {
+      $site_initials = array_merge($site_initials, $am[0]);
+    }
+  }
   if ($texts || $columns || $logos) {
     $set('ys_core.footer_settings', 'footer_variation', 'mega',
       sprintf('D7 footer has content: %d text block(s), %d link list(s), %d logo(s)', count($texts), count($columns), count($logos)));
@@ -1355,7 +1364,21 @@ if ($phase === 'post') {
       $n = $i + 1;
       // D7 login links (user/login, CAS) mean nothing on YaleSites: drop them.
       $col['links'] = array_values(array_filter($col['links'], static fn($l) => !preg_match('#(^|/)(user(/login)?|cas)(\?|$)#', $l['link_url'])));
-      $links = array_map(static fn($l) => ['link_url' => $fix_url($l['link_url']), 'link_title' => $l['link_title']], $col['links']);
+      // Michael (chat, 2026-12-21, footer-title-case): no ALL CAPS in the
+      // footer, typed or styled. Each relabel is logged for the owner.
+      $relabel = static function (string $label) use (&$out, $footer_upper, $site_initials): string {
+        $all_caps = (bool) preg_match('/\p{Lu}/u', $label) && !preg_match('/\p{Ll}/u', $label);
+        if (!$all_caps && !$footer_upper) {
+          return $label;
+        }
+        $new = HtmlToLayoutBuilder::footerTitleCase($label, $site_initials);
+        if ($new !== $label) {
+          $out['notes'][] = sprintf('Footer label relabeled to Title Case (footer-title-case): "%s" is now "%s".', $label, $new);
+        }
+        return $new;
+      };
+      $links = array_map(static fn($l) => ['link_url' => $fix_url($l['link_url']), 'link_title' => $relabel((string) $l['link_title'])], $col['links']);
+      $col['heading'] = $relabel((string) $col['heading']);
       $set('ys_core.footer_settings', "links.links_col_{$n}_heading", $col['heading'], 'D7 footer link list title');
       $set('ys_core.footer_settings', "links.links_col_$n", $links, 'D7 footer link list');
     }
