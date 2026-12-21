@@ -2205,6 +2205,33 @@ final class D7Context {
   }
 
   /**
+   * The View display a D7 list showed on its live page, or NULL if unmeasured.
+   *
+   * List rule order (Michael, 2026-12-21). Level 1: a list of one content
+   * type is a View. Level 2: its shape (grid or list, images or none) is what
+   * a visitor saw on D7, measured on the live page (poc/d7probe.cjs), never
+   * read from the D7 Views style. Level 3 details (lead people as a list,
+   * contact cards, sparse teaser images) only choose among displays of that
+   * shape. Side by side rows are the Card Grid; stacked rows with images
+   * the List; stacked rows without, Condensed.
+   */
+  public static function liveListMode(string $view_delta): ?string {
+    $layouts = (array) \Drupal::state()->get('ys_migrate_spike.views_layout', []);
+    return self::modeForLayout((array) ($layouts[self::viewDelta($view_delta)] ?? []));
+  }
+
+  /**
+   * LiveListMode() for one measurement.
+   */
+  public static function modeForLayout(array $live): ?string {
+    return match ($live['layout'] ?? '') {
+      'grid' => 'card',
+      'stack' => !empty($live['image']) ? 'list_item' : 'condensed',
+      default => NULL,
+    };
+  }
+
+  /**
    * ViewDisplayShape() from merged display options and a live measurement.
    */
   public static function shapeFromOptions(array $o, array $live = []): array {

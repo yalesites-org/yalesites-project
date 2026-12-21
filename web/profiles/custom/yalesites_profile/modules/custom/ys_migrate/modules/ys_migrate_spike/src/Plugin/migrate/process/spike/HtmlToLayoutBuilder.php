@@ -4356,7 +4356,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $placed[$key] = TRUE;
         $title = trim((string) $b->title);
         $markers[$b->side ?? ($b->region === 'content' || in_array($b->region, D7Context::BELOW_REGIONS, TRUE) ? 'below' : 'above')][]
-          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:profiles:' . implode('&', $tids) . ':' . ($count <= 3 ? 'list_item' : 'card') . '|'
+          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:profiles:' . implode('&', $tids) . ':' . (D7Context::liveListMode((string) $b->delta) ?? ($count <= 3 ? 'list_item' : 'card')) . '|'
             . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES)) . ']]</p>',
           ];
         continue;
@@ -4632,7 +4632,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
               $tids[] = reset($ids);
             }
           }
-          $filter = implode('&', $tids) . ':' . ($count <= 3 ? 'list_item' : 'card');
+          $filter = implode('&', $tids) . ':' . (D7Context::liveListMode($t['view']) ?? ($count <= 3 ? 'list_item' : 'card'));
           // No published people, or a role with no YaleSites term (the list
           // would show everyone): like an empty D7 list, it doesn't come over.
           if (!$count || (array_filter($groups) && !$tids)) {
@@ -7983,7 +7983,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $p['view_mode'] = $grid ? 'card' : ($shape['image'] ? 'list_item' : 'condensed');
     }
     if (in_array($p['view_mode'] ?? '', ['card', 'list_item'], TRUE)) {
-      $p['field_options'] = $shape['image'] || ($p['view_mode'] ?? '') === 'card' ? ['show_thumbnail' => 'show_thumbnail'] + (array) ($p['field_options'] ?? []) : array_diff_key((array) ($p['field_options'] ?? []), ['show_thumbnail' => 1]);
+      // List rule order, level 2 (Michael, 2026-12-21): images or none is
+      // part of the shape D7 showed. A grid measured on the live D7 page
+      // without images stays a grid without them (and so is never turned
+      // into a list later by the sparse-teaser rule, a level 3 detail).
+      $measured_bare_grid = ($p['view_mode'] ?? '') === 'card' && $shape['layout'] === 'grid' && !$shape['image'];
+      $p['field_options'] = !$measured_bare_grid && ($shape['image'] || ($p['view_mode'] ?? '') === 'card') ? ['show_thumbnail' => 'show_thumbnail'] + (array) ($p['field_options'] ?? []) : array_diff_key((array) ($p['field_options'] ?? []), ['show_thumbnail' => 1]);
     }
     $per = (int) $shape['per_page'];
     if (in_array($shape['pager'], ['full', 'mini'], TRUE) && $per > 0) {
