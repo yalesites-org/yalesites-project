@@ -2490,6 +2490,38 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * The group headings a D7 list view showed, in D7's order, or [].
+   *
+   * Loop 2026-12-21 (Michael, Post Lab /people; mbb.yale.edu /people/faculty):
+   * the Yale people template groups its list under headings by a field
+   * (Principal Investigator, Graduate Students, Staff; Primary Faculty,
+   * Secondary Faculty), and the migrated page ran everyone together A to Z,
+   * the PI lost in the middle. A display grouped by a field that its filter
+   * also limits to named values shows one group per value, in the filter's
+   * order (how the editor listed them).
+   *
+   * @param array $opts
+   *   The display's options merged over the default display's.
+   *
+   * @return string[]
+   *   Group headings, or [] when the list isn't grouped that way.
+   */
+  public static function viewGroups(array $opts): array {
+    $field = (string) ($opts['style_options']['grouping'][0]['field'] ?? '');
+    if ($field === '') {
+      return [];
+    }
+    foreach ((array) ($opts['filters'] ?? []) as $f) {
+      if (!is_array($f) || !in_array((string) ($f['field'] ?? ''), ["{$field}_value", "{$field}_tid", $field], TRUE) || !empty($f['exposed'])) {
+        continue;
+      }
+      $values = is_array($f['value'] ?? NULL) ? array_values(array_filter(array_map('strval', array_keys($f['value'])), static fn($v) => trim($v) !== '')) : [];
+      return count($values) >= 2 ? $values : [];
+    }
+    return [];
+  }
+
+  /**
    * Links of a D7 side menu worth a page check, in D7's order.
    *
    * Loop 2026-12-21 (mbb.yale.edu): the People section's side menu linked

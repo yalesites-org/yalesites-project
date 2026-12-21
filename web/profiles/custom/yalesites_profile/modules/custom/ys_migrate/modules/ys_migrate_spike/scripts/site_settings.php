@@ -2493,6 +2493,32 @@ if ($phase === 'post') {
       $views = ($own_listed ? ['' => $views[''] ?? $params] : []) + $people_groups;
       $out['notes'][] = sprintf('People page /%s: D7 showed %d department blocks; each is a profile View under its heading (%s), filtered by its affiliation term, as a list with photos, emeritus last.', $path, count($people_groups), implode(', ', array_keys($people_groups)));
     }
+    // Loop 2026-12-21 (Michael, Post Lab /people; mbb /people/faculty): a
+    // D7 people list grouped under headings by a field (Principal
+    // Investigator, Graduate Students; Primary Faculty, Secondary Faculty)
+    // is one profile View per group, under its heading, in D7's order, each
+    // shaped like the D7 list (HtmlToLayoutBuilder::viewGroups()).
+    elseif ($kind === 'profiles') {
+      $grouped = [];
+      foreach (HtmlToLayoutBuilder::viewGroups((array) ($lopts ?? [])) as $gname) {
+        if (ctype_digit($gname)) {
+          $gname = (string) $d7->query('SELECT name FROM {taxonomy_term_data} WHERE tid = :t', [':t' => (int) $gname])->fetchField();
+        }
+        $gtids = $gname !== '' ? \Drupal::entityQuery('taxonomy_term')->accessCheck(FALSE)->condition('vid', 'affiliation')->condition('name', $gname)->execute() : [];
+        $glisted = $gtids ? (int) \Drupal::entityQuery('node')->accessCheck(FALSE)->condition('type', 'profile')->condition('status', 1)->condition('field_affiliation', array_values($gtids), 'IN')->count()->execute() : 0;
+        if ($glisted) {
+          $gp = json_decode((string) ($views[''] ?? $params), TRUE) ?: [];
+          $gp['filters']['terms_include'] = array_map('intval', array_values($gtids));
+          $gp['operator'] = '+';
+          $grouped[$gname] = json_encode($gp);
+        }
+      }
+      if (count($grouped) >= 2) {
+        $views = $grouped;
+        $people_groups = $grouped;
+        $out['notes'][] = sprintf('People page /%s: D7 grouped the list under %d headings; each is a profile View under its heading, in D7\'s order (people-list-groups): %s.', $path, count($grouped), implode(', ', array_keys($grouped)));
+      }
+    }
     $components = [];
     foreach ($views as $heading => $view_params) {
       $block = \Drupal::entityTypeManager()->getStorage('block_content')->create($resources ? [
