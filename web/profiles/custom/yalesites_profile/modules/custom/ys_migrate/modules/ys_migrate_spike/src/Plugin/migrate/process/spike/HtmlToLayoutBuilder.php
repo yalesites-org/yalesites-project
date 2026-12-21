@@ -222,6 +222,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $this->headingStack = [];
     if ($is_front && $bundle === 'page') {
       $html = $this->logosToFooter($html);
+      // Loop round 6 (psychology): a front node body the live homepage never
+      // draws (no main content block there) stays off the new homepage.
+      if (trim(strip_tags($html)) !== '' && D7Context::liveFrontShowsBody() === FALSE) {
+        $this->report('Homepage: the D7 front page text is not shown on the live homepage, so it was left off: ' . mb_substr(trim(strip_tags($html)), 0, 80));
+        $html = '';
+      }
     }
     if ($nid !== '') {
       $html = $this->withContentBlocks($html, (int) $nid, $type, $bundle, $is_front);
@@ -9147,6 +9153,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $last_fake = $level;
     }
+  }
+
+  /**
+   * Whether a D7 page draws its main content block.
+   *
+   * Only a page that is clearly a D7 block layout counts as not drawing it:
+   * blocks present, main content block absent.
+   */
+  public static function pageDrawsMain(string $html): bool {
+    return !str_contains($html, 'id="block-') || str_contains($html, 'id="block-system-main"');
   }
 
   /**

@@ -93,4 +93,16 @@ class LoopRoundSixTest extends UnitTestCase {
     $this->assertSame('<iframe height="600" src="https://calendar.google.com/calendar/embed?height=600&mode=AGENDA&src=abc"></iframe>', $c[0]);
     $this->assertStringNotContainsString('&amp;', $c[1]);
   }
+
+  /**
+   * A block layout without the main content block doesn't draw the body.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::pageDrawsMain
+   */
+  public function testPageDrawsMain(): void {
+    $this->assertFalse(HtmlToLayoutBuilder::pageDrawsMain('<div id="block-views-news-block-4"></div><div id="block-block-6"></div>'));
+    $this->assertTrue(HtmlToLayoutBuilder::pageDrawsMain('<div id="block-block-6"></div><div id="block-system-main"></div>'));
+    $this->assertTrue(HtmlToLayoutBuilder::pageDrawsMain('<main>no block ids</main>'));
+  }
+
 }

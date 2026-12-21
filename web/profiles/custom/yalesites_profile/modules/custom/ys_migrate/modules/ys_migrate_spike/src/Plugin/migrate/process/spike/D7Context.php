@@ -3673,6 +3673,31 @@ final class D7Context {
   }
 
   /**
+   * Whether the live D7 homepage draws the front node's body, or NULL.
+   *
+   * Loop round 6 (psychology): the front node held "Hello World!", but the
+   * live homepage shows only its blocks (no main content block), so the
+   * text never showed. NULL when the page can't be read.
+   */
+  public static function liveFrontShowsBody(): ?bool {
+    static $shows = FALSE;
+    if ($shows !== FALSE) {
+      return $shows;
+    }
+    $host = (string) \Drupal::state()->get('ys_migrate_spike.host', '');
+    if ($host === '') {
+      return $shows = NULL;
+    }
+    try {
+      $html = (string) \Drupal::httpClient()->get("https://$host/", ['timeout' => 30, 'headers' => ['User-Agent' => 'YaleSites D7 migration POC (read-only)']])->getBody();
+    }
+    catch (\Exception) {
+      return $shows = NULL;
+    }
+    return $shows = HtmlToLayoutBuilder::pageDrawsMain($html);
+  }
+
+  /**
    * Block ids the live D7 page actually renders (GET, cached per path).
    *
    * Board (round 3, reimaginingchurch): a "Reflections" list was placed on
