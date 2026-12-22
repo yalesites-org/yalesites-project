@@ -3839,6 +3839,16 @@ if ($phase === 'post') {
     }
   }
 
+  // --- A small logo mark beside the text site name (loop board
+  // call-mark-beside-title, Michael, 2026-12-22, note): the name stays text.
+  // Michael's standing rule: the Site Name Image is only for crests and
+  // university-approved icons, so the mark is listed for the owner.
+  $mark = $probe['siteMark'] ?? NULL;
+  if (is_array($mark) && !empty($mark['src']) && empty($probe['siteLogo'])) {
+    $mark_name = rawurldecode(basename((string) parse_url((string) $mark['src'], PHP_URL_PATH)));
+    $out['notes'][] = "D7 showed a small logo mark ($mark_name, {$mark['w']}x{$mark['h']}) beside the site name. The site name comes over as text, and the mark was not carried over (call-mark-beside-title).";
+  }
+
   // --- Utility navigation by position (loop 2026-12-21, Michael,
   // nursing-notes board, utility-nav-by-position; replaces the Dec 8
   // Environmental Humanities rule and utility-nav-menu-block): any menu D7
