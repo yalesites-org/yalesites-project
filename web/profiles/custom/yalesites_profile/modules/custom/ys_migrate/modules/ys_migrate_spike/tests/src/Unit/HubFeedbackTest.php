@@ -172,6 +172,23 @@ class HubFeedbackTest extends UnitTestCase {
   }
 
   /**
+   * The owner-log line for a shared sidebar box names it, unless it has none.
+   *
+   * Wording (Michael, chat, 2026-12-22).
+   *
+   * @covers ::sharedSidebarBoxNote
+   */
+  public function testSharedSidebarBoxNoteWording(): void {
+    $this->assertSame('Sidebar box "Contact Us" is one shared block: edit it once and it changes on every page that shows it.', HtmlToLayoutBuilder::sharedSidebarBoxNote(' Contact Us '));
+    $this->assertSame('Sidebar box "2024" is one shared block: edit it once and it changes on every page that shows it.', HtmlToLayoutBuilder::sharedSidebarBoxNote('2024'));
+    // Nursing's boxes titled "." (or blank) leave the name and quotes out.
+    $nameless = 'Sidebar box is one shared block: edit it once and it changes on every page that shows it.';
+    foreach (['', '.', '  .   ', '..', ' - '] as $label) {
+      $this->assertSame($nameless, HtmlToLayoutBuilder::sharedSidebarBoxNote($label), var_export($label, TRUE));
+    }
+  }
+
+  /**
    * Hub scan: links to D7 node numbers point at the migrated page.
    *
    * @covers ::remapNodeLinks
