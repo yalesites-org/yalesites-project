@@ -24,7 +24,7 @@ class CardsPerRowTest extends UnitTestCase {
     $this->assertSame('large', HtmlToLayoutBuilder::cardSizeFor(3));
     $this->assertNull(HtmlToLayoutBuilder::cardSizeFor(0));
     $shape = ['style' => 'grid', 'image' => TRUE, 'layout' => 'grid', 'per_row' => 4, 'pager' => 'none', 'per_page' => 0, 'exposed' => [], 'sort' => NULL];
-    // mbb Faculty: a 4-across grid is the Small card size.
+    // Mbb Faculty: a 4-across grid is the Small card size.
     $p = HtmlToLayoutBuilder::applyD7Shape(['view_mode' => 'card', 'filters' => ['types' => ['profile']]], $shape);
     $this->assertSame('small', $p['card_size']);
     // A list never gets a card size.

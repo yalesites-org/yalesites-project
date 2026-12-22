@@ -23,7 +23,6 @@ class LoopRoundSevenTest extends UnitTestCase {
     $this->assertSame('<a href="/sites/default/files/a.pdf">Read the paper &amp; notes</a>', ExtraFields::fileLink('public://a.pdf', 'a.pdf', ' Read the paper & notes '));
   }
 
-
   /**
    * A block that is only a login link is not content.
    *

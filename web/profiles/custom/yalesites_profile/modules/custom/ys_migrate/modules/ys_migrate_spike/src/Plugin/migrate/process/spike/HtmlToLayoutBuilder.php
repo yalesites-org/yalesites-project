@@ -2509,6 +2509,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    *   'logos' (each src, alt, url), 'yale' (count of Yale's own logos left
    *   out) and 'html' ('' when only rules and empty paragraphs are left).
    */
+
   /**
    * The menu a D7 menu_block block shows, when it starts at the menu's top.
    *
@@ -3065,7 +3066,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           'media_id' => $live['mission_media'],
           'src' => '',
           'alt' => '',
-        ]];
+        ],
+        ];
         $report('Homepage mission became a Content Spotlight with the D7 map image on the right');
       }
       elseif (!empty($live['button'])) {
@@ -3109,13 +3111,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $cards = array_slice($cards, 0, (int) $live['cards']);
     }
     if ($cards) {
-      $parts[] = ['type' => 'cards', 'cards' => array_map(static fn($c) => [
-        'heading' => $plain((string) $c['title']),
-        'text' => $plain((string) $c['teaser']),
-        'href' => (string) $c['alias'],
-        'title' => 'Learn more',
-        'fid' => (string) $c['fid'],
-      ] + (!empty($c['src']) ? ['img' => ['src' => (string) $c['src'], 'alt' => '']] : []), $cards)];
+      $parts[] = [
+        'type' => 'cards',
+        'cards' => array_map(static fn($c) => [
+          'heading' => $plain((string) $c['title']),
+          'text' => $plain((string) $c['teaser']),
+          'href' => (string) $c['alias'],
+          'title' => 'Learn more',
+          'fid' => (string) $c['fid'],
+        ] + (!empty($c['src']) ? ['img' => ['src' => (string) $c['src'], 'alt' => '']] : []), $cards),
+      ];
       $report(sprintf('Homepage path boxes became Custom Cards (%d)', count($cards)));
     }
     return $parts;
@@ -3339,7 +3344,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           'html' => $text,
           'items' => array_map(static fn($i) => ['number' => strip_tags($i['number']), 'label' => strip_tags($i['label'])], $facts),
           'media_id' => $media,
-        ]];
+        ],
+        ];
         foreach ($links as $l) {
           $parts[] = ['type' => 'button', 'href' => $l['href'], 'title' => $l['title']];
         }
@@ -3361,7 +3367,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           'type' => 'callout',
           'items' => [['heading' => $item_heading, 'html' => $body, 'href' => $first['href'], 'title' => $first['title']]],
           'media_id' => $s['type'] === 'bold_visual_callout' ? $media : NULL,
-        ]];
+        ],
+        ];
 
       case 'callout_pair':
         $note('Custom Cards (' . count($s['items']) . ')');
@@ -3374,7 +3381,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             'title' => 'Learn more',
             'fid' => (string) $i['fid'],
           ], $s['items']),
-        ]];
+        ],
+        ];
 
       case 'card_pair':
         $note('Tiles (' . count($s['items']) . ')' . (array_filter(array_column($s['items'], 'context')) ? '; the small label over each title was left out' : ''));
@@ -3387,7 +3395,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             'title' => 'Learn more',
             'fid' => (string) $i['fid'],
           ], $s['items']),
-        ]];
+        ],
+        ];
 
       case 'announcement':
         $first = $links[0] ?? ['href' => '', 'title' => ''];
@@ -3397,14 +3406,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           'type' => 'callout',
           'items' => [['heading' => $label, 'html' => '<p>' . htmlspecialchars($title, ENT_NOQUOTES) . '</p>' . $body, 'href' => $first['href'], 'title' => $first['title']]],
           'media_id' => NULL,
-        ]];
+        ],
+        ];
 
       case 'accordion':
         $note('an Accordion (' . count($s['items']) . ' panes)');
         return array_merge($body_parts(), [[
           'type' => 'accordion',
           'items' => array_map(static fn($i) => ['heading' => html_entity_decode(strip_tags($i['title']), ENT_QUOTES | ENT_HTML5), 'html' => $i['text']], $s['items']),
-        ]]);
+        ],
+        ]);
 
       case 'text_region':
         return $body_parts();
@@ -3490,17 +3501,25 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $right = $rest > 0 ? [[
       // A 50/50 column takes the card or condensed post block, not the list
       // (first build, Dec 14: the list moved out under the section).
-      'type' => 'list', 'bundle' => 'post_list', 'heading' => '', 'filter' => (string) $tid, 'slot' => 'condensed', 'delta' => '',
-      'limit' => $rest, 'offset' => 1,
+      'type' => 'list',
+      'bundle' => 'post_list',
+      'heading' => '',
+      'filter' => (string) $tid,
+      'slot' => 'condensed',
+      'delta' => '',
+      'limit' => $rest,
+      'offset' => 1,
       'more' => ['href' => 'https://news.yale.edu/', 'text' => 'More from Yale News'],
     ],
     ] : [];
     return [
       ['type' => 'text', 'html' => '<h2>' . htmlspecialchars($heading, ENT_NOQUOTES) . '</h2>'],
-      ['type' => 'columns', 'cells' => [
+      [
+        'type' => 'columns',
+        'cells' => [
         [['type' => 'list', 'bundle' => 'post_list', 'heading' => '', 'filter' => (string) $tid, 'delta' => '', 'limit' => 1, 'more' => NULL]],
-        $right,
-      ],
+          $right,
+        ],
       ],
     ];
   }
@@ -9158,7 +9177,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * D7 jump-link targets as ids the text format keeps, links to match.
    *
-   * basic_html keeps id on h2-h6 and on <a>, never name. A named anchor
+   * Basic_html keeps id on h2-h6 and on <a>, never name. A named anchor
    * (<a name="2025">) inside or right before a heading gives the heading its
    * id and goes; elsewhere it becomes <a id="...">. Ids and the fragments of
    * links on this site (#2025, /page#2025, same-domain URLs) go through
@@ -10898,6 +10917,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * The image media for an <img src>, migrated or made from an upload.
    */
+
   /**
    * The D7 site-relative src of a public:// file (D7 staged files).
    *

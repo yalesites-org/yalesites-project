@@ -728,8 +728,12 @@ class ExtraFields extends ProcessPluginBase {
     $groups = [];
     foreach ($db->query("SELECT group_name, data FROM {field_group} WHERE entity_type = :e AND bundle = :b AND mode = 'default'", [':e' => $entity, ':b' => $bundle])->fetchAll() as $g) {
       $d = @unserialize((string) $g->data, ['allowed_classes' => FALSE]) ?: [];
-      $groups[(string) $g->group_name] = ['label' => trim((string) ($d['label'] ?? '')), 'weight' => (int) ($d['weight'] ?? 0),
-        'children' => array_map('strval', (array) ($d['children'] ?? [])), 'format' => (string) ($d['format_type'] ?? '')];
+      $groups[(string) $g->group_name] = [
+        'label' => trim((string) ($d['label'] ?? '')),
+        'weight' => (int) ($d['weight'] ?? 0),
+        'children' => array_map('strval', (array) ($d['children'] ?? [])),
+        'format' => (string) ($d['format_type'] ?? ''),
+      ];
     }
     return $groups;
   }

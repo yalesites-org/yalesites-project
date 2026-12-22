@@ -18,10 +18,12 @@ class PageFieldBoxesTest extends UnitTestCase {
    * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::fieldDisplay
    */
   public function testViewModeDisplay(): void {
-    $collection = ['display' => [
-      'default' => ['type' => 'field_collection_view', 'weight' => 16, 'settings' => []],
-      'sidebar' => ['type' => 'field_collection_fields', 'weight' => 10, 'settings' => ['view_mode' => 'full']],
-    ]];
+    $collection = [
+      'display' => [
+        'default' => ['type' => 'field_collection_view', 'weight' => 16, 'settings' => []],
+        'sidebar' => ['type' => 'field_collection_fields', 'weight' => 10, 'settings' => ['view_mode' => 'full']],
+      ],
+    ];
     $image = ['display' => ['default' => ['type' => 'image', 'weight' => 13, 'settings' => []]]];
     $this->assertSame('field_collection_fields', D7Context::fieldDisplay($collection, 'sidebar', TRUE)[0]);
     // Nursing's contact box: the photo has no sidebar setting, so it's hidden.
@@ -42,7 +44,8 @@ class PageFieldBoxesTest extends UnitTestCase {
       'html' => '<h3>Office of Student Life</h3><p>ysn.studentlife@yale.edu</p><h3>Office of Admissions</h3><p>ysnadmissions@yale.edu</p>',
       'img' => NULL,
       'href' => '/node/145',
-    ]], FALSE);
+    ],
+    ], FALSE);
     $this->assertStringContainsString('Office of Admissions', $html);
     $this->assertStringNotContainsString('/node/145', $html);
     // A sidebar box keeps a small heading, as D7 drew it.

@@ -2,6 +2,7 @@
 
 namespace Drupal\Tests\ys_migrate_spike\Unit;
 
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PublicMember;
 use Drupal\Tests\UnitTestCase;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
@@ -37,12 +38,14 @@ class LoopRoundElevenTest extends UnitTestCase {
    * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::resourceListShows
    */
   public function testNameFieldsShowAuthors(): void {
-    [$mode, $shown] = D7Context::resourceListShows(['fields' => [
-      'field_fellowpublication_image' => ['field' => 'field_fellowpublication_image', 'type' => 'image'],
-      'field_first_name' => ['field' => 'field_first_name'],
-      'field_last_name' => ['field' => 'field_last_name'],
-      'title' => ['field' => 'title'],
-    ]]);
+    [$mode, $shown] = D7Context::resourceListShows([
+      'fields' => [
+        'field_fellowpublication_image' => ['field' => 'field_fellowpublication_image', 'type' => 'image'],
+        'field_first_name' => ['field' => 'field_first_name'],
+        'field_last_name' => ['field' => 'field_last_name'],
+        'title' => ['field' => 'title'],
+      ],
+    ]);
     $this->assertSame('portrait_grid', $mode);
     $this->assertArrayHasKey('show_authors', $shown);
     // walpole's own view: the names are excluded but drawn through the
@@ -157,9 +160,9 @@ class LoopRoundElevenTest extends UnitTestCase {
       ['uid' => 40, 'name' => 'x@yale.edu', 'fn' => 'Ann', 'ln' => 'Lee', 'made' => 0],
       ['uid' => 41, 'name' => 'Ann Lee', 'fn' => 'Ann', 'ln' => 'Lee', 'made' => 0],
     ];
-    $this->assertSame([18, 209, 41], \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PublicMember::pick($rows));
-    $this->assertTrue(\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PublicMember::listsByAuthor(['arguments' => ['uid' => ['id' => 'uid', 'table' => 'node', 'field' => 'uid']]]));
-    $this->assertFalse(\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PublicMember::listsByAuthor(['arguments' => ['tid' => ['field' => 'tid']], 'fields' => ['uid' => ['field' => 'uid']]]));
+    $this->assertSame([18, 209, 41], PublicMember::pick($rows));
+    $this->assertTrue(PublicMember::listsByAuthor(['arguments' => ['uid' => ['id' => 'uid', 'table' => 'node', 'field' => 'uid']]]));
+    $this->assertFalse(PublicMember::listsByAuthor(['arguments' => ['tid' => ['field' => 'tid']], 'fields' => ['uid' => ['field' => 'uid']]]));
   }
 
 }

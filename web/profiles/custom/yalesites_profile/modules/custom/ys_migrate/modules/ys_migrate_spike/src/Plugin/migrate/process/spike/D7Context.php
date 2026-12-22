@@ -189,8 +189,12 @@ final class D7Context {
     $panes = $db->query('SELECT panel, type, subtype, configuration FROM {panels_pane} WHERE did = :d AND shown = 1 ORDER BY position', [':d' => $did])->fetchAll();
     $rows = [];
     foreach ($panes as $p) {
-      $rows[] = ['panel' => (string) $p->panel, 'type' => (string) $p->type, 'subtype' => (string) $p->subtype,
-        'conf' => @unserialize((string) $p->configuration, ['allowed_classes' => FALSE]) ?: []];
+      $rows[] = [
+        'panel' => (string) $p->panel,
+        'type' => (string) $p->type,
+        'subtype' => (string) $p->subtype,
+        'conf' => @unserialize((string) $p->configuration, ['allowed_classes' => FALSE]) ?: [],
+      ];
     }
     $html = '';
     $skipped = [];
@@ -1511,7 +1515,7 @@ final class D7Context {
    * only a site with this content type and these fields reaches it.
    */
   /**
-   * yale.edu inside pages: the fields a page picks its sections with.
+   * Yale.edu inside pages: the fields a page picks its sections with.
    *
    * Michael (chat, 2026-12-14, yale.edu): custom-site rule. Only on a site
    * with yale.edu's field_page_callouts (sectionSite()); five other sites
@@ -1945,7 +1949,7 @@ final class D7Context {
   }
 
   /**
-   * yale.edu's "A closer look for the curious" grid: which tiles come over.
+   * Yale.edu's "A closer look for the curious" grid: which tiles come over.
    *
    * Michael (chat, 2026-12-14, yale.edu): live D7 draws 9 explore_yale_item
    * tiles at random from about 126 (with a topic filter and a shuffle). A
@@ -2342,7 +2346,7 @@ final class D7Context {
   }
 
   /**
-   * dsTitleBefore() for a D7 node type's full (or default) layout.
+   * DsTitleBefore() for a D7 node type's full (or default) layout.
    */
   public static function dsTitleBeforeField(string $type, string $field): bool {
     try {
@@ -3327,7 +3331,7 @@ final class D7Context {
   }
 
   /**
-   * termListFilter() for a D7 view block or page, from the D7 database.
+   * TermListFilter() for a D7 view block or page, from the D7 database.
    */
   public static function termListFor(string $view_delta): ?array {
     $view_delta = self::viewDelta($view_delta);
