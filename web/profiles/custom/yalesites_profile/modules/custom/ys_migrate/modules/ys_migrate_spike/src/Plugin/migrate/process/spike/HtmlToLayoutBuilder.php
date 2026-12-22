@@ -551,6 +551,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // drop-decorative): a small image with no alt text in the sidebar's
       // section (walpole's 100px pointing hand) can only be a full-width
       // Image there. It's left out and logged; its text stays.
+      // Walpole's hand beside its paragraph reads as a portrait spotlight; its
+      // fallback is the plain wrapped image the rule looks at.
+      if ($first && $part['type'] === 'portrait_spotlight' && isset($part['fallback']) && self::decorativeBesideSidebar((array) $part['fallback'])) {
+        $part = (array) $part['fallback'];
+      }
       if ($first && self::decorativeBesideSidebar($part)) {
         $this->report('Small decorative image (no alt text) in a sidebar section left out: ' . basename((string) parse_url((string) ($part['src'] ?? ''), PHP_URL_PATH)) . (!empty($part['link']) ? ' (it linked to ' . $part['link'] . ')' : ''));
         if ($part['type'] === 'wrapped' && trim(strip_tags((string) ($part['html'] ?? ''))) !== '') {
