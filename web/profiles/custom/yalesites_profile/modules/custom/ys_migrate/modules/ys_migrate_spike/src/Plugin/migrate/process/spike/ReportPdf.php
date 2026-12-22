@@ -41,6 +41,19 @@ class ReportPdf extends ProcessPluginBase {
   }
 
   /**
+   * Whether a link sits inside running text of its paragraph.
+   */
+  public static function linkInSentence(string $body, string $link): bool {
+    foreach (preg_split('/<\/?(?:p|div|li|h[1-6]|br)\b[^>]*>/i', $body) as $block) {
+      if (str_contains($block, $link)) {
+        $rest = HtmlToLayoutBuilder::trimSpace(html_entity_decode(strip_tags(str_replace($link, '', $block)), ENT_QUOTES | ENT_HTML5));
+        return (bool) preg_match('/\pL{2,}/u', $rest);
+      }
+    }
+    return FALSE;
+  }
+
+  /**
    * The report PDF's href when the item is mainly a link to it, else NULL.
    *
    * One link, to a .pdf; "report" in the title or the link text (D7's own
@@ -59,6 +72,14 @@ class ReportPdf extends ProcessPluginBase {
     }
     $text = static fn(string $h): string => HtmlToLayoutBuilder::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5)));
     if (!preg_match('/\breports?\b/i', $title . ' ' . $text($label)) || mb_strlen($text(str_replace($whole, '', $body))) >= 300) {
+      return NULL;
+    }
+    // Loop board (Michael, 2026-12-21, fix-report-resource-links: "shouldn't
+    // the content itself be a post?"): when only the link's words name a
+    // report, the link must stand on its own line. A "report" linked in the
+    // middle of a news sentence (LGBTS "Exposing Hidden Bias at Google") is a
+    // news item citing a report, so it stays a post.
+    if (!preg_match('/\breports?\b/i', $title) && self::linkInSentence($body, $whole)) {
       return NULL;
     }
     return $href;

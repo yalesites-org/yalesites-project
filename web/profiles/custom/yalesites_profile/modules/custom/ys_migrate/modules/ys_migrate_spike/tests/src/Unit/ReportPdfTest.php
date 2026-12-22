@@ -28,6 +28,10 @@ class ReportPdfTest extends UnitTestCase {
     $this->assertNull(ReportPdf::href('Spring newsletter', '<p><a href="/files/news.pdf">Newsletter</a></p>'));
     $this->assertNull(ReportPdf::href('Annual report', '<p><a href="/a.pdf">One</a> and <a href="/b.pdf">two</a></p>'));
     $this->assertNull(ReportPdf::href('Annual report', '<p><a href="/report">The report</a></p>'));
+    // A news item citing a report mid-sentence stays a post (loop board 2026-12-21).
+    $this->assertNull(ReportPdf::href('Exposing Hidden Bias at Google', '<p>Men make up 83 percent of engineers. In a <a href="https://x.gov/r.pdf">report</a> to the EEOC, Google said three are women.</p>'));
+    // The title names a report: a link in a sentence still counts.
+    $this->assertSame('/r.pdf', ReportPdf::href('Annual Report 2025', '<p>Read the <a href="/r.pdf">full report</a> here.</p>'));
     $this->assertNull(ReportPdf::href('Annual report', '<p>' . str_repeat('A long article. ', 30) . '<a href="/r.pdf">PDF</a></p>'));
   }
 
