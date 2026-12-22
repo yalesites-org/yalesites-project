@@ -2856,6 +2856,50 @@ final class D7Context {
   }
 
   /**
+   * Resource categories a publications list leaves out.
+   *
+   * Loop round 11 (walpole /fellows-bookshelf): D7's list showed only its
+   * own type (10 fellows' books), but the Resource View listed every
+   * Resource, so 24 Resources the converter made from list pages (puzzles,
+   * essays) came along. Those carry a category named after their page; the
+   * View leaves out each category that only Resources the D7 list didn't
+   * show carry.
+   *
+   * @param array $terms_by_node
+   *   Every Resource node id => its category term ids.
+   * @param array $listed
+   *   The Resource node ids made from the D7 list's own types.
+   *
+   * @return array
+   *   ['exclude' => sorted term ids, 'leaked' => node ids the D7 list didn't
+   *   show that no excluded category catches].
+   */
+  public static function otherResourceTerms(array $terms_by_node, array $listed): array {
+    $listed = array_flip(array_map('intval', $listed));
+    $keep = [];
+    $other = [];
+    foreach ($terms_by_node as $nid => $tids) {
+      foreach ((array) $tids as $t) {
+        if (isset($listed[(int) $nid])) {
+          $keep[(int) $t] = TRUE;
+        }
+        else {
+          $other[(int) $t] = TRUE;
+        }
+      }
+    }
+    $exclude = array_keys(array_diff_key($other, $keep));
+    sort($exclude);
+    $leaked = [];
+    foreach ($terms_by_node as $nid => $tids) {
+      if (!isset($listed[(int) $nid]) && !array_intersect(array_map('intval', (array) $tids), $exclude)) {
+        $leaked[] = (int) $nid;
+      }
+    }
+    return ['exclude' => $exclude, 'leaked' => $leaked];
+  }
+
+  /**
    * The Resource View field options for what a D7 publications list showed.
    *
    * Parity scan (2026-11-03, WGSS /publications): D7 showed each book's
@@ -2869,8 +2913,17 @@ final class D7Context {
    */
   public static function resourceListShows(array $view_options): array {
     $shown = [];
+    // Loop round 11 (walpole): an excluded field D7 drew through another
+    // field's rewrite ("[field_first_name] [field_last_name] (... Fellow)")
+    // was shown too.
+    $rewrites = '';
+    foreach ((array) ($view_options['fields'] ?? []) as $f) {
+      if (empty($f['exclude']) && !empty($f['alter']['alter_text'])) {
+        $rewrites .= ' ' . (string) ($f['alter']['text'] ?? '');
+      }
+    }
     foreach ((array) ($view_options['fields'] ?? []) as $id => $f) {
-      if (!empty($f['exclude'])) {
+      if (!empty($f['exclude']) && !str_contains($rewrites, '[' . $id . ']')) {
         continue;
       }
       $name = (string) ($f['field'] ?? $id);
@@ -2878,7 +2931,10 @@ final class D7Context {
       if ($type === 'image' || preg_match('/image|cover|thumbnail/', $name)) {
         $shown['show_thumbnail'] = 'show_thumbnail';
       }
-      elseif (preg_match('/author|professor|editor/', $name)) {
+      elseif (preg_match('/author|professor|editor|(first|last)_?name/', $name)) {
+        // Loop round 11 (walpole Fellows' Bookshelf): D7 drew each fellow's
+        // first and last name fields; those people are the Resource's
+        // authors (TypeMap::resourcePicks() author_names).
         $shown['show_authors'] = 'show_authors';
       }
       elseif (preg_match('/year|publication_date/', $name)) {

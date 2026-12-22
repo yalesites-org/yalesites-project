@@ -6393,7 +6393,38 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     // Block playbook gap rules (overnight Dec 15, #12, proposed): FAQ
     // accordions, quote callouts and media grids. See BlockGaps.
-    return BlockGaps::apply(self::redundantImageLinks(self::mergeText($pieces)), self::$splitNotes, BlockGaps::faqPage($title, $html));
+    return BlockGaps::apply(self::redundantImageLinks(self::mergeOfficeHours(self::mergeText($pieces))), self::$splitNotes, BlockGaps::faqPage($title, $html));
+  }
+
+  /**
+   * Back-to-back Office Hours parts become one.
+   *
+   * Loop round 11 (walpole "Hours" block): D7 put each line in its own
+   * paragraph (MON - TUE, WED, THU - FRI), so each became its own Office
+   * Hours block, each with its own "Closed now" badge. Office Hours parts
+   * with only blank text between them are one block, in D7's order.
+   */
+  public static function mergeOfficeHours(array $parts): array {
+    $out = [];
+    $last = NULL;
+    foreach ($parts as $part) {
+      $type = $part['type'] ?? '';
+      $blank = $type === 'text' && self::trimSpace(html_entity_decode(strip_tags((string) ($part['html'] ?? '')), ENT_QUOTES | ENT_HTML5)) === '';
+      if ($type === 'office_hours' && $last !== NULL && ($out[$last]['type'] ?? '') === 'office_hours') {
+        $out[$last]['hours'] = array_merge($out[$last]['hours'], $part['hours']);
+        // Blank text between two of them goes.
+        $out = array_slice($out, 0, $last + 1);
+        continue;
+      }
+      $out[] = $part;
+      if ($type === 'office_hours') {
+        $last = count($out) - 1;
+      }
+      elseif (!$blank) {
+        $last = NULL;
+      }
+    }
+    return $out;
   }
 
   /**
@@ -7171,6 +7202,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $day = '(?:sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?)\.?';
     $time = '(?:noon|\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?)';
     $to = '\s*(?:-|\x{2013}|\x{2014}|to|until|through|thru)\s*';
+    // Loop round 11 (walpole): a trailing no-break space ("4:45 PM&nbsp;")
+    // kept the line from reading.
+    $text = str_replace("\u{00A0}", ' ', $text);
     $text = trim(preg_replace('/^\s*(?:office\s+)?hours\s*[:\-]?\s*/iu', '', trim($text)));
     $segments = array_values(array_filter(array_map('trim', preg_split('/\n|;/u', $text)), static fn($l) => $l !== ''));
     if (!$segments) {

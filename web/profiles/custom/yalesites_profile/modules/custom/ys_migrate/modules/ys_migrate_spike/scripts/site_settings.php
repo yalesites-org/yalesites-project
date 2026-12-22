@@ -39,6 +39,7 @@ use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\DocumentUsed;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExternalRedirect;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ListLabel;
+use Drupal\ys_views_basic\ViewsBasicManager;
 
 $phase = $extra[0] ?? 'pre';
 $host = $extra[1] ?? '';
@@ -785,6 +786,47 @@ if ($phase === 'post') {
       }
     }
     return NULL;
+  };
+  // Loop round 11 (walpole /fellows-bookshelf): a publications list shows
+  // only the Resources made from the D7 list's own types. Adds the
+  // categories only other Resources carry to the View params' excluded
+  // terms (D7Context::otherResourceTerms()); returns the params and a note.
+  $resource_scope = static function (string $params, array $types) use ($d7, $db, $lookup): array {
+    if (!$types || !$db->schema()->tableExists('node__field_category')) {
+      return [$params, ''];
+    }
+    $listed = [];
+    foreach ($d7->query('SELECT nid FROM {node} WHERE type IN (:t[])', [':t[]' => $types])->fetchCol() as $snid) {
+      if ($dn = $lookup('migrate_map_spike_resources', $snid)) {
+        $listed[] = (int) $dn;
+      }
+    }
+    if (!$listed) {
+      return [$params, ''];
+    }
+    $by_node = array_fill_keys(array_map('intval', $db->query("SELECT nid FROM {node_field_data} WHERE type = 'resource'")->fetchCol()), []);
+    foreach ($db->query("SELECT entity_id, field_category_target_id FROM {node__field_category} WHERE bundle = 'resource' AND deleted = 0")->fetchAll() as $r) {
+      $by_node[(int) $r->entity_id][] = (int) $r->field_category_target_id;
+    }
+    // The list block's "hide content tagged" filter also hid every Resource
+    // that carries any category (Post Lab's biblio lists, all tagged by
+    // publication type, dropped to the one untagged item), so it is only
+    // used when none of the list's own Resources has a category.
+    if (array_filter(array_intersect_key($by_node, array_flip($listed)))) {
+      return [$params, ''];
+    }
+    $scope = D7Context::otherResourceTerms($by_node, $listed);
+    if (!$scope['exclude'] && !$scope['leaked']) {
+      return [$params, ''];
+    }
+    $pp = json_decode($params, TRUE) ?: [];
+    if ($scope['exclude']) {
+      $pp['filters']['terms_exclude'] = array_merge(array_map('intval', (array) ($pp['filters']['terms_exclude'] ?? [])), $scope['exclude']);
+      // Empty-filters rule (loop round 4): with those left out, a Category
+      // filter has nothing to offer (no listed Resource has a category).
+      unset($pp['exposed_filter_options']['show_category_filter']);
+    }
+    return [json_encode($pp), sprintf('it leaves out %d categor%s only Resources the D7 list didn\'t show carry%s', count($scope['exclude']), count($scope['exclude']) === 1 ? 'y' : 'ies', $scope['leaked'] ? sprintf('; %d such Resource(s) have no category and still show', count($scope['leaked'])) : '')];
   };
 
   // --- Yale-only pages (holdout test: 5 came over public). The runner lists
@@ -2614,6 +2656,10 @@ if ($phase === 'post') {
       $views = ['' => HtmlToLayoutBuilder::resourceViewParams('', $per_page, 'field_publish_date:DESC', in_array($lopts['pager']['type'] ?? '', ['full', 'mini'], TRUE), $res_mode, $res_fields)];
       if ($pub_list) {
         $views[''] = HtmlToLayoutBuilder::withYearAndCategory($views['']);
+        [$views[''], $scope_note] = $resource_scope($views[''], $pub_view_types);
+        if ($scope_note !== '') {
+          $out['notes'][] = "List page /$path (publications list): $scope_note (loop round 11).";
+        }
       }
     }
     // --- Rule gaps (Michael, 2026-12-03, list-search): a D7 keyword search
@@ -3015,6 +3061,14 @@ if ($phase === 'post') {
     }
     $oblk = D7Context::offMenuListBlock((string) $olist['kind'], $otitle, $oin);
     $obundle = $oblk['bundle'];
+    if ($olist['kind'] === 'resources' && $oblk['params'] !== '') {
+      [$oparams, $scope_note] = $resource_scope($oblk['params'], $otypes);
+      if ($scope_note !== '') {
+        $oblk['params'] = $oparams;
+        $oblk['values']['field_view_resource_params'] = ['params' => $oparams];
+        $out['notes'][] = "List page /$opath (publications list): $scope_note (loop round 11).";
+      }
+    }
     if (!$count || $oblk['params'] === '') {
       $out['notes'][] = sprintf('List page /%s (not in the main menu): none of its items came over published, so no page was made (approvals board, 2026-12-19).', $opath);
       continue;
@@ -4152,6 +4206,13 @@ if ($phase === 'post') {
         if (!$bundle || !isset($bundles[$bundle])) {
           $kept_views[] = sprintf('%s (%s)', $old->label(), $node->toUrl()->toString());
           continue;
+        }
+        // Loop round 11 (walpole Fellows' Bookshelf): the Resources list
+        // block reads authors, publish date and publication name from
+        // resource_field_options (yalesites-org/YaleSites-Internal#1723);
+        // the Resource View kept them in field_options, so they never showed.
+        if ($resource && method_exists(ViewsBasicManager::class, 'normalizeResourceParams')) {
+          $params = ViewsBasicManager::normalizeResourceParams($params);
         }
         $fields = \Drupal::service('entity_field.manager')->getFieldDefinitions('block_content', $bundle);
         $values = ['type' => $bundle, 'info' => $old->label(), 'reusable' => FALSE, 'field_view_params' => ['params' => json_encode($params)]];

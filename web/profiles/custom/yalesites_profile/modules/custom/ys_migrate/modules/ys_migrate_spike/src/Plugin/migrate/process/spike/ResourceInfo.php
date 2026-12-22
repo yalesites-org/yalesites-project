@@ -105,6 +105,15 @@ final class ResourceInfo {
       $dcn[] = ['DOI', $doi];
     }
     $journal = isset($picks['journal']) ? ($ref((string) $picks['journal'])[0] ?? '') : '';
+    // Loop round 11 (walpole Fellows' Bookshelf): a link field named for the
+    // publisher keeps the publisher's name as its link text ("Routledge"),
+    // which D7 showed; it is the publication name when nothing else is.
+    if ($journal === '' && $link_field !== NULL && preg_match('/publisher|press/', (string) $link_field)) {
+      $text = trim(html_entity_decode(strip_tags($first($link_field, 'title')), ENT_QUOTES | ENT_HTML5));
+      if ($text !== '' && !preg_match('#^(https?://|www\.)#i', $text) && mb_strlen($text) <= 250) {
+        $journal = $text;
+      }
+    }
     return [
       'authors' => array_values(array_unique($authors)),
       'year' => self::yearOf($first($picks['year'] ?? NULL)),
