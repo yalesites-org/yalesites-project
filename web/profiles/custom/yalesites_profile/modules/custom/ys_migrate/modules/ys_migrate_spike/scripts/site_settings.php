@@ -4124,8 +4124,27 @@ if ($phase === 'post') {
         continue;
       }
       $tl_have = array_map('intval', array_column($tl_node->get($tl['field'])->getValue(), 'target_id'));
+      $tl_save = FALSE;
       if (!in_array((int) $tl['tid'], $tl_have, TRUE)) {
         $tl_node->get($tl['field'])->appendItem(['target_id' => (int) $tl['tid']]);
+        $tl_save = TRUE;
+      }
+      // D7 showed each record's write-up in the list; the list rows show the
+      // teaser text, so a record without one takes its D7 text (cut at a
+      // sentence near 600 characters).
+      if ($tl_node->hasField('field_teaser_text') && trim(strip_tags((string) $tl_node->get('field_teaser_text')->value)) === '') {
+        $tl_body = (string) $d7->query("SELECT body_value FROM {field_data_body} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => (int) $tl_nid])->fetchField();
+        $tl_text = trim(preg_replace('/[\s\x{00a0}]+/u', ' ', html_entity_decode(strip_tags(str_replace('</p>', '</p> ', $tl_body)), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+        if (mb_strlen($tl_text) > 600) {
+          $tl_cut = mb_strrpos(mb_substr($tl_text, 0, 600), '. ');
+          $tl_text = $tl_cut ? mb_substr($tl_text, 0, $tl_cut + 1) : mb_substr($tl_text, 0, 600) . '...';
+        }
+        if ($tl_text !== '') {
+          $tl_node->set('field_teaser_text', ['value' => '<p>' . htmlspecialchars($tl_text, ENT_NOQUOTES) . '</p>', 'format' => 'basic_html']);
+          $tl_save = TRUE;
+        }
+      }
+      if ($tl_save) {
         $tl_node->save();
       }
       $tl_n++;

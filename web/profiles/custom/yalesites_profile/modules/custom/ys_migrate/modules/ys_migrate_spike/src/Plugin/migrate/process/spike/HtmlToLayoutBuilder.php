@@ -5996,13 +5996,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             $slot = 'list_item';
           }
           if ($slot !== '') {
-            $blocks[] = $this->block("resource_$slot", 'Resource ' . ucfirst(str_replace('_', ' ', $slot)), ['field_view_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort, FALSE, $slot === 'card' || $slot === 'list_item' ? $slot : 'condensed', $slot === 'list_item' ? ['show_thumbnail' => 'show_thumbnail'] : [])]] + $heading);
+            $blocks[] = $this->block("resource_$slot", 'Resource ' . ucfirst(str_replace('_', ' ', $slot)), ['field_view_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort, FALSE, $slot === 'card' || $slot === 'list_item' ? $slot : 'condensed', $slot === 'list_item' ? ['show_thumbnail' => 'show_thumbnail', 'show_teaser_text' => 'show_teaser_text'] : [])]] + $heading);
             if (!empty($part['more'])) {
               $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['more']['href']), 'title' => $part['more']['text']]]]);
             }
             break;
           }
-          $blocks[] = $this->block('resource_view', 'Resource View', ['field_view_resource_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort, FALSE, $rmode, $rmode === 'list_item' ? ['show_thumbnail' => 'show_thumbnail'] : [])]] + $heading);
+          $blocks[] = $this->block('resource_view', 'Resource View', ['field_view_resource_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort, FALSE, $rmode, $rmode === 'list_item' ? ['show_thumbnail' => 'show_thumbnail', 'show_teaser_text' => 'show_teaser_text'] : [])]] + $heading);
           if (!empty($part['more'])) {
             $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['more']['href']), 'title' => $part['more']['text']]]]);
           }
@@ -8607,10 +8607,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * $field_options carry what D7 showed per item (D7Context::resourceListShows()).
    */
   public static function resourceViewParams(string $filter = '', int $limit = 0, string $sort = 'field_publish_date:DESC', bool $pager = FALSE, string $mode = 'condensed', array $field_options = []): string {
+    // call-collection-lists: the teaser text switch is a resource option
+    // (resource_field_options, yalesites-org/YaleSites-Internal#1723).
+    $resource_options = isset($field_options['show_teaser_text']) ? ['show_teaser_text' => 'show_teaser_text'] : [];
+    unset($field_options['show_teaser_text']);
     return json_encode([
       'view_mode' => $mode,
       'filters' => ['types' => ['resource'], 'terms_include' => $filter !== '' ? [(int) $filter] : NULL, 'terms_exclude' => NULL],
       'field_options' => $field_options,
+    ] + ($resource_options ? ['resource_field_options' => $resource_options] : []) + [
       'exposed_filter_options' => [],
       'search_fields' => [],
       'category_filter_label' => NULL,
