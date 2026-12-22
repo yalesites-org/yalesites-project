@@ -1941,10 +1941,23 @@ if ($phase === 'post') {
     if (!in_array((string) $link->get('link')->uri, $front_uris, TRUE)) {
       continue;
     }
+    // Loop follow-ups board (Michael, 2026-12-22,
+    // call-home-children-hidden-r2): when the live D7 header shows one
+    // level, Home's sub-links were never on screen (CERSI's Life Course
+    // Workshop, W1YU's License Class). They move up hidden: out of the menu,
+    // and the page keeps its menu breadcrumb, like D7.
+    $hide_children = isset($shown) && $shown === 1;
+    $hidden_names = [];
     foreach ($menu_links->loadByProperties(['menu_name' => 'main', 'parent' => 'menu_link_content:' . $link->uuid()]) as $child) {
-      $child->set('parent', (string) $link->get('parent')->value)->save();
+      $child->set('parent', (string) $link->get('parent')->value);
+      if ($hide_children && $child->isEnabled()) {
+        $child->set('enabled', FALSE);
+        $hidden_names[] = $child->label();
+      }
+      $child->save();
     }
-    $out['notes'][] = "Main menu \"{$link->label()}\" link to the homepage removed (the site title links home); its sub-links moved up a level.";
+    $out['notes'][] = "Main menu \"{$link->label()}\" link to the homepage removed (the site title links home); its sub-links moved up a level."
+      . ($hidden_names ? sprintf(' The live D7 header shows one level, so visitors never saw them: %s now hidden menu link(s) (%s), out of the menu with the breadcrumb kept (call-home-children-hidden).', count($hidden_names), implode(', ', $hidden_names)) : '');
     $link->delete();
   }
   // Media ruling (Michael, 2026-12-18, yalesites-org/d7-migration#44): each
