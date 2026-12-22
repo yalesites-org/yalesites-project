@@ -3584,6 +3584,15 @@ final class D7Context {
       $opts = (array) ($in['options'] ?? []);
       [$mode, $fields] = self::resourceListShows($opts);
       $params = HtmlToLayoutBuilder::withYearAndCategory(HtmlToLayoutBuilder::resourceViewParams('', (int) ($in['per_page'] ?? 0), 'field_publish_date:DESC', in_array($opts['pager']['type'] ?? '', ['full', 'mini'], TRUE), $mode, $fields));
+      // Loop board fix-resource-card-details (Michael, 2026-12-22, change):
+      // D7's keyword search on the list (walpole's Fellows' Bookshelf) turns
+      // on the Resource View's search box, as on menu-linked list pages.
+      $search = HtmlToLayoutBuilder::listSearchOptions($opts)['options'];
+      if (isset($search['show_search_filter'])) {
+        $pp = json_decode($params, TRUE) ?: [];
+        $pp['exposed_filter_options'] = (array) ($pp['exposed_filter_options'] ?? []) + ['show_search_filter' => 'show_search_filter'];
+        $params = json_encode($pp);
+      }
       $bundle = 'resource_view';
     }
     $field = $bundle === 'resource_view' ? 'field_view_resource_params' : 'field_view_params';

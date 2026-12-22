@@ -142,4 +142,18 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertTrue($body['summary']);
   }
 
+  /**
+   * An off-menu resource list keeps D7's keyword search box.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::offMenuListBlock
+   */
+  public function testOffMenuResourceListKeepsSearch(): void {
+    $opts = ['filters' => ['keys' => ['field' => 'keys', 'exposed' => TRUE], 'type' => ['field' => 'type']]];
+    $blk = D7Context::offMenuListBlock('resources', 'Fellows\' Bookshelf', ['options' => $opts, 'per_page' => 10]);
+    $p = json_decode($blk['params'], TRUE);
+    $this->assertSame('show_search_filter', $p['exposed_filter_options']['show_search_filter'] ?? NULL);
+    $blk = D7Context::offMenuListBlock('resources', 'Papers', ['options' => [], 'per_page' => 10]);
+    $this->assertArrayNotHasKey('show_search_filter', (array) (json_decode($blk['params'], TRUE)['exposed_filter_options'] ?? []));
+  }
+
 }
