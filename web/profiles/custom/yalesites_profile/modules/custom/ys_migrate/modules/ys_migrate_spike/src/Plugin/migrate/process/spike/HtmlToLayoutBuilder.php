@@ -536,9 +536,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // floated beside text can't be a spotlight in the main column next to a
       // sidebar. The sidebar section keeps the main text; those photos and
       // their text follow in a one-column section of spotlights below it.
-      // Small photos with no alt text stay (call-small-image-beside-sidebar).
+      // Small photos with no alt text stay (call-small-image-beside-sidebar);
+      // wider ones move (MB&B Undergraduate, the call's own example).
       if ($first && (in_array($part['type'], ['wrapped', 'portrait_spotlight'], TRUE) || ($part['type'] === 'image' && !empty($part['small']) && empty($part['link'])))
-        && !(trim((string) ($part['alt'] ?? '')) === '' && (!empty($part['small']) || $part['type'] === 'portrait_spotlight'))) {
+        && !(trim((string) ($part['alt'] ?? '')) === '' && !empty($part['small']))) {
         $below_sidebar[] = $part;
         continue;
       }
