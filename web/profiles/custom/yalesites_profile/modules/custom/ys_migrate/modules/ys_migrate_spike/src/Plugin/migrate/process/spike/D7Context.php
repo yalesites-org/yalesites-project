@@ -2953,6 +2953,40 @@ final class D7Context {
   public const PUBLICATION_YEAR_FIELDS = ['field_year_of_publication', 'field_year', 'field_publication_year', 'field_publication_date'];
 
   /**
+   * Whether a D7 type's records only ever show inside other pages.
+   *
+   * Loop board (Michael, 2026-12-21, call-contact-info-pages): Nursing's
+   * contact boxes are their own D7 records, but visitors only see them as
+   * boxes on the pages that reference them. Such records get no pages of
+   * their own. TRUE when at least 80 percent of its published records are is referenced by another
+   * node's reference field and no menu link opens one.
+   */
+  public static function onlyShownInside(string $type): bool {
+    $db = self::db();
+    $nids = array_map('intval', $db->query('SELECT nid FROM {node} WHERE type = :t AND status = 1', [':t' => $type])->fetchCol());
+    if (!$nids) {
+      return FALSE;
+    }
+    $paths = array_map(static fn(int $n): string => "node/$n", $nids);
+    if ($db->query("SELECT COUNT(*) FROM {menu_links} WHERE hidden = 0 AND link_path IN (:p[])", [':p[]' => $paths])->fetchField() > 0) {
+      return FALSE;
+    }
+    $referenced = [];
+    $fields = $db->query("SELECT field_name, type FROM {field_config} WHERE deleted = 0 AND type IN ('entityreference', 'node_reference')")->fetchAllKeyed();
+    foreach ($fields as $field => $ftype) {
+      $table = "field_data_$field";
+      $col = $field . ($ftype === 'node_reference' ? '_nid' : '_target_id');
+      if (!$db->schema()->tableExists($table) || !$db->schema()->fieldExists($table, $col)) {
+        continue;
+      }
+      foreach ($db->query("SELECT DISTINCT f.$col FROM {" . $table . "} f JOIN {node} n ON n.nid = f.entity_id AND n.status = 1 WHERE f.entity_type = 'node' AND f.bundle <> :t AND f.$col IN (:n[])", [':t' => $type, ':n[]' => $nids])->fetchCol() as $hit) {
+        $referenced[(int) $hit] = TRUE;
+      }
+    }
+    return count($referenced) >= 0.8 * count($nids);
+  }
+
+  /**
    * The title a D7 views block display shows when its block title is blank.
    *
    * Gap board (Michael, 2026-10-30, homepage-list-headings): D7 shows the

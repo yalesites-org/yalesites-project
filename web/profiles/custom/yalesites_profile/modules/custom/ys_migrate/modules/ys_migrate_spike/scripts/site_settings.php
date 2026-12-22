@@ -382,6 +382,12 @@ if ($phase === 'pre') {
     // Catalog records ruling (Michael, 2026-12-18): the courses rule made
     // general. One page per item at its D7 URL, its fields as lines under the
     // description, and its D7 list page a content collection (post phase).
+    elseif ($rule === 'catalog' && D7Context::onlyShownInside((string) $rtype)) {
+      // Loop board (Michael, 2026-12-21, call-contact-info-pages "no pages
+      // for them"): records D7 only showed as boxes inside other pages get
+      // no pages; the boxes still come over on the pages that had them.
+      $left_out[$rtype] = sprintf('D7 type "%s" (%d published) only showed as boxes inside other pages: no pages made for its records; the boxes come over on those pages (call-contact-info-pages).', $rtype, $types[$rtype]);
+    }
     elseif ($rule === 'catalog') {
       $map[$rtype] = 'page';
       $catalog[$rtype] = TypeMap::affiliationName($rtype, (string) ($type_labels[$rtype] ?? ''));
@@ -1953,6 +1959,24 @@ if ($phase === 'post') {
       $side_temp[(int) $temp->id()] = ['menu' => $sm, 'path' => $sl['path'], 'title' => $sl['title']];
     }
   }
+  // Loop board (Michael, 2026-12-21, call-unbuilt-form-menu "drop"): a main
+  // menu link to a D7 webform the migration doesn't rebuild came over as a
+  // label that goes nowhere. It is dropped from the menu (when it has no
+  // children); the form is already listed for the owner (Webform not rebuilt).
+  if ($db->schema()->tableExists('migrate_map_spike_menu')) {
+    foreach ($db->query("SELECT sourceid1, destid1 FROM {migrate_map_spike_menu} WHERE destid1 IS NOT NULL")->fetchAllKeyed() as $mlid => $lid) {
+      $flink = \Drupal::entityTypeManager()->getStorage('menu_link_content')->load($lid);
+      if (!$flink || (string) $flink->get('link')->uri !== 'route:<nolink>'
+        || \Drupal::entityTypeManager()->getStorage('menu_link_content')->loadByProperties(['parent' => 'menu_link_content:' . $flink->uuid()])) {
+        continue;
+      }
+      $fpath = (string) $d7->query('SELECT link_path FROM {menu_links} WHERE mlid = :m', [':m' => $mlid])->fetchField();
+      if (preg_match('#^node/(\d+)$#', $fpath, $fm) && $d7->query('SELECT type FROM {node} WHERE nid = :n', [':n' => $fm[1]])->fetchField() === 'webform') {
+        $out['notes'][] = "Menu link \"{$flink->label()}\" dropped (call-unbuilt-form-menu): it opened a D7 form the migration doesn't rebuild; the form is listed under Webform not rebuilt.";
+        $flink->delete();
+      }
+    }
+  }
   // --- Header list pages (loop round 5, wgss.yale.edu): News and Calendar
   // were D7 Views pages linked only from the header (the utility navigation),
   // not the main menu, so no list page was made and both utility links led
@@ -2014,6 +2038,21 @@ if ($phase === 'post') {
       $htemp->save();
       $header_temp[$hpath] = (int) $htemp->id();
     }
+  }
+  // Loop board (Michael, 2026-12-21, call-hidden-list-pages "build, left
+  // out of the menu"): LGBTS's News and Calendar were D7 Views pages whose
+  // main menu links were hidden. They get their list page the same way,
+  // and stay out of the menu.
+  foreach ($d7->query("SELECT DISTINCT l.link_path, l.link_title FROM {menu_links} l JOIN {menu_router} r ON r.path = l.link_path AND r.page_callback = 'views_page'
+    WHERE l.menu_name = :m AND l.hidden = 1 ORDER BY l.link_path", [':m' => $header_main_source])->fetchAll() as $hl) {
+    $hpath = trim((string) $hl->link_path, '/');
+    if (!HtmlToLayoutBuilder::headerViewsPathCandidate($hpath) || isset($main_uris["internal:/$hpath"]) || isset($header_temp[$hpath])) {
+      continue;
+    }
+    $htemp = $side_storage->create(['menu_name' => 'main', 'title' => trim(html_entity_decode((string) $hl->link_title)) ?: $hpath, 'link' => ['uri' => "internal:/$hpath"], 'enabled' => FALSE, 'weight' => 950 + count($header_temp), 'expanded' => FALSE]);
+    $htemp->save();
+    $header_temp[$hpath] = (int) $htemp->id();
+    $out['notes'][] = "Hidden D7 menu link \"{$hl->link_title}\" opened the D7 Views page /$hpath: its list page is built, left out of the menu (call-hidden-list-pages).";
   }
   foreach (\Drupal::entityTypeManager()->getStorage('menu_link_content')->loadByProperties(['menu_name' => 'main']) as $link) {
     $uri = (string) $link->get('link')->uri;
