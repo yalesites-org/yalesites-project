@@ -70,6 +70,14 @@ class HubFeedbackTest extends UnitTestCase {
     $this->assertStringContainsString('(4) If not', $html);
     // A series that does not continue still becomes a list.
     $this->assertStringContainsString('<ol>', self::text('<p>(1) One.</p><p>(2) Two.</p><p>Done.</p><p>(1) Again.</p>'));
+    // Nursing press page: author notes 1 to 3, then references 1 to 5. The
+    // references restart at 1, so both are lists.
+    $refs = self::text('<p>1. Dept A.</p><p>2. Dept B.</p><p>References</p><p>1. Ref one.</p><p>2. Ref two.</p>'
+      . '<p>3. Ref three.</p><p>4. Ref four.</p>');
+    $this->assertSame(2, substr_count($refs, '<ol>'));
+    $this->assertStringNotContainsString('4. Ref', $refs);
+    // A count-down list keeps the old handling.
+    $this->assertStringContainsString('<ol>', self::text('<p>3. C.</p><p>2. B.</p><p>1. A.</p><p>Other</p><p>2. Thesis.</p>'));
   }
 
   /**

@@ -9928,11 +9928,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // styles, so the whole series stays as typed.
       $tops = array_values(array_filter($run, static fn($r) => $r[1][0] === 0));
       $next = (int) preg_replace('/\D/', '', end($tops)[1][1]) + 1;
+      // Only the next numbered paragraphs count: a series that restarts at 1
+      // (author notes, then references) is a new list, not a continuation.
       $last = NULL;
-      for ($k = $j; $k < count($kids); $k++) {
-        if ($kids[$k] instanceof \DOMElement && $kids[$k]->tagName === 'p' && ($mk = $marker($kids[$k])) && $mk[0] === 0 && (int) preg_replace('/\D/', '', $mk[1]) === $next) {
-          [$last, $next] = [$k, $next + 1];
+      // Counting down (a newest-first publication list) is left as before.
+      $first_n = (int) preg_replace('/\D/', '', $tops[0][1][1]);
+      for ($k = $first_n < $next - 1 ? $j : count($kids); $k < count($kids); $k++) {
+        if (!($kids[$k] instanceof \DOMElement && $kids[$k]->tagName === 'p' && ($mk = $marker($kids[$k])) && $mk[0] === 0)) {
+          continue;
         }
+        if ((int) preg_replace('/\D/', '', $mk[1]) !== $next) {
+          break;
+        }
+        [$last, $next] = [$k, $next + 1];
       }
       if ($last !== NULL) {
         $i = $last;
