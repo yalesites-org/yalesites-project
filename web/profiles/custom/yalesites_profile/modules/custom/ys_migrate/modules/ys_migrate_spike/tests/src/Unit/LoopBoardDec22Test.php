@@ -95,12 +95,15 @@ class LoopBoardDec22Test extends UnitTestCase {
    * @covers ::decorativeBesideSidebar
    */
   public function testSmallDecorativeImageBesideSidebar(): void {
-    $hand = ['type' => 'wrapped', 'small' => TRUE, 'alt' => '', 'src' => '/files/hand.png', 'html' => '<p>Fellowships</p>'];
+    $hand = ['type' => 'wrapped', 'small' => TRUE, 'width' => 100, 'alt' => '', 'src' => '/files/hand.png', 'html' => '<p>Fellowships</p>'];
     $this->assertTrue(HtmlToLayoutBuilder::decorativeBesideSidebar($hand));
     $this->assertTrue(HtmlToLayoutBuilder::decorativeBesideSidebar(['type' => 'image'] + $hand));
     $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['alt' => 'A hand'] + $hand));
     $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['small' => FALSE] + $hand));
     $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['link' => '/x'] + $hand));
+    // A 150px headshot with no alt text is content, not decoration (caas).
+    $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['width' => 150] + $hand));
+    $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['width' => 0] + $hand));
   }
 
   /**

@@ -6993,6 +6993,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         'caption' => $img['caption'] ?? '',
         'position' => $img['float'] ?? 'left',
         'small' => !empty($img['small']),
+        'width' => $img['width'] ?? 0,
         'html' => $inner === '' ? '' : "<$tag$attrs>$inner</$tag>",
       ],
       ];
@@ -7041,6 +7042,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   const SMALL_IMAGE_PX = 240;
 
   /**
+   * Widest a no-alt image beside a sidebar can be and count as decoration.
+   *
+   * Loop board call-small-image-beside-sidebar: walpole's hand is 100px.
+   */
+  const DECORATIVE_PX = 120;
+
+  /**
    * The width D7 draws an image at, from its style or width attribute.
    */
   public static function drawnWidth(\DOMElement $img): ?int {
@@ -7080,6 +7088,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // narrow (a signature, an icon) stays small.
     if (($w = self::drawnWidth($img)) && $w <= self::SMALL_IMAGE_PX) {
       $piece['small'] = TRUE;
+      $piece['width'] = $w;
     }
     // Board (POC round 2, rotc): the Yale D7 theme shows an image's title as
     // its caption, so it comes over as the caption.
@@ -9348,7 +9357,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * Loop board call-small-image-beside-sidebar (Michael, 2026-12-22).
    */
   public static function decorativeBesideSidebar(array $part): bool {
+    // Icon or ornament size only: caas's 150px speaker headshots and book
+    // covers have no alt text either, but they are content (regression).
     return in_array($part['type'] ?? '', ['image', 'wrapped'], TRUE) && !empty($part['small'])
+      && ($part['width'] ?? 0) > 0 && $part['width'] <= self::DECORATIVE_PX
       && trim((string) ($part['alt'] ?? '')) === '' && empty($part['link']) && empty($part['caption']);
   }
 
