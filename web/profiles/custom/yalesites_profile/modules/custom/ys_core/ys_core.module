@@ -1821,7 +1821,7 @@ function ys_core_form_node_form_alter(array &$form, FormStateInterface $form_sta
   $form['menu']['enabled']['#description'] = t('Unchecking removes this page from the menu and takes it out of its section, which changes its breadcrumbs and web address.');
   // Shown below the box, not behind the admin theme's "?" toggle: editors
   // need to see these consequences before they save.
-  // @see ys_admin_theme_preprocess_form_element()
+  // @see \Drupal\ys_admin_theme\Hook\PreprocessHooks::preprocessFormElement()
   $form['menu']['enabled']['#ys_description_inline'] = TRUE;
   $form['menu']['#attached']['library'][] = 'ys_core/menu_link_form';
 
