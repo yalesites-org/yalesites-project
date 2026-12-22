@@ -204,4 +204,38 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertStringNotContainsString('class="row"', $b->homepageColumns($keyed, $regions));
   }
 
+  /**
+   * A card keeps its whole text when its title starts the text too.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::cardPiece
+   */
+  public function testCardTextKeepsTitleWords(): void {
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?><div><p><img src="/a.jpg" alt=""></p><h3>Master of Science in Nursing</h3><p>The Master of Science in Nursing (MSN) curriculum is for RN entrants.</p><p><a href="/msn">Master of Science in Nursing</a></p></div>');
+    $card = HtmlToLayoutBuilder::cardPiece($doc->getElementsByTagName('div')->item(0), 800);
+    $this->assertSame('Master of Science in Nursing', $card['heading']);
+    $this->assertSame('The Master of Science in Nursing (MSN) curriculum is for RN entrants.', $card['text']);
+    // A link around the whole box keeps the text.
+    @$doc->loadHTML('<?xml encoding="utf-8"?><div><a href="/x"><h3>Doctoral Program</h3><img src="/b.jpg" alt=""><p>Apply to the Doctoral Program today.</p></a></div>');
+    $card = HtmlToLayoutBuilder::cardPiece($doc->getElementsByTagName('div')->item(0), 800);
+    $this->assertSame('Apply to the Doctoral Program today.', $card['text']);
+  }
+
+  /**
+   * A heading right above cards is the Custom Cards title.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::headingIntoCards
+   */
+  public function testHeadingIntoCards(): void {
+    $parts = HtmlToLayoutBuilder::headingIntoCards([
+      ['type' => 'text', 'html' => '<h2>Academic Programs</h2>'],
+      ['type' => 'cards', 'cards' => []],
+      ['type' => 'text', 'html' => '<h2>Other</h2><p>Text.</p>'],
+      ['type' => 'cards', 'cards' => []],
+    ]);
+    $this->assertCount(3, $parts);
+    $this->assertSame('Academic Programs', $parts[0]['heading']);
+    $this->assertArrayNotHasKey('heading', $parts[2]);
+  }
+
 }

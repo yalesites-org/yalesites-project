@@ -469,6 +469,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         : ['layout' => 'layout_onecol', 'regions' => ['content' => $current]] + ($theme ? ['settings' => ['theme' => $theme]] : []);
       $current = [];
     };
+    $parts = self::headingIntoCards($parts);
     // A band's parts follow in its own section, its color on each.
     $flat = [];
     foreach ($parts as $part) {
@@ -6113,7 +6114,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           ] + (!empty($c['fid']) && ($fid_media = $this->migratedMediaId((string) $c['fid'])) ? ['field_image' => ['target_id' => $fid_media]] : [])
             + (!empty($c['img']) && ($media = $this->mediaForSrc($c['img']['src'], $c['img']['alt'])) ? ['field_image' => ['target_id' => $media->id()]] : []));
         }
-        $blocks[] = $this->block('custom_cards', 'Custom Cards', ['field_cards' => $items]);
+        $blocks[] = $this->block('custom_cards', 'Custom Cards', ['field_cards' => $items]
+          + (trim((string) ($part['heading'] ?? '')) !== '' ? ['field_heading' => ['value' => self::plainHeading((string) $part['heading']), 'format' => 'heading_html']] : []));
         break;
 
       case 'link_grid':
@@ -8258,13 +8260,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // Without an image, only a real heading makes a card (not a stray link).
       return NULL;
     }
-    $rest = $el->textContent;
-    // The link first: its words can contain the heading's (archaeology,
-    // "Apply to the Doctoral Program" under "Doctoral Program").
-    foreach (array_filter([$a, $heading ?? $strong]) as $n) {
-      $rest = self::withoutFirst($rest, $n->textContent);
+    // The card text is the box's words without the heading's and the
+    // link's own nodes. Taking them out by node, not by first match (Nursing
+    // tonight-list, 2026-12-22): "Master of Science in Nursing" also starts
+    // its description, which lost the words while the link's copy stayed.
+    // A link that holds the whole box (heading and text) stays in.
+    $skip = array_filter([$heading ?? $strong]);
+    $wraps = $heading ? ($a === $heading || self::isInside($heading, $a)) : FALSE;
+    if (!$wraps && !($strong && self::isInside($strong, $a))) {
+      $skip[] = $a;
     }
-    $text = $clean($rest);
+    $text = $clean(self::textSkipping($el, $skip));
     if ($heading_text === '' || mb_strlen($text) > $max) {
       return NULL;
     }
@@ -9769,6 +9775,56 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return TRUE;
+  }
+
+  /**
+   * A heading alone right above cards becomes the Custom Cards title.
+   *
+   * Nursing tonight-list (Michael, 2026-12-22): the homepage's "Academic
+   * Programs" stayed in the sidebar section while its cards moved to their
+   * own section below the news. As the block's own title it goes with them.
+   */
+  public static function headingIntoCards(array $parts): array {
+    foreach ($parts as $i => $p) {
+      if (($p['type'] ?? '') === 'text' && isset($parts[$i + 1]) && ($parts[$i + 1]['type'] ?? '') === 'cards' && empty($parts[$i + 1]['heading'])
+        && preg_match('#^\s*<h([2-6])\b[^>]*>(.*?)</h\1>\s*$#s', (string) $p['html'], $m)) {
+        $parts[$i + 1]['heading'] = self::trimSpace(html_entity_decode(strip_tags($m[2]), ENT_QUOTES | ENT_HTML5));
+        unset($parts[$i]);
+      }
+    }
+    return array_values($parts);
+  }
+
+  /**
+   * Whether a node sits inside another.
+   */
+  public static function isInside(\DOMNode $node, \DOMNode $ancestor): bool {
+    for ($n = $node->parentNode; $n; $n = $n->parentNode) {
+      if ($n === $ancestor) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * A node's text without the given nodes, block elements kept apart.
+   *
+   * @param \DOMNode[] $skip
+   *   Nodes whose text is left out.
+   */
+  public static function textSkipping(\DOMNode $node, array $skip): string {
+    if (in_array($node, $skip, TRUE)) {
+      return ' ';
+    }
+    if ($node instanceof \DOMText) {
+      return $node->data;
+    }
+    $out = '';
+    foreach ($node->childNodes ?? [] as $child) {
+      $out .= self::textSkipping($child, $skip);
+    }
+    return $node instanceof \DOMElement && preg_match('/^(p|div|h[1-6]|li|br|ul|ol)$/', $node->tagName) ? " $out " : $out;
   }
 
   /**
