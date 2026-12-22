@@ -6101,6 +6101,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         $items = [];
         foreach ($part['items'] as $item) {
+          // Loop board (call-accordion-images): photos in a pane don't show
+          // (text only), so they are listed for the owner.
+          if (stripos($item['html'], '<img') !== FALSE) {
+            $this->report('Accordion photo not carried over (accordion panes take text only), owner to re-add if it matters: ' . ($item['heading'] ?: 'a pane') . ' (call-accordion-images)');
+          }
           $text = $this->paragraph('text', ['field_text' => ['value' => $item['html'], 'format' => 'basic_html']]);
           $items[] = $this->paragraph('accordion_item', [
             'field_heading' => ['value' => $item['heading'], 'format' => 'heading_html'],
@@ -6378,6 +6383,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           foreach (self::walk($node, $dest_dir) as $p) {
             if ($p['type'] === 'text') {
               $items[count($items) - 1]['html'] .= $p['html'];
+            }
+            // Loop board (Michael, 2026-12-21, call-accordion-images): an
+            // Accordion pane takes text only; a photo in it is listed for
+            // the owner to re-add.
+            elseif (in_array($p['type'], ['image', 'wrapped', 'portrait_spotlight'], TRUE)) {
+              self::$splitNotes[] = 'Accordion photo not carried over (accordion panes take text only), owner to re-add if it matters: ' . ($items[count($items) - 1]['heading'] ?: 'a pane') . ' (call-accordion-images)';
             }
           }
         }
