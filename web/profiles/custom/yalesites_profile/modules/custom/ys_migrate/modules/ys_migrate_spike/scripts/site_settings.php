@@ -4130,7 +4130,8 @@ if ($phase === 'post') {
       }
       $tl_n++;
     }
-    $out['notes'][] = sprintf('List of D7 %s by term: %d record(s) given the %s its View lists (call-collection-lists).', $tl['type'], $tl_n, $tl['field'] === 'field_category' ? 'category' : 'tag');
+    $tl_term = \Drupal::entityTypeManager()->getStorage('taxonomy_term')->load((int) $tl['tid']);
+    $out['notes'][] = sprintf('List of D7 %s by term: %d record(s) given the %s "%s" its View lists (call-collection-lists).', $tl['type'], $tl_n, $tl['field'] === 'field_category' ? 'category' : 'tag', $tl_term ? $tl_term->label() : $tl['tid']);
   }
   \Drupal::state()->delete('ys_migrate_spike.term_lists');
   foreach ((array) \Drupal::state()->get('ys_migrate_spike.featured_pages', []) as $tid => $ref) {

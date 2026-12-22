@@ -5990,8 +5990,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           // a citation list in a column is the condensed Resource block, as it
           // is in a one-column page (Resource View, condensed), not cards.
           $slot = $this->listSlot !== '' ? $this->listSlot : ($in_columns ? 'condensed' : '');
+          // call-collection-lists: photo, title and text rows keep that shape
+          // in a column too (the Resources list item block fits one).
+          if ($slot !== '' && $rmode === 'list_item') {
+            $slot = 'list_item';
+          }
           if ($slot !== '') {
-            $blocks[] = $this->block("resource_$slot", 'Resource ' . ucfirst($slot), ['field_view_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort, FALSE, $slot === 'card' ? 'card' : 'condensed')]] + $heading);
+            $blocks[] = $this->block("resource_$slot", 'Resource ' . ucfirst(str_replace('_', ' ', $slot)), ['field_view_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort, FALSE, $slot === 'card' || $slot === 'list_item' ? $slot : 'condensed', $slot === 'list_item' ? ['show_thumbnail' => 'show_thumbnail'] : [])]] + $heading);
             if (!empty($part['more'])) {
               $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['more']['href']), 'title' => $part['more']['text']]]]);
             }
