@@ -4185,7 +4185,8 @@ if ($phase === 'post') {
   // D7 term-narrowed list showed gets the category or tag its View lists.
   foreach ((array) \Drupal::state()->get('ys_migrate_spike.term_lists', []) as $tl) {
     $tl_n = 0;
-    $tl_d7 = $d7->query('SELECT DISTINCT n.nid FROM {node} n JOIN {taxonomy_index} ti ON ti.nid = n.nid WHERE n.type = :t AND n.status = 1 AND ti.tid IN (:tids[])', [':t' => $tl['type'], ':tids[]' => array_map('intval', $tl['tids'] ?? $tl['d7'])])->fetchCol();
+    // A member's list (call-author-pages) names its D7 pages outright.
+    $tl_d7 = isset($tl['nids']) ? array_map('intval', (array) $tl['nids']) : $d7->query('SELECT DISTINCT n.nid FROM {node} n JOIN {taxonomy_index} ti ON ti.nid = n.nid WHERE n.type = :t AND n.status = 1 AND ti.tid IN (:tids[])', [':t' => $tl['type'], ':tids[]' => array_map('intval', $tl['tids'] ?? $tl['d7'])])->fetchCol();
     foreach ($tl_d7 as $tl_nid) {
       $tl_new = $node_for((int) $tl_nid);
       $tl_node = $tl_new ? \Drupal::entityTypeManager()->getStorage('node')->load($tl_new) : NULL;

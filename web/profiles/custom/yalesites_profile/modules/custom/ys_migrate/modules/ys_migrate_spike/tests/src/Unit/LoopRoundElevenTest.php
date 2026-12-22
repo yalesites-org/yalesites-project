@@ -146,4 +146,20 @@ class LoopRoundElevenTest extends UnitTestCase {
     $this->assertFalse(D7Context::dsTitleBefore([], 'field_add_content_'));
   }
 
+  /**
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PublicMember::pick
+   */
+  public function testMemberPick(): void {
+    $rows = [
+      ['uid' => 18, 'name' => 'Michael Denning', 'fn' => 'Michael', 'ln' => 'Denning', 'made' => 119],
+      ['uid' => 209, 'name' => 'Madeleine Han', 'fn' => 'Madeleine', 'ln' => 'Han', 'made' => 6],
+      ['uid' => 208, 'name' => 'madeleine.han@yale.edu', 'fn' => 'Madeleine', 'ln' => 'Han', 'made' => 0],
+      ['uid' => 40, 'name' => 'x@yale.edu', 'fn' => 'Ann', 'ln' => 'Lee', 'made' => 0],
+      ['uid' => 41, 'name' => 'Ann Lee', 'fn' => 'Ann', 'ln' => 'Lee', 'made' => 0],
+    ];
+    $this->assertSame([18, 209, 41], \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PublicMember::pick($rows));
+    $this->assertTrue(\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PublicMember::listsByAuthor(['arguments' => ['uid' => ['id' => 'uid', 'table' => 'node', 'field' => 'uid']]]));
+    $this->assertFalse(\Drupal\ys_migrate_spike\Plugin\migrate\process\spike\PublicMember::listsByAuthor(['arguments' => ['tid' => ['field' => 'tid']], 'fields' => ['uid' => ['field' => 'uid']]]));
+  }
+
 }
