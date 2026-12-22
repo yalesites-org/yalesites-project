@@ -270,4 +270,22 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertSame([], $none);
   }
 
+
+  /**
+   * Jump-link targets survive: Word footnotes and empty-heading ids.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::a11yFix
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::splitHtml
+   */
+  public function testJumpTargetsKept(): void {
+    [$out] = HtmlToLayoutBuilder::a11yFix('<p><a id="anchor-x"></a>Text</p><h3 id="top"> </h3>');
+    $this->assertStringContainsString('<a id="anchor-x"></a>', $out);
+    $this->assertStringContainsString('<a id="top"></a>', $out);
+    $this->assertStringNotContainsString('<h3', $out);
+    $html = json_encode(HtmlToLayoutBuilder::splitHtml('<p>Claim<a href="#_ftn1" name="_ftnref1"><sup>[1]</sup></a></p><p><a href="#_ftnref1" name="_ftn1"><sup>[1]</sup></a> Source.</p>'), JSON_UNESCAPED_SLASHES);
+    $this->assertStringContainsString('id=\\"anchor-_ftnref1\\"', $html);
+    $this->assertStringContainsString('id=\\"anchor-_ftn1\\"', $html);
+    $this->assertStringContainsString('href=\\"#anchor-_ftn1\\"', $html);
+  }
+
 }

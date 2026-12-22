@@ -4871,7 +4871,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $region_at[(int) $rb->pos] = (string) $rb->region;
       }
     }
-    $render = function (array $rows, array $extra, bool $above = FALSE) use ($bundle, $is_front, $region_at): string {
+    // Nursing a11y (2026-12-22): D7 pages link to a block on the page by its
+    // wrapper id ("#block-block-353"). The wrapper doesn't come over, so a
+    // block a link jumps to starts with that id as an empty anchor.
+    $jump_text = $html;
+    foreach (array_merge($around['above'] ?? [], $around['below'] ?? []) as $rb) {
+      if ($rb->module === 'block' && ($c = D7Context::customBlock((string) $rb->delta))) {
+        $jump_text .= (string) $c->body;
+      }
+    }
+    preg_match_all('/href\s*=\s*["\'][^"\'#]*#(block-[A-Za-z0-9_-]+)["\']/i', $jump_text, $jm);
+    $jump = array_flip($jm[1]);
+    $render = function (array $rows, array $extra, bool $above = FALSE) use ($bundle, $is_front, $region_at, $jump): string {
       $out = [];
       foreach ($rows as $b) {
         $custom = D7Context::customBlock((string) $b->delta);
@@ -4905,6 +4916,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           continue;
         }
         $body = ($title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . $custom->body;
+        if (isset($jump[$css_id = D7Context::blockCssId('block', (string) $b->delta)])) {
+          $body = '<a id="' . $css_id . '"></a>' . $body;
+        }
         // Hub feedback (2026-12-03, archaeology): a block the D7 theme draws
         // as image beside text keeps that layout (sidePieces).
         if ($side = D7Context::blockImageSide('block', (string) $b->delta)) {
@@ -7153,7 +7167,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $anchor = '';
     }
     if ($tag === 'a' && $node->hasAttribute('href')) {
-      $attrs = ' href="' . htmlspecialchars(self::documentHref((string) $node->getAttribute('href'), $dest_dir), ENT_QUOTES) . '"';
+      // .=: a link that is also a jump target (Word footnotes) keeps its id.
+      $attrs .= ' href="' . htmlspecialchars(self::documentHref((string) $node->getAttribute('href'), $dest_dir), ENT_QUOTES) . '"';
     }
     if (in_array($tag, ['th', 'td'], TRUE)) {
       foreach (['colspan', 'rowspan'] as $a) {
@@ -9612,6 +9627,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $a->removeAttribute('name');
       $a->setAttribute('id', $id);
     }
+    // Word footnotes are links that are targets too: <a href="#_ftn1"
+    // name="_ftnref1">. basic_html drops name, so it becomes the id.
+    foreach (iterator_to_array($xpath->query('.//a[@name and @href and not(@id)]', $root)) as $a) {
+      $id = self::safeAnchorId((string) $a->getAttribute('name'));
+      $a->removeAttribute('name');
+      if ($id !== '') {
+        $a->setAttribute('id', $id);
+      }
+    }
     foreach (iterator_to_array($xpath->query('.//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6][@id]', $root)) as $h) {
       $h->setAttribute('id', self::safeAnchorId((string) $h->getAttribute('id')));
     }
@@ -9865,11 +9889,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $blank = static fn(string $t): bool => trim(preg_replace('/[\s\x{00a0}\x{200b}]+/u', '', $t)) === '';
     foreach (iterator_to_array($xp->query('.//h1|.//h2|.//h3|.//h4|.//h5|.//h6', $root)) as $h) {
       if ($blank($h->textContent) && !$xp->query('.//img|.//iframe', $h)->length) {
+        // A jump-link target keeps its id on an empty <a>, which isn't a link.
+        if (($hid = $h->getAttribute('id')) !== '') {
+          $t = $doc->createElement('a');
+          $t->setAttribute('id', $hid);
+          $h->parentNode->insertBefore($t, $h);
+        }
         $h->parentNode->removeChild($h);
         $fixed['empty heading'] = ($fixed['empty heading'] ?? 0) + 1;
       }
     }
-    foreach (iterator_to_array($xp->query('.//a', $root)) as $a) {
+    // Only real links: an <a id> with no href is a jump-link target.
+    foreach (iterator_to_array($xp->query('.//a[@href]', $root)) as $a) {
       if ($xp->query('.//img', $a)->length || trim((string) $a->getAttribute('aria-label')) !== '') {
         continue;
       }
