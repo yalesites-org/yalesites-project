@@ -3240,6 +3240,86 @@ final class D7Context {
   }
 
   /**
+   * A D7 list of one type narrowed to fixed terms: [types, tids], or NULL.
+   *
+   * Loop board (Michael, 2026-12-21, call-collection-lists "a View"):
+   * YRIHS's research guides list research items one subcategory at a time
+   * (a node type filter and one taxonomy filter with fixed terms). Lists
+   * with exposed filters, contextual arguments or other filters are not.
+   *
+   * @param array $display
+   *   The display's options.
+   * @param array $default
+   *   The default display's options.
+   */
+  public static function termListFilter(array $display, array $default = []): ?array {
+    $filters = isset($display['filters']) ? (array) $display['filters'] : (array) ($default['filters'] ?? []);
+    $arguments = isset($display['arguments']) ? (array) $display['arguments'] : (array) ($default['arguments'] ?? []);
+    if ($arguments) {
+      return NULL;
+    }
+    $types = [];
+    $tids = NULL;
+    foreach ($filters as $key => $f) {
+      if (!is_array($f) || !empty($f['exposed'])) {
+        return NULL;
+      }
+      $field = (string) ($f['field'] ?? $key);
+      if ($field === 'status') {
+        continue;
+      }
+      if ($field === 'type') {
+        $types = array_values(array_map('strval', array_keys((array) ($f['value'] ?? []))));
+        continue;
+      }
+      if (($field === 'tid' || str_ends_with($field, '_tid')) && $tids === NULL && in_array((string) ($f['operator'] ?? 'or'), ['or', 'in'], TRUE)) {
+        $tids = array_values(array_unique(array_map('intval', array_filter(array_values((array) ($f['value'] ?? []))))));
+        continue;
+      }
+      return NULL;
+    }
+    return count($types) === 1 && $tids ? ['types' => $types, 'tids' => $tids] : NULL;
+  }
+
+  /**
+   * termListFilter() for a D7 view block or page, from the D7 database.
+   */
+  public static function termListFor(string $view_delta): ?array {
+    $view_delta = self::viewDelta($view_delta);
+    [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
+    $db = self::db();
+    if (!$db->schema()->tableExists('views_display')) {
+      return NULL;
+    }
+    $rows = $db->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
+      [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    $opts = static fn($id) => isset($rows[$id]) ? ((array) @unserialize((string) $rows[$id], ['allowed_classes' => FALSE])) : [];
+    return self::termListFilter($opts($display), $opts('default'));
+  }
+
+  /**
+   * A category name for D7 terms: each name, its parent's in front when
+   * another term of the vocabulary has the same name.
+   *
+   * YRIHS has "Personal Papers" under both Manuscripts & Archives and
+   * Microform Collections; one category for both would mix the two lists.
+   */
+  public static function termListLabel(array $tids): string {
+    $db = self::db();
+    $names = [];
+    foreach ($tids as $tid) {
+      $row = $db->query('SELECT t.name, t.vid, p.name AS parent FROM {taxonomy_term_data} t LEFT JOIN {taxonomy_term_hierarchy} h ON h.tid = t.tid LEFT JOIN {taxonomy_term_data} p ON p.tid = h.parent WHERE t.tid = :t', [':t' => (int) $tid])->fetchAssoc();
+      if (!$row) {
+        continue;
+      }
+      $name = trim(html_entity_decode((string) $row['name']));
+      $twins = (int) $db->query('SELECT COUNT(*) FROM {taxonomy_term_data} WHERE vid = :v AND name = :n', [':v' => $row['vid'], ':n' => $row['name']])->fetchField();
+      $names[] = $twins > 1 && trim((string) $row['parent']) !== '' ? trim(html_entity_decode((string) $row['parent'])) . ': ' . $name : $name;
+    }
+    return implode(', ', $names);
+  }
+
+  /**
    * The Affiliation filter for a D7 list of people-like types, or ''.
    *
    * People records ruling (Michael, 2026-12-18): a D7 list of types the

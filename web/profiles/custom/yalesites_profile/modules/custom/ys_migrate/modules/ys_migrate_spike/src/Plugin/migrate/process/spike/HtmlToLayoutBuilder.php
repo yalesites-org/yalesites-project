@@ -4552,6 +4552,35 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // Chat board ruling (round 4): a D7 list of a custom type that the live
       // page shows brings its items over as plain video and image blocks.
       if ($b->module === 'views' && $bundle === 'page' && $live !== NULL && in_array($css = D7Context::blockCssId('views', (string) $b->delta), $live, TRUE)) {
+        // Loop board (Michael, 2026-12-21, call-collection-lists "a View"):
+        // a list of one migrated type narrowed to fixed D7 terms (YRIHS's
+        // research guides) is a View of those records by a category named
+        // for the terms, in D7's order. The post phase gives each record its
+        // category (ys_migrate_spike.term_lists state).
+        if (($tl = D7Context::termListFor((string) $b->delta)) !== NULL) {
+          $rtypes = (array) \Drupal::state()->get('ys_migrate_spike.resource_types', []);
+          $ctypes = (array) \Drupal::state()->get('ys_migrate_spike.catalog_types', []);
+          $ltype = $tl['types'][0];
+          $label = D7Context::termListLabel($tl['tids']);
+          if ($label !== '' && (isset($rtypes[$ltype]) || isset($ctypes[$ltype]))) {
+            $is_res = isset($rtypes[$ltype]);
+            $vocab = $is_res ? 'resource_category' : 'tags';
+            $ltid = $this->term($vocab, mb_substr($label, 0, 255));
+            if ($ltid) {
+              $pending = (array) \Drupal::state()->get('ys_migrate_spike.term_lists', []);
+              $pending["$vocab:$ltid"] = ['type' => $ltype, 'd7' => $tl['tids'], 'field' => $is_res ? 'field_category' : 'field_tags', 'tid' => $ltid];
+              \Drupal::state()->set('ys_migrate_spike.term_lists', $pending);
+              $title = trim((string) $b->title);
+              $title = $title === '<none>' ? '' : ($title !== '' ? $title : self::plainViewTitle(D7Context::viewDisplayTitle((string) $b->delta)));
+              $filter = $is_res ? $ltid . '~d7order~list' : 'tag.' . $ltid . ':list_item';
+              $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][] = [$b->pos ?? PHP_INT_MAX,
+                '<p>[[spike:' . ($is_res ? 'resources' : 'pages') . ':' . $filter . '|' . htmlspecialchars(str_replace('|', '', $title), ENT_NOQUOTES) . ']]</p>',
+              ];
+              $this->report(sprintf('D7 list of %s narrowed to "%s" came over as a %s View of that category (call-collection-lists)', $ltype, $label, $is_res ? 'Resource' : 'Pages'));
+              continue;
+            }
+          }
+        }
         // Parity scan (2026-11-03, WGSS /academics): a views accordion of a
         // custom type is an Accordion under the block's heading.
         $acc = D7Context::liveBlockAccordion(D7Context::liveHtml($nid), $css);
@@ -5951,7 +5980,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         if ($part['bundle'] === 'resources') {
           // Round 6: citations are Resources; Resource View, condensed (Michael:
           // Resource View is the exception to "prefer the View block").
-          [$filter, $sort] = self::resourceFilterSort((string) ($part['filter'] ?? ''));
+          $rfilter = (string) ($part['filter'] ?? '');
+          // call-collection-lists: "~list" shows photo, title and text rows.
+          $rmode = str_ends_with($rfilter, '~list') ? 'list_item' : 'condensed';
+          [$filter, $sort] = self::resourceFilterSort($rmode === 'list_item' ? substr($rfilter, 0, -5) : $rfilter);
           // Section rules board (Michael, 2026-12-03, lists): in a column or
           // sidebar, the resource card or condensed list block.
           // Dec 7 second pass (Michael's hub note, yalesite218 /publications):
@@ -5965,7 +5997,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             }
             break;
           }
-          $blocks[] = $this->block('resource_view', 'Resource View', ['field_view_resource_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort)]] + $heading);
+          $blocks[] = $this->block('resource_view', 'Resource View', ['field_view_resource_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort, FALSE, $rmode, $rmode === 'list_item' ? ['show_thumbnail' => 'show_thumbnail'] : [])]] + $heading);
           if (!empty($part['more'])) {
             $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['more']['href']), 'title' => $part['more']['text']]]]);
           }
@@ -5974,6 +6006,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         // Michael (chat 2026-11-13, andovernewton): a landing page's
         // hand-picked pages are a pages View filtered by the landing page's
         // own tag; the post phase tags the pages (featured_pages state).
+        if ($part['bundle'] === 'pages' && preg_match('/^tag\.(\d+):([a-z_]+)$/', (string) ($part['filter'] ?? ''), $tm)) {
+          // call-collection-lists: catalog pages D7 listed by a term, a pages
+          // View of the tag the post phase gives them, A to Z as in D7.
+          $blocks[] = $this->block('view', 'View', ['field_view_params' => ['params' => self::viewParams('pages', $tm[1], $tm[2])]] + $heading);
+          break;
+        }
         if ($part['bundle'] === 'pages') {
           [$ref, $mode] = array_pad(explode(':', (string) ($part['filter'] ?? '')), 2, 'card');
           [$field, $d7_nid] = array_pad(explode('.', $ref), 2, '');

@@ -111,4 +111,26 @@ class LoopRoundElevenTest extends UnitTestCase {
     $this->assertSame('', HtmlToLayoutBuilder::plainViewTitle(''));
   }
 
+  /**
+   * A list of one type narrowed to fixed terms, and nothing else.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::termListFilter
+   */
+  public function testTermListFilter(): void {
+    $status = ['field' => 'status', 'value' => 1];
+    $type = ['field' => 'type', 'value' => ['research_item' => 'research_item']];
+    $sub = ['field' => 'field_collection_subcategories_tid', 'operator' => 'or', 'value' => ['10' => '10']];
+    $this->assertSame(['types' => ['research_item'], 'tids' => [10]],
+      D7Context::termListFilter(['filters' => ['status' => $status, 'type' => $type, 'field_collection_subcategories_tid' => $sub]]));
+    // The display's own filters win over the default's.
+    $this->assertSame(['types' => ['u_s_archive'], 'tids' => [26]],
+      D7Context::termListFilter(['filters' => ['type' => ['field' => 'type', 'value' => ['u_s_archive' => 'u_s_archive']], 'tid' => ['field' => 'tid', 'operator' => 'or', 'value' => ['26' => '26']]]], ['filters' => ['type' => $type]]));
+    // Exposed, contextual, other filters, two types or no term: not one.
+    $this->assertNull(D7Context::termListFilter(['filters' => ['type' => $type, 'f' => ['exposed' => TRUE] + $sub]]));
+    $this->assertNull(D7Context::termListFilter(['filters' => ['type' => $type, 'f' => $sub], 'arguments' => ['nid' => []]]));
+    $this->assertNull(D7Context::termListFilter(['filters' => ['type' => $type, 'f' => $sub, 'title' => ['field' => 'title', 'value' => 'x']]]));
+    $this->assertNull(D7Context::termListFilter(['filters' => ['type' => ['field' => 'type', 'value' => ['a' => 'a', 'b' => 'b']], 'f' => $sub]]));
+    $this->assertNull(D7Context::termListFilter(['filters' => ['type' => $type]]));
+  }
+
 }

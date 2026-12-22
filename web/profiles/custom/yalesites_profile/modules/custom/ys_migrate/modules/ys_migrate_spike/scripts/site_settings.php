@@ -4112,6 +4112,27 @@ if ($phase === 'post') {
   // by the landing page's own tag; tag each picked page with it here, once
   // every page exists.
   $tagged = 0;
+  // Loop board (Michael, 2026-12-21, call-collection-lists): each record a
+  // D7 term-narrowed list showed gets the category or tag its View lists.
+  foreach ((array) \Drupal::state()->get('ys_migrate_spike.term_lists', []) as $tl) {
+    $tl_n = 0;
+    $tl_d7 = $d7->query('SELECT DISTINCT n.nid FROM {node} n JOIN {taxonomy_index} ti ON ti.nid = n.nid WHERE n.type = :t AND n.status = 1 AND ti.tid IN (:tids[])', [':t' => $tl['type'], ':tids[]' => array_map('intval', $tl['tids'] ?? $tl['d7'])])->fetchCol();
+    foreach ($tl_d7 as $tl_nid) {
+      $tl_new = $node_for((int) $tl_nid);
+      $tl_node = $tl_new ? \Drupal::entityTypeManager()->getStorage('node')->load($tl_new) : NULL;
+      if (!$tl_node || !$tl_node->hasField($tl['field'])) {
+        continue;
+      }
+      $tl_have = array_map('intval', array_column($tl_node->get($tl['field'])->getValue(), 'target_id'));
+      if (!in_array((int) $tl['tid'], $tl_have, TRUE)) {
+        $tl_node->get($tl['field'])->appendItem(['target_id' => (int) $tl['tid']]);
+        $tl_node->save();
+      }
+      $tl_n++;
+    }
+    $out['notes'][] = sprintf('List of D7 %s by term: %d record(s) given the %s its View lists (call-collection-lists).', $tl['type'], $tl_n, $tl['field'] === 'field_category' ? 'category' : 'tag');
+  }
+  \Drupal::state()->delete('ys_migrate_spike.term_lists');
   foreach ((array) \Drupal::state()->get('ys_migrate_spike.featured_pages', []) as $tid => $ref) {
     $field = (string) ($ref['field'] ?? '');
     if (!preg_match('/^field_[a-z0-9_]+$/', $field)) {
