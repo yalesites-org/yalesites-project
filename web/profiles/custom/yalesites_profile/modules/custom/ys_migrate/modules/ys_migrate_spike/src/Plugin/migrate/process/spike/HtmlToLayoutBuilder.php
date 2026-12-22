@@ -6442,6 +6442,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (BlockGaps::styledQuotes($doc, $root)) {
       self::$splitNotes[] = 'A quote-styled or italic quoted paragraph became a Quote block (block-gap-quote-classed)';
     }
+    self::fileLinkHeadings($doc, $root);
     self::shiftH1($doc, $root);
     self::divParagraphs($doc, $root);
     self::numberedParagraphs($doc, $root);
@@ -8855,6 +8856,50 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   private static function soleImage(\DOMElement $a): ?\DOMElement {
     $imgs = $a->getElementsByTagName('img');
     return $imgs->length === 1 ? $imgs->item(0) : NULL;
+  }
+
+  /**
+   * A heading that is only a link to a file becomes bold link text.
+   *
+   * Loop board call-link-only-headings (Michael, 2026-12-22, bold): Caccone
+   * Lab's "Download a complete CV" is an h4 holding one PDF link. No section
+   * follows it, so the heading order rule made it the biggest text on the
+   * page. It stays a bold link in a paragraph.
+   */
+  private static function fileLinkHeadings(\DOMDocument $doc, \DOMElement $root): void {
+    $xpath = new \DOMXPath($doc);
+    foreach (iterator_to_array($xpath->query('.//h1 | .//h2 | .//h3 | .//h4 | .//h5 | .//h6', $root)) as $h) {
+      $links = $h->getElementsByTagName('a');
+      if ($links->length !== 1 || $h->getElementsByTagName('img')->length) {
+        continue;
+      }
+      $a = $links->item(0);
+      $path = rawurldecode((string) parse_url(trim($a->getAttribute('href')), PHP_URL_PATH));
+      if (!preg_match('/\.(?:' . self::DOC_EXT . ')$/i', $path) || self::trimSpace($a->textContent) === '' || self::trimSpace($a->textContent) !== self::trimSpace($h->textContent)) {
+        continue;
+      }
+      // A file link heading over its own write-up ("Sexual Consent", then a
+      // paragraph about it) heads a section and stays. Only one followed by
+      // nothing, another heading or a short line (an email, a phone) changes.
+      $next = self::elementSibling($h, 1);
+      if ($next && !preg_match('/^h[1-6]$/', strtolower($next->tagName)) && mb_strlen(self::trimSpace($next->textContent)) >= 60) {
+        continue;
+      }
+      $p = $doc->createElement('p');
+      $strong = $p->appendChild($doc->createElement('strong'));
+      $link = $a->cloneNode(TRUE);
+      foreach (['strong', 'b'] as $tag) {
+        foreach (iterator_to_array($link->getElementsByTagName($tag)) as $b) {
+          while ($b->firstChild) {
+            $b->parentNode->insertBefore($b->firstChild, $b);
+          }
+          $b->parentNode->removeChild($b);
+        }
+      }
+      $strong->appendChild($link);
+      $h->parentNode->replaceChild($p, $h);
+      self::$splitNotes[] = "A heading that was only a file link became bold link text: '" . self::trimSpace($a->textContent) . "'";
+    }
   }
 
   /**

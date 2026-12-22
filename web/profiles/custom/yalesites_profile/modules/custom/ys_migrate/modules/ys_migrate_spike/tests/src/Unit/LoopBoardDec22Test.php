@@ -38,4 +38,21 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertStringNotContainsString('Ann Lee of bob Ray', $names);
   }
 
+  /**
+   * Call-link-only-headings: Caccone Lab's download headings.
+   *
+   * @covers ::splitHtml
+   */
+  public function testFileLinkHeadingIsBoldText(): void {
+    $html = self::text('<p>Intro text here.</p><h4><strong><a href="/sites/default/files/files/CV.pdf">Download a complete CV</a></strong></h4>'
+      . '<h4><a href="/files/pubs.pdf"><strong>Download a complete publication list</strong></a></h4><p>More.</p>');
+    $this->assertDoesNotMatchRegularExpression('#<h\d#', $html);
+    $this->assertStringContainsString('<strong><a href="/sites/default/files/d7/files/CV.pdf">Download a complete CV</a></strong>', $html);
+    // A heading with words beside the link, or a link to a page, stays.
+    $this->assertMatchesRegularExpression('#<h\d>Forms: <a#', self::text('<h3>Forms: <a href="/f.pdf">form</a></h3><p>Text.</p>'));
+    $this->assertMatchesRegularExpression('#<h\d><a href="/about">#', self::text('<h3><a href="/about">About us</a></h3><p>Text.</p>'));
+    // A file link heading over its own write-up heads a section and stays.
+    $this->assertMatchesRegularExpression('#<h\d><a href="/c.pdf"#', self::text('<h4><a href="/c.pdf">Sexual Consent</a></h4><p>Consent can only be accurately gauged through direct communication about it.</p>'));
+  }
+
 }
