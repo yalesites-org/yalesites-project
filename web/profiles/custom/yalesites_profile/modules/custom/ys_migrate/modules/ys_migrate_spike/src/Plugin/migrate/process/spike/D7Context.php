@@ -2321,6 +2321,48 @@ final class D7Context {
   }
 
   /**
+   * Whether a Display Suite layout shows the title right before a field.
+   *
+   * Loop board (Michael, 2026-12-21, call-home-cards-heading): Nursing's
+   * homepage layout draws the node title ("Academic Programs") as the
+   * heading of the program cards that follow it.
+   *
+   * @param array $settings
+   *   The ds_layout_settings row's settings.
+   */
+  public static function dsTitleBefore(array $settings, string $field): bool {
+    foreach ((array) ($settings['regions'] ?? []) as $fields) {
+      $fields = array_values((array) $fields);
+      $at = array_search($field, $fields, TRUE);
+      if ($at !== FALSE && $at > 0 && $fields[$at - 1] === 'title') {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * dsTitleBefore() for a D7 node type's full (or default) layout.
+   */
+  public static function dsTitleBeforeField(string $type, string $field): bool {
+    try {
+      $db = self::db();
+      if (!$db->schema()->tableExists('ds_layout_settings')) {
+        return FALSE;
+      }
+      foreach (['full', 'default'] as $mode) {
+        $raw = $db->query('SELECT settings FROM {ds_layout_settings} WHERE id = :id', [':id' => "node|$type|$mode"])->fetchField();
+        if ($raw !== FALSE) {
+          return self::dsTitleBefore((array) @unserialize((string) $raw, ['allowed_classes' => FALSE]), $field);
+        }
+      }
+    }
+    catch (\Exception) {
+    }
+    return FALSE;
+  }
+
+  /**
    * Whether a D7 menu link path (or a URL on no host) is the front page.
    */
   public static function isFrontPath(string $path, ?array $front = NULL): bool {

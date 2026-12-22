@@ -133,4 +133,17 @@ class LoopRoundElevenTest extends UnitTestCase {
     $this->assertNull(D7Context::termListFilter(['filters' => ['type' => $type]]));
   }
 
+  /**
+   * A layout's title right before a field is that field's heading.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::dsTitleBefore
+   */
+  public function testDsTitleBefore(): void {
+    $settings = ['regions' => ['ds_content' => ['field_donate_title', 'title', 'field_add_content_', 'field_alert_content']]];
+    $this->assertTrue(D7Context::dsTitleBefore($settings, 'field_add_content_'));
+    $this->assertFalse(D7Context::dsTitleBefore($settings, 'field_alert_content'));
+    $this->assertFalse(D7Context::dsTitleBefore($settings, 'field_donate_title'));
+    $this->assertFalse(D7Context::dsTitleBefore([], 'field_add_content_'));
+  }
+
 }

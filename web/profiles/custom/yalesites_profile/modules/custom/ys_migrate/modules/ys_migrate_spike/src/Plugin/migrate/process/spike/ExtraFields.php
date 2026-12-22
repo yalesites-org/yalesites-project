@@ -261,7 +261,14 @@ class ExtraFields extends ProcessPluginBase {
       if ($page_mode && $f['type'] === 'entityreference' && $f['view_mode'] !== '') {
         try {
           $refs = D7Context::db()->query("SELECT {$f['name']}_target_id FROM {field_data_{$f['name']}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => (int) $nid])->fetchCol();
-          $out['bottom'] .= D7Context::pickedHtml(array_map('intval', $refs), $f['view_mode'], TRUE);
+          $picked = D7Context::pickedHtml(array_map('intval', $refs), $f['view_mode'], TRUE);
+          // call-home-cards-heading: on the homepage, a title D7's layout
+          // draws right above the cards is their heading.
+          if ($picked !== '' && D7Context::isFrontPath('node/' . (int) $nid) && D7Context::dsTitleBeforeField((string) $type, $f['name'])) {
+            $ntitle = trim(html_entity_decode((string) D7Context::db()->query('SELECT title FROM {node} WHERE nid = :n', [':n' => (int) $nid])->fetchField()));
+            $picked = $ntitle !== '' ? '<h2>' . htmlspecialchars($ntitle, ENT_NOQUOTES) . '</h2>' . $picked : $picked;
+          }
+          $out['bottom'] .= $picked;
         }
         catch (\Exception) {
         }
