@@ -6397,6 +6397,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * A D7 view title usable as a page title, or ''.
+   *
+   * Titles with a views argument placeholder (%1, !1) or a token ([...])
+   * change per request, so they aren't one page title.
+   */
+  public static function plainViewTitle(string $title): string {
+    $title = self::trimSpace(html_entity_decode(strip_tags($title), ENT_QUOTES | ENT_HTML5));
+    return preg_match('/[%!]\d|\[[a-z_:-]+\]/i', $title) ? '' : mb_substr($title, 0, 255);
+  }
+
+  /**
    * Back-to-back Office Hours parts become one.
    *
    * Loop round 11 (walpole "Hours" block): D7 put each line in its own

@@ -2112,6 +2112,16 @@ if ($phase === 'post') {
     // (greenchemistry had a menu link with no text). Neither: skip, logged.
     $row_opts = @unserialize((string) $row->display_options, ['allowed_classes' => FALSE]) ?: [];
     $page_title = trim((string) $link->label()) !== '' ? trim((string) $link->label()) : trim(strip_tags((string) ($row_opts['title'] ?? '')));
+    // Loop board (Michael, 2026-12-21, fix-video-thumbs and fix-empty-filters
+    // notes): D7 shows the view's own title as the page heading ("Lecture
+    // Recordings" under the Podcasts menu item, "Senior Essay Library" under
+    // Essay Library), so it is the page title; the menu keeps its words.
+    // Only real D7 view rows (the stand-ins built above have no options).
+    $view_title = (string) $row->display_options !== '' ? HtmlToLayoutBuilder::plainViewTitle(D7Context::viewDisplayTitle("{$row->name}-{$row->id}")) : '';
+    $category_name = $page_title;
+    if ($view_title !== '') {
+      $page_title = $view_title;
+    }
     if ($page_title === '') {
       $out['notes'][] = "Menu link to the D7 Views page /$path has no text and the view no title: no page made.";
       continue;
@@ -2249,8 +2259,10 @@ if ($phase === 'post') {
       }
       if ($mode === 'post' && !$block) {
         $terms = $etm->getStorage('taxonomy_term');
-        $found = $terms->loadByProperties(['vid' => 'post_category', 'name' => $page_title]);
-        $term = $found ? reset($found) : $terms->create(['vid' => 'post_category', 'name' => mb_substr($page_title, 0, 255)]);
+        // The category keeps the menu's words (the page title may be the view's).
+        $category_name = $category_name !== '' ? $category_name : $page_title;
+        $found = $terms->loadByProperties(['vid' => 'post_category', 'name' => $category_name]);
+        $term = $found ? reset($found) : $terms->create(['vid' => 'post_category', 'name' => mb_substr($category_name, 0, 255)]);
         $term->isNew() && $term->save();
         if (!empty($shape['limit'])) {
           $items = array_slice($items, 0, $shape['limit']);

@@ -98,4 +98,17 @@ class LoopRoundElevenTest extends UnitTestCase {
     $this->assertCount(3, $apart);
   }
 
+  /**
+   * A D7 view's own title is the list page's title unless it varies.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::plainViewTitle
+   */
+  public function testPlainViewTitle(): void {
+    $this->assertSame('Lecture Recordings', HtmlToLayoutBuilder::plainViewTitle(' Lecture Recordings '));
+    $this->assertSame('Senior Essay Library', HtmlToLayoutBuilder::plainViewTitle('Senior Essay Library'));
+    $this->assertSame('', HtmlToLayoutBuilder::plainViewTitle('Publications by %1'));
+    $this->assertSame('', HtmlToLayoutBuilder::plainViewTitle('[node:title] news'));
+    $this->assertSame('', HtmlToLayoutBuilder::plainViewTitle(''));
+  }
+
 }
