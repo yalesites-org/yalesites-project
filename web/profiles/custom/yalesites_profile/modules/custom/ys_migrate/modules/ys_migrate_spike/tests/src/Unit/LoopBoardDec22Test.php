@@ -3,6 +3,7 @@
 namespace Drupal\Tests\ys_migrate_spike\Unit;
 
 use Drupal\Tests\UnitTestCase;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TemplateStatus;
 
@@ -68,6 +69,24 @@ class LoopBoardDec22Test extends UnitTestCase {
     // A page with its own words keeps its status.
     $this->assertSame('', TemplateStatus::boxUploadOnly("<p>Upload your audio here.</p>$script"));
     $this->assertSame('', TemplateStatus::boxUploadOnly('<p>No form.</p>'));
+  }
+
+  /**
+   * Call-small-headshots: 45px faculty photos count in a people list.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::modeForLayout
+   * @covers ::applyD7Shape
+   */
+  public function testSmallHeadshotsCountForPeople(): void {
+    $live = ['layout' => 'stack', 'image' => FALSE, 'headshot' => TRUE];
+    $this->assertSame('list_item', D7Context::modeForLayout($live, TRUE));
+    $this->assertSame('condensed', D7Context::modeForLayout($live));
+    $shape = D7Context::shapeFromOptions([], $live);
+    $people = HtmlToLayoutBuilder::applyD7Shape(['filters' => ['types' => ['profile']]], $shape);
+    $this->assertSame('list_item', $people['view_mode']);
+    $this->assertArrayHasKey('show_thumbnail', $people['field_options']);
+    $posts = HtmlToLayoutBuilder::applyD7Shape(['filters' => ['types' => ['post']]], $shape);
+    $this->assertSame('condensed', $posts['view_mode']);
   }
 
 }

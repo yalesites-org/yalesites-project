@@ -4525,7 +4525,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $placed[$key] = TRUE;
         $title = trim((string) $b->title);
         $markers[$b->side ?? ($b->region === 'content' || in_array($b->region, D7Context::BELOW_REGIONS, TRUE) ? 'below' : 'above')][]
-          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:profiles:' . implode('&', $tids) . ':' . (D7Context::liveListMode((string) $b->delta) ?? ($count <= 3 ? 'list_item' : 'card')) . '|'
+          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:profiles:' . implode('&', $tids) . ':' . (D7Context::liveListMode((string) $b->delta, TRUE) ?? ($count <= 3 ? 'list_item' : 'card')) . '|'
             . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES)) . ']]</p>',
           ];
         continue;
@@ -4833,7 +4833,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
               $tids[] = reset($ids);
             }
           }
-          $filter = implode('&', $tids) . ':' . (D7Context::liveListMode($t['view']) ?? ($count <= 3 ? 'list_item' : 'card'));
+          $filter = implode('&', $tids) . ':' . (D7Context::liveListMode($t['view'], TRUE) ?? ($count <= 3 ? 'list_item' : 'card'));
           // No published people, or a role with no YaleSites term (the list
           // would show everyone): like an empty D7 list, it doesn't come over.
           if (!$count || (array_filter($groups) && !$tids)) {
@@ -8454,6 +8454,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
   public static function applyD7Shape(array $p, array $shape, bool $fixed_mode = FALSE): array {
     $type = (string) (($p['filters']['types'] ?? ['post'])[0] ?? 'post');
+    // Loop board call-small-headshots (Michael, 2026-12-22): a small headshot
+    // counts as a photo in a list of people.
+    if ($type === 'profile' && !empty($shape['headshot'])) {
+      $shape['image'] = TRUE;
+    }
     if (!$fixed_mode) {
       $grid = $shape['layout'] === 'grid' || ($shape['layout'] === '' && D7Context::isGridStyle((string) $shape['style']));
       $p['view_mode'] = $grid ? 'card' : ($shape['image'] ? 'list_item' : 'condensed');

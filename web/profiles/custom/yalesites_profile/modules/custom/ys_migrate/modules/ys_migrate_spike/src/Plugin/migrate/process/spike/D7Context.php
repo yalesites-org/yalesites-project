@@ -2601,18 +2601,22 @@ final class D7Context {
    * shape. Side by side rows are the Card Grid; stacked rows with images
    * the List; stacked rows without, Condensed.
    */
-  public static function liveListMode(string $view_delta): ?string {
+  public static function liveListMode(string $view_delta, bool $people = FALSE): ?string {
     $layouts = (array) \Drupal::state()->get('ys_migrate_spike.views_layout', []);
-    return self::modeForLayout((array) ($layouts[self::viewDelta($view_delta)] ?? []));
+    return self::modeForLayout((array) ($layouts[self::viewDelta($view_delta)] ?? []), $people);
   }
 
   /**
    * LiveListMode() for one measurement.
+   *
+   * Loop board call-small-headshots (Michael, 2026-12-22, count): in a list
+   * of people, a small headshot (genderandsexuality's are about 45px) counts
+   * as a photo. Other lists keep the 80px floor, so small icons don't count.
    */
-  public static function modeForLayout(array $live): ?string {
+  public static function modeForLayout(array $live, bool $people = FALSE): ?string {
     return match ($live['layout'] ?? '') {
       'grid' => 'card',
-      'stack' => !empty($live['image']) ? 'list_item' : 'condensed',
+      'stack' => !empty($live['image']) || ($people && !empty($live['headshot'])) ? 'list_item' : 'condensed',
       default => NULL,
     };
   }
@@ -2664,6 +2668,8 @@ final class D7Context {
     return [
       'style' => (string) ($o['style_plugin'] ?? 'default'),
       'image' => $image,
+      // Loop board call-small-headshots: a small headshot, for people lists.
+      'headshot' => !empty($live['headshot']),
       'layout' => (string) ($live['layout'] ?? ''),
       // List-cards-per-row (Michael, loop-bucket board 2026-12-21): how many
       // cards D7 showed side by side, measured on the live page (0 unknown).
