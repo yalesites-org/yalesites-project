@@ -509,6 +509,17 @@ if ($phase === 'pre') {
     }
   }
   \Drupal::state()->set('ys_migrate_spike.resource_types', $resource_types);
+  // Loop board (Michael, 2026-12-21, call-people-types): when a site has
+  // more than one D7 people type (Nursing's faculty, staff and person), each
+  // gets its own Affiliation, so a list of one type shows only its people.
+  $profile_types = array_keys(array_filter($map, static fn($b) => $b === 'profile'));
+  if (count($profile_types) > 1) {
+    foreach ($profile_types as $pt) {
+      $people_affiliation[$pt] ??= TypeMap::affiliationName((string) $pt, (string) ($type_labels[$pt] ?? ''));
+    }
+    $out['notes'][] = sprintf('People types: %d D7 people types became profiles, each with its own Affiliation (%s) (call-people-types).', count($profile_types),
+      implode(', ', array_map(static fn($t) => "$t: " . $people_affiliation[$t], $profile_types)));
+  }
   \Drupal::state()->set('ys_migrate_spike.people_affiliation', $people_affiliation);
   \Drupal::state()->set('ys_migrate_spike.faq_types', $faq_recovered);
   \Drupal::state()->set('ys_migrate_spike.link_out', $link_out);
