@@ -207,6 +207,21 @@ class ResourceCsvImportFormTest extends UnitTestCase {
   }
 
   /**
+   * BuildForm() attaches the script that announces the import summary.
+   *
+   * The batch returns the editor to this form, so the summary is shown here.
+   *
+   * @covers ::buildForm
+   */
+  public function testBuildFormAttachesSummaryAnnouncement() {
+    $this->csvValidator->method('getExpectedResourceColumns')->willReturn(['title' => 'Title']);
+
+    $form = $this->form->buildForm([], new FormState());
+
+    $this->assertContains('ys_migrate/import_summary', $form['#attached']['library']);
+  }
+
+  /**
    * SubmitForm() previews the import and cleans up the uploaded file.
    *
    * Preview renders its own response synchronously and never touches the
@@ -312,6 +327,7 @@ class ResourceCsvImportFormTest extends UnitTestCase {
       'import_service_id' => 'ys_migrate.resource_import',
       'skip_duplicates' => TRUE,
       'entity_label' => 'resource',
+      'entity_label_plural' => 'resources',
     ], $chunk_args[0]);
     $this->assertSame($data, $chunk_args[1]);
 

@@ -222,7 +222,8 @@ class ResourceImportService extends CsvImportServiceBase {
    */
   public function processImport(array $data, $skip_duplicates, array $options = []) {
     $created = 0;
-    $skipped = 0;
+    $published = 0;
+    $duplicates = [];
     $errors = [];
     $needs_media = [];
 
@@ -231,12 +232,13 @@ class ResourceImportService extends CsvImportServiceBase {
         $resource_data = $this->prepareResourceData($row);
 
         if ($skip_duplicates && $this->findExistingResource($resource_data['title'])) {
-          $skipped++;
+          $duplicates[] = $resource_data['title'];
           continue;
         }
 
-        $this->createResourceNode($resource_data);
+        $node = $this->createResourceNode($resource_data);
         $created++;
+        $published += (int) $node->isPublished();
 
         if ($resource_data['external_source'] === '') {
           $needs_media[] = $resource_data['title'];
@@ -249,7 +251,8 @@ class ResourceImportService extends CsvImportServiceBase {
 
     return [
       'created' => $created,
-      'skipped' => $skipped,
+      'published' => $published,
+      'duplicates' => $duplicates,
       'errors' => $errors,
       'needs_media' => $needs_media,
     ];
@@ -324,7 +327,7 @@ class ResourceImportService extends CsvImportServiceBase {
     }
 
     throw new \InvalidArgumentException(sprintf(
-      'Date Format "%s" is not recognised. Use one of: %s.',
+      'Date Format "%s" is not recognized. Use one of: %s.',
       $value,
       implode(', ', $options)
     ));

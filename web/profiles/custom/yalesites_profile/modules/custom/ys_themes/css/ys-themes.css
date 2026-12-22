@@ -55,11 +55,19 @@ color theme is set to dark  */
 
 
 .ys-layout-builder--is-reusable {
+  border-color: var(--color-blue-light);
+}
+
+/* The reusable-block globe goes on the drag-drop overlay, which already paints
+above the block's content (z-index 99 above). On the wrapper it was hidden by
+any block that fills itself with a background or image, such as the banners.
+Direct child only: some components (the Action Banner) put the block's
+attributes, and so this class, on a nested element too, which has no overlay. */
+.ys-layout-builder--is-reusable > .ys-layout-builder--drag-drop {
   background-image: url('../icons/filled-globe.png');
   background-repeat: no-repeat;
   background-position: 1rem calc(100% - 1rem);
   background-size: 3rem 3rem;
-  border-color: var(--color-blue-light);
 }
 
 .layout-builder--content-preview-disabled .layout-builder-block {
