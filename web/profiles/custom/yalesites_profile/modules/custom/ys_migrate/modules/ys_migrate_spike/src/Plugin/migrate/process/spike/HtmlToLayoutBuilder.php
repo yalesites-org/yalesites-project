@@ -458,6 +458,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $sidebar_layout = $this->sidebarSide === 'left' ? 'ys_layout_two_column_30_70' : 'ys_layout_two_column';
     $sidebar_settings = \Drupal::state()->get('ys_migrate_spike.sidebar_rule') ? ['divider' => TRUE] : [];
     $below_sidebar = [];
+    $pre_sidebar = [];
+    $wrapped_in_order = 0;
     $theme = NULL;
     $close = static function () use (&$current, &$content_sections, $sidebar, $sidebar_layout, $sidebar_settings, &$theme): void {
       $has_content = array_filter($content_sections, static fn($cs) => empty($cs['header']));
@@ -583,13 +585,41 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           }
           $spot_lead = '';
         }
-        $below_sidebar[] = $part;
+        // Loop follow-ups board (Michael, 2026-12-22, fix-float-order
+        // dropped, "should it be a wrapped image?"): the photo stays a
+        // Wrapped Image in D7's reading order. The 70/30 main column doesn't
+        // allow a Wrapped Image, so it takes a one-column section: before
+        // the sidebar section when nothing comes above it (archsci's
+        // Welcome), else the sidebar section ends there and the page goes
+        // on in one-column sections.
+        $wpart = $part['type'] === 'portrait_spotlight' && isset($part['fallback']) ? (array) $part['fallback'] : $part;
+        if (!$current) {
+          array_push($pre_sidebar, ...$this->blocksFor($wpart, FALSE));
+        }
+        else {
+          $close();
+          array_push($current, ...$this->blocksFor($wpart, FALSE));
+        }
+        $wrapped_in_order++;
         continue;
       }
       array_push($current, ...$this->blocksFor($part, $first));
     }
     if ($current || !array_filter($content_sections, static fn($cs) => empty($cs['header']))) {
       $close();
+    }
+    if ($pre_sidebar) {
+      $at = count($content_sections);
+      foreach ($content_sections as $i => $cs) {
+        if (isset($cs['regions']['sidebar'])) {
+          $at = $i;
+          break;
+        }
+      }
+      array_splice($content_sections, $at, 0, [['layout' => 'layout_onecol', 'regions' => ['content' => $pre_sidebar]]]);
+    }
+    if ($wrapped_in_order) {
+      $this->report(sprintf('%d photo(s) D7 floated beside text became Wrapped Images in D7\'s order, each in a one-column section because the sidebar section can\'t hold one (call-float-wrapped)', $wrapped_in_order));
     }
     if ($below_sidebar) {
       $spot_blocks = [];
