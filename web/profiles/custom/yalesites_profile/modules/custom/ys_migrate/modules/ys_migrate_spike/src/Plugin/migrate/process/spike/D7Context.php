@@ -2608,7 +2608,7 @@ final class D7Context {
     $found = [];
     foreach ($layouts as $key => $live) {
       if (preg_match('/^' . preg_quote($view, '/') . '-page(_\d+)?$/', (string) $key)) {
-        $found[] = array_intersect_key((array) $live, ['layout' => 1, 'image' => 1, 'headshot' => 1]);
+        $found[] = array_intersect_key((array) $live, ['layout' => 1, 'image' => 1, 'headshot' => 1, 'summary' => 1]);
       }
     }
     return $found && count(array_unique(array_map('serialize', $found))) === 1 ? $found[0] : [];
@@ -2665,6 +2665,18 @@ final class D7Context {
     if (isset($live['image'])) {
       $image = (bool) $live['image'];
     }
+    // Loop board call-list-text-rows (Michael, 2026-12-22): rows that show a
+    // summary. The live page decides when measured; otherwise a body,
+    // summary or teaser field the view shows.
+    $summary = FALSE;
+    foreach ((array) ($o['fields'] ?? []) as $name => $f) {
+      if (empty($f['exclude']) && (preg_match('/^(body|field_[a-z0-9_]*(summary|teaser|abstract|blurb|description)[a-z0-9_]*)$/', (string) $name) || preg_match('/text_(summary_or_trimmed|trimmed)/', (string) ($f['type'] ?? '')))) {
+        $summary = TRUE;
+      }
+    }
+    if (isset($live['summary'])) {
+      $summary = (bool) $live['summary'];
+    }
     // Loop cycle 17 (koleskelab): a view defined in code (a Yale feature
     // module) has no views_display row, so its pager is unknown, not "some
     // with no limit". applyD7Shape() then keeps the count read from the page.
@@ -2694,6 +2706,7 @@ final class D7Context {
       'image' => $image,
       // Loop board call-small-headshots: a small headshot, for people lists.
       'headshot' => !empty($live['headshot']),
+      'summary' => $summary,
       'layout' => (string) ($live['layout'] ?? ''),
       // List-cards-per-row (Michael, loop-bucket board 2026-12-21): how many
       // cards D7 showed side by side, measured on the live page (0 unknown).

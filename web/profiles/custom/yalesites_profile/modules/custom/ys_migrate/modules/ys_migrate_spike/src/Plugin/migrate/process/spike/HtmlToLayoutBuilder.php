@@ -8487,7 +8487,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     if (!$fixed_mode) {
       $grid = $shape['layout'] === 'grid' || ($shape['layout'] === '' && D7Context::isGridStyle((string) $shape['style']));
-      $p['view_mode'] = $grid ? 'card' : ($shape['image'] ? 'list_item' : 'condensed');
+      // Loop board call-list-text-rows (Michael, 2026-12-22): D7 rows with a
+      // summary and no photo are the List display without photos, so the
+      // summary stays (W1YU News); Condensed shows only title and date.
+      $p['view_mode'] = $grid ? 'card' : ($shape['image'] || !empty($shape['summary']) ? 'list_item' : 'condensed');
     }
     if (in_array($p['view_mode'] ?? '', ['card', 'list_item'], TRUE)) {
       // List rule order, level 2 (Michael, 2026-12-21): images or none is

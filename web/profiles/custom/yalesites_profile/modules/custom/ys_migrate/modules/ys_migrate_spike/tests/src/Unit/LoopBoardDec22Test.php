@@ -125,4 +125,21 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertSame([], D7Context::pageLayoutFallback($layouts, 'people', 'page'));
   }
 
+  /**
+   * D7 rows with a summary and no photo are the List display without photos.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::applyD7Shape
+   */
+  public function testSummaryRowsKeepTheList(): void {
+    $news = ['filters' => ['types' => ['post']], 'field_options' => ['show_thumbnail' => 'show_thumbnail']];
+    $shape = D7Context::shapeFromOptions(['style_plugin' => 'default'], ['layout' => 'stack', 'image' => FALSE, 'summary' => TRUE]);
+    $p = HtmlToLayoutBuilder::applyD7Shape($news, $shape);
+    $this->assertSame('list_item', $p['view_mode']);
+    $this->assertArrayNotHasKey('show_thumbnail', $p['field_options']);
+    $bare = D7Context::shapeFromOptions(['style_plugin' => 'default'], ['layout' => 'stack', 'image' => FALSE, 'summary' => FALSE]);
+    $this->assertSame('condensed', HtmlToLayoutBuilder::applyD7Shape($news, $bare)['view_mode']);
+    $body = D7Context::shapeFromOptions(['style_plugin' => 'default', 'fields' => ['title' => [], 'body' => []]]);
+    $this->assertTrue($body['summary']);
+  }
+
 }
