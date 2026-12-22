@@ -100,7 +100,11 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertTrue(HtmlToLayoutBuilder::decorativeBesideSidebar(['type' => 'image'] + $hand));
     $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['alt' => 'A hand'] + $hand));
     $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['small' => FALSE] + $hand));
-    $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['link' => '/x'] + $hand));
+    // Walpole's hand is linked; a linked icon still counts.
+    $this->assertTrue(HtmlToLayoutBuilder::decorativeBesideSidebar(['link' => '/x'] + $hand));
+    // A small photo floated beside a bio is content (caas headshots).
+    $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['floated' => TRUE] + $hand));
+    $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['type' => 'image', 'float' => 'left'] + $hand));
     // A 150px headshot with no alt text is content, not decoration (caas).
     $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['width' => 150] + $hand));
     $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['width' => 0] + $hand));

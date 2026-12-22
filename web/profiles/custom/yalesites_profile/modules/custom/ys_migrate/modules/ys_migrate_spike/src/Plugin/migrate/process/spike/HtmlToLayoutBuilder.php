@@ -552,7 +552,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // section (walpole's 100px pointing hand) can only be a full-width
       // Image there. It's left out and logged; its text stays.
       if ($first && self::decorativeBesideSidebar($part)) {
-        $this->report('Small decorative image (no alt text) in a sidebar section left out: ' . basename((string) parse_url((string) ($part['src'] ?? ''), PHP_URL_PATH)));
+        $this->report('Small decorative image (no alt text) in a sidebar section left out: ' . basename((string) parse_url((string) ($part['src'] ?? ''), PHP_URL_PATH)) . (!empty($part['link']) ? ' (it linked to ' . $part['link'] . ')' : ''));
         if ($part['type'] === 'wrapped' && trim(strip_tags((string) ($part['html'] ?? ''))) !== '') {
           array_push($current, ...$this->blocksFor(['type' => 'text', 'html' => $part['html']], $first));
         }
@@ -6994,6 +6994,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         'position' => $img['float'] ?? 'left',
         'small' => !empty($img['small']),
         'width' => $img['width'] ?? 0,
+        'floated' => !empty($img['float']),
         'html' => $inner === '' ? '' : "<$tag$attrs>$inner</$tag>",
       ],
       ];
@@ -9357,11 +9358,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * Loop board call-small-image-beside-sidebar (Michael, 2026-12-22).
    */
   public static function decorativeBesideSidebar(array $part): bool {
-    // Icon or ornament size only: caas's 150px speaker headshots and book
-    // covers have no alt text either, but they are content (regression).
+    // Icon or ornament size, set in the line of text (walpole's hand is
+    // inline, and linked). A floated photo beside text is content: caas's
+    // 100px speaker headshots float beside each bio (regression).
     return in_array($part['type'] ?? '', ['image', 'wrapped'], TRUE) && !empty($part['small'])
       && ($part['width'] ?? 0) > 0 && $part['width'] <= self::DECORATIVE_PX
-      && trim((string) ($part['alt'] ?? '')) === '' && empty($part['link']) && empty($part['caption']);
+      && empty($part['float']) && empty($part['floated'])
+      && trim((string) ($part['alt'] ?? '')) === '' && empty($part['caption']);
   }
 
   /**
