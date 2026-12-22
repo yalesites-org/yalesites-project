@@ -10,15 +10,16 @@ use Drupal\paragraphs\Entity\Paragraph;
 use Drupal\paragraphs\Entity\ParagraphsType;
 
 /**
- * Gallery layouts declare their own image limit (#2535).
+ * Gallery image counts do not depend on the layout (#2535).
  *
- * Slideshow allows 24 images and Grid has no upper limit. The limit is read
- * from the entity's real validation, the same path the block form uses.
+ * Slideshow and Grid both take any number of images, with a minimum of 2. The
+ * rules are read from the entity's real validation, the same path the block
+ * form uses.
  *
  * @group ys_core
  * @group yalesites
  */
-class GalleryLayoutLimitTest extends YsKernelTestBase {
+class GalleryLayoutImagesTest extends YsKernelTestBase {
 
   /**
    * {@inheritdoc}
@@ -120,34 +121,35 @@ class GalleryLayoutLimitTest extends YsKernelTestBase {
   }
 
   /**
-   * Slideshow saves 24 images and refuses 25, on the Images field.
+   * No layout has an upper limit on images.
    */
-  public function testSlideshowLimitBothSides(): void {
-    $this->assertCount(0, $this->gallery('slideshow', 24)->validate());
-
-    $violations = $this->gallery('slideshow', 25)->validate();
-    $this->assertCount(1, $violations);
-    $this->assertSame('field_gallery_items', $violations[0]->getPropertyPath());
-    $this->assertSame(
-      'Slideshow can show up to 24 images. This gallery has 25. Remove 1 image, or choose another layout.',
-      (string) $violations[0]->getMessage()
-    );
+  public function testNoLayoutHasAnImageLimit(): void {
+    foreach (['slideshow', 'grid'] as $layout) {
+      $this->assertCount(0, $this->gallery($layout, 24)->validate(), "24 images save on $layout.");
+      $this->assertCount(0, $this->gallery($layout, 30)->validate(), "30 images save on $layout.");
+    }
   }
 
   /**
-   * Grid has no limit, and the minimum of 2 applies to both layouts.
+   * The minimum of 2 applies to the whole block, whatever the layout.
    */
-  public function testGridUnlimitedAndMinimumKept(): void {
-    $this->assertCount(0, $this->gallery('grid', 30)->validate());
-    $this->assertCount(1, $this->gallery('grid', 1)->validate());
-    $this->assertCount(1, $this->gallery('slideshow', 1)->validate());
+  public function testMinimumKeptOnEveryLayout(): void {
+    foreach (['slideshow', 'grid'] as $layout) {
+      $violations = $this->gallery($layout, 1)->validate();
+      $this->assertCount(1, $violations, "1 image is refused on $layout.");
+      $this->assertSame('field_gallery_items', $violations[0]->getPropertyPath());
+      $this->assertSame(
+        'Number of gallery items must be 2 or more. Number of gallery items added: 1.',
+        (string) $violations[0]->getMessage()
+      );
+    }
   }
 
   /**
    * Switching layouts keeps every image, heading and caption.
    */
   public function testSwitchingLayoutsKeepsContent(): void {
-    $block = $this->gallery('grid', 5);
+    $block = $this->gallery('grid', 30);
     $block->save();
     $id = $block->id();
 
@@ -162,7 +164,7 @@ class GalleryLayoutLimitTest extends YsKernelTestBase {
       $reloaded = $reloaded->load($id);
       $this->assertSame($layout, $reloaded->get('field_style_variation')->value);
       $paragraphs = $reloaded->get('field_gallery_items')->referencedEntities();
-      $this->assertCount(5, $paragraphs, "Images kept after switching to $layout.");
+      $this->assertCount(30, $paragraphs, "Images kept after switching to $layout.");
       foreach ($paragraphs as $index => $paragraph) {
         $n = $index + 1;
         $this->assertSame("Heading $n", $paragraph->get('field_heading')->value);

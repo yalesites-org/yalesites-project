@@ -22,11 +22,6 @@ class BlockItemCountConstraintValidator extends ConstraintValidator {
    * have a URI, and 'nested_links' counts the filled links across every list
    * paragraph in the field (Link Grid).
    *
-   * A bundle may also set 'layout_field' and 'layouts': a layout (the value
-   * of that field) can then declare its own 'label' and 'max', which replaces
-   * the bundle's 'max' while that layout is chosen. Gallery does this so each
-   * layout owns its image limit.
-   *
    * Link Grid has no documented limit. It keeps the 3 to 9 range it
    * effectively had on Drupal 10, where the Quick Links rule counted its rows.
    *
@@ -67,10 +62,6 @@ class BlockItemCountConstraintValidator extends ConstraintValidator {
       'min' => 2,
       'max' => 0,
       'type' => 'gallery items',
-      'layout_field' => 'field_style_variation',
-      'layouts' => [
-        'slideshow' => ['label' => 'Slideshow', 'max' => 24],
-      ],
     ],
   ];
 
@@ -87,14 +78,6 @@ class BlockItemCountConstraintValidator extends ConstraintValidator {
     }
 
     $count = $this->countItems($entity, $limit);
-
-    $layout = $this->layoutLimit($entity, $limit);
-    if ($layout !== NULL && $layout['max'] > 0 && $count > $layout['max']) {
-      $this->context->buildViolation(self::layoutMessage($layout, $count))
-        ->atPath($limit['field'])
-        ->addViolation();
-      return;
-    }
     if ($count >= $limit['min'] && ($limit['max'] === 0 || $count <= $limit['max'])) {
       return;
     }
@@ -119,45 +102,6 @@ class BlockItemCountConstraintValidator extends ConstraintValidator {
       ? sprintf('must be between %d and %d.', $limit['min'], $limit['max'])
       : sprintf('must be %d or more.', $limit['min']);
     return sprintf('Number of %s %s Number of %s added: %d.', $limit['type'], $range, $limit['type'], $count);
-  }
-
-  /**
-   * Builds the error for a layout that holds too many images.
-   *
-   * @param array<string, mixed> $layout
-   *   One entry of a limit's 'layouts'.
-   * @param int $count
-   *   The number of images found.
-   */
-  public static function layoutMessage(array $layout, int $count): string {
-    $excess = $count - $layout['max'];
-    return sprintf(
-      '%s can show up to %d images. This gallery has %d. Remove %d %s, or choose another layout.',
-      $layout['label'],
-      $layout['max'],
-      $count,
-      $excess,
-      $excess === 1 ? 'image' : 'images'
-    );
-  }
-
-  /**
-   * Finds the limit of the layout the block has chosen, if it declares one.
-   *
-   * @param \Drupal\block_content\BlockContentInterface $block
-   *   The block.
-   * @param array<string, mixed> $limit
-   *   One entry of self::LIMITS.
-   *
-   * @return array<string, mixed>|null
-   *   The layout's entry, or NULL when the bundle has no layout limits.
-   */
-  protected function layoutLimit(BlockContentInterface $block, array $limit): ?array {
-    $field = $limit['layout_field'] ?? NULL;
-    if ($field === NULL || !$block->hasField($field)) {
-      return NULL;
-    }
-    return $limit['layouts'][$block->get($field)->getString()] ?? NULL;
   }
 
   /**
