@@ -2633,7 +2633,10 @@ final class D7Context {
     if (isset($live['image'])) {
       $image = (bool) $live['image'];
     }
-    $pager = (string) ($o['pager']['type'] ?? 'some');
+    // Loop cycle 17 (koleskelab): a view defined in code (a Yale feature
+    // module) has no views_display row, so its pager is unknown, not "some
+    // with no limit". applyD7Shape() then keeps the count read from the page.
+    $pager = $o === [] ? 'unknown' : (string) ($o['pager']['type'] ?? 'some');
     $per = (int) ($o['pager']['options']['items_per_page'] ?? 0);
     $exposed = [];
     foreach ((array) ($o['filters'] ?? []) as $f) {

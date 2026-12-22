@@ -173,6 +173,20 @@ class DemoRoundThreeTest extends UnitTestCase {
   }
 
   /**
+   * Loop cycle 17: a view defined in code keeps the count the page showed.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::applyD7Shape
+   */
+  public function testCodeViewKeepsPageCount(): void {
+    $shape = D7Context::shapeFromOptions([], ['layout' => 'stack', 'image' => TRUE, 'rows' => 3]);
+    $this->assertSame('unknown', $shape['pager']);
+    $p = HtmlToLayoutBuilder::applyD7Shape(['filters' => ['types' => ['post']], 'display' => 'limit', 'limit' => 3], $shape);
+    $this->assertSame(['limit', 3], [$p['display'], $p['limit']]);
+    $p = HtmlToLayoutBuilder::applyD7Shape(['filters' => ['types' => ['post']], 'display' => 'pager', 'limit' => 10], $shape);
+    $this->assertSame('all', $p['display']);
+  }
+
+  /**
    * Loop cycle 16: a run of sentence headings at the top are all lead lines.
    *
    * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::isLayoutTable

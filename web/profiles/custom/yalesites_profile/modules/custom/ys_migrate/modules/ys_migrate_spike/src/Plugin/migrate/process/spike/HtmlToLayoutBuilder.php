@@ -8466,6 +8466,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     elseif ($shape['pager'] === 'none' || ($shape['pager'] === 'some' && $per === 0)) {
       $p['display'] = 'all';
     }
+    // Loop cycle 17 (koleskelab homepage News, 3 items and More news): a
+    // view defined in code keeps the count the page showed; it showed all
+    // 39 posts.
+    elseif ($shape['pager'] === 'unknown' && ($p['display'] ?? '') !== 'limit') {
+      $p['display'] = 'all';
+    }
     // A card or condensed block in a column or sidebar has no room for
     // filters; only a full View offers them.
     if ($shape['exposed'] && !$fixed_mode) {
