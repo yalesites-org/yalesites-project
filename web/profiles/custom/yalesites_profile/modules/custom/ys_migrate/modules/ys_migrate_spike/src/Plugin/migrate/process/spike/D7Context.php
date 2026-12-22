@@ -3592,6 +3592,15 @@ final class D7Context {
       if ($relative) {
         return str_contains($op, '<') ? 'past' : 'future';
       }
+      // Loop board (Michael, 2026-12-21, call-dated-talk-lists "upcoming,
+      // soonest first"): a recent fixed start date (psychology's colloquia
+      // since the start of this academic year) was D7's way to say "this
+      // year's talks"; YaleSites lists can't start at a date, so it is an
+      // upcoming list. An old one (directedstudies, since 2017) still shows all.
+      $since = $v !== '' && !str_contains($op, '<') ? strtotime($v) : FALSE;
+      if ($since && $since >= strtotime('-18 months') && $since <= time()) {
+        return 'future';
+      }
       if ($v !== '') {
         return 'all';
       }

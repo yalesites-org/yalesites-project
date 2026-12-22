@@ -117,4 +117,16 @@ class LoopRoundSixTest extends UnitTestCase {
     $this->assertFalse(D7Context::typesAreEvents(['talks', 'news'], $map));
     $this->assertFalse(D7Context::typesAreEvents([], $map));
   }
+
+  /**
+   * A recent fixed start date is an upcoming list; an old one shows all.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::periodFromFilters
+   */
+  public function testRecentFixedDateIsUpcoming(): void {
+    $recent = date('Y-m-d', strtotime('-4 months'));
+    $this->assertSame('future', D7Context::periodFromFilters([['id' => 'field_date_value', 'operator' => '>=', 'value' => ['value' => $recent]]]));
+    $this->assertSame('all', D7Context::periodFromFilters([['id' => 'field_date_value', 'operator' => '>=', 'value' => ['value' => '2017-01-01']]]));
+  }
+
 }
