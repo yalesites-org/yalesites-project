@@ -454,6 +454,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // (dividers), and a D7 colored band is a colored section (colors).
     $sidebar_layout = $this->sidebarSide === 'left' ? 'ys_layout_two_column_30_70' : 'ys_layout_two_column';
     $sidebar_settings = \Drupal::state()->get('ys_migrate_spike.sidebar_rule') ? ['divider' => TRUE] : [];
+    $below_sidebar = [];
     $theme = NULL;
     $close = static function () use (&$current, &$content_sections, $sidebar, $sidebar_layout, $sidebar_settings, &$theme): void {
       $has_content = array_filter($content_sections, static fn($cs) => empty($cs['header']));
@@ -531,10 +532,35 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         continue;
       }
+      // Loop board (Michael, 2026-12-21, call-spotlight-sidebar): a photo D7
+      // floated beside text can't be a spotlight in the main column next to a
+      // sidebar. The sidebar section keeps the main text; those photos and
+      // their text follow in a one-column section of spotlights below it.
+      // Small photos with no alt text stay (call-small-image-beside-sidebar).
+      if ($first && (in_array($part['type'], ['wrapped', 'portrait_spotlight'], TRUE) || ($part['type'] === 'image' && !empty($part['small']) && empty($part['link'])))
+        && !(trim((string) ($part['alt'] ?? '')) === '' && (!empty($part['small']) || $part['type'] === 'portrait_spotlight'))) {
+        $below_sidebar[] = $part;
+        continue;
+      }
       array_push($current, ...$this->blocksFor($part, $first));
     }
     if ($current || !array_filter($content_sections, static fn($cs) => empty($cs['header']))) {
       $close();
+    }
+    if ($below_sidebar) {
+      $spot_blocks = [];
+      foreach ($below_sidebar as $bp) {
+        array_push($spot_blocks, ...$this->blocksFor($bp, FALSE));
+      }
+      $at = count($content_sections);
+      foreach ($content_sections as $i => $cs) {
+        if (isset($cs['regions']['sidebar'])) {
+          $at = $i + 1;
+          break;
+        }
+      }
+      array_splice($content_sections, $at, 0, [['layout' => 'layout_onecol', 'regions' => ['content' => $spot_blocks]]]);
+      $this->report(sprintf('%d photo(s) D7 floated beside text moved, with their text, to a one-column section below the sidebar section (call-spotlight-sidebar)', count($below_sidebar)));
     }
     // Section rules board (Michael, 2026-12-03, sidebars): sidebar blocks a
     // sidebar can't hold join the bottom of the main column.
