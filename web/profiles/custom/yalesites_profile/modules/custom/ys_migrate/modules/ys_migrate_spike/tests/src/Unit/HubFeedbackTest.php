@@ -56,6 +56,23 @@ class HubFeedbackTest extends UnitTestCase {
   }
 
   /**
+   * Child Lab study steps: (1) (2), a screenshot, then (3) (4) (5).
+   *
+   * Converting only the first run would mix a list with typed numbers.
+   *
+   * @covers ::splitHtml
+   */
+  public function testNumberingThatContinuesAfterABreakStaysTyped(): void {
+    $html = self::text('<p>(1) Click here.</p><p>(2) You will see this:</p><p><strong>Picture</strong></p>'
+      . '<p>(3) Enter the room.</p><p>(4) If not, install it.</p><p>(5) Email us.</p>');
+    $this->assertStringNotContainsString('<ol>', $html);
+    $this->assertStringContainsString('(1) Click', $html);
+    $this->assertStringContainsString('(4) If not', $html);
+    // A series that does not continue still becomes a list.
+    $this->assertStringContainsString('<ol>', self::text('<p>(1) One.</p><p>(2) Two.</p><p>Done.</p><p>(1) Again.</p>'));
+  }
+
+  /**
    * Andover Newton strategic plan: bold inside italics, led by a plain "I.".
    *
    * @covers ::splitHtml

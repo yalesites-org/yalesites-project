@@ -9923,6 +9923,21 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       if (count(array_filter($run, static fn($r) => $r[1][0] === 0)) < 2) {
         continue;
       }
+      // The numbering carries on after an image or other break, e.g. (1) (2)
+      // [image] (3): turning only the first steps into a list would mix two
+      // styles, so the whole series stays as typed.
+      $tops = array_values(array_filter($run, static fn($r) => $r[1][0] === 0));
+      $next = (int) preg_replace('/\D/', '', end($tops)[1][1]) + 1;
+      $last = NULL;
+      for ($k = $j; $k < count($kids); $k++) {
+        if ($kids[$k] instanceof \DOMElement && $kids[$k]->tagName === 'p' && ($mk = $marker($kids[$k])) && $mk[0] === 0 && (int) preg_replace('/\D/', '', $mk[1]) === $next) {
+          [$last, $next] = [$k, $next + 1];
+        }
+      }
+      if ($last !== NULL) {
+        $i = $last;
+        continue;
+      }
       $ol = $doc->createElement('ol');
       $kids[$i]->parentNode->insertBefore($ol, $kids[$i]);
       $li = NULL;
