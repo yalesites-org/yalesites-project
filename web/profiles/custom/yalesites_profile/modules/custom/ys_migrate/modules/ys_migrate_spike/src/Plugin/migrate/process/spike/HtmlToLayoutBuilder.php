@@ -471,7 +471,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     foreach ($parts as $part) {
       if ($part['type'] === 'band') {
         // Michael (chat, 2026-12-15): a band may name its Section Theme.
-        $color = isset($part['theme']) ? (string) $part['theme'] : $this->sectionTheme((string) $part['color']);
+        $color = isset($part['theme']) ? (string) $part['theme'] : $this->sectionTheme((string) $part['color'], $is_front);
         foreach ($part['parts'] as $inner) {
           $flat[] = $inner + ['_theme' => $color, '_band' => TRUE];
         }
@@ -8031,7 +8031,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * @param array $option_hex
    *   Section Theme option => the hex it paints.
    */
-  public static function nearestSectionTheme(string $rgb, array $option_hex): ?string {
+  public static function nearestSectionTheme(string $rgb, array $option_hex, bool $light = FALSE): ?string {
     $hsl = static function (string $c): ?array {
       if (preg_match('/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i', trim($c), $m)) {
         [$r, $g, $b] = [hexdec($m[1]), hexdec($m[2]), hexdec($m[3])];
@@ -8063,7 +8063,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     [$h, $s, $l] = $from;
     // White and near-white is the default section, not a color.
-    if ($l > 0.97 || ($l > 0.93 && $s < 0.25)) {
+    // Loop board call-section-background-colors (Michael, 2026-12-22,
+    // homepage only): on the homepage a light gray box D7's theme painted
+    // (WGSS's rgb(240, 240, 240)) counts, so it becomes the nearest light
+    // Section Theme; pure white never does.
+    if ($l > 0.97 || ($l > 0.93 && $s < 0.25 && !$light)) {
       return NULL;
     }
     $best = INF;
@@ -8110,7 +8114,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * The Section Theme option for a D7 band color on this site, or NULL.
    */
-  private function sectionTheme(string $rgb): ?string {
+  private function sectionTheme(string $rgb, bool $light = FALSE): ?string {
     try {
       $theme = (string) \Drupal::config('ys_themes.theme_settings')->get('global_theme');
       $palettes = \Drupal::service('ys_themes.color_token_resolver')->getGlobalThemeColors();
@@ -8122,7 +8126,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     foreach (self::SECTION_THEME_SLOTS as $option => $slot) {
       $hex[$option] = $palettes[$theme]['colors']["slot-$slot"]['hex'] ?? NULL;
     }
-    $pick = self::nearestSectionTheme($rgb, array_filter($hex));
+    $pick = self::nearestSectionTheme($rgb, array_filter($hex), $light);
     if ($pick) {
       $this->report("D7 colored band ($rgb) became a section in Section Theme \"$pick\"");
     }

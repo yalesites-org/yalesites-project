@@ -178,4 +178,16 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertNull(HtmlToLayoutBuilder::staticItemsText('<div class="view">' . $row('Clinical', 'Short.') . $row('Cognitive', $long) . '</div>', $items, 1800000000));
   }
 
+  /**
+   * A light gray theme box is a color on the homepage only.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::nearestSectionTheme
+   */
+  public function testLightGrayBoxOnHomepage(): void {
+    $palette = ['one' => '#00356b', 'two' => '#f9f9f9', 'three' => '#dddddd'];
+    $this->assertNull(HtmlToLayoutBuilder::nearestSectionTheme('rgb(240, 240, 240)', $palette));
+    $this->assertSame('two', HtmlToLayoutBuilder::nearestSectionTheme('rgb(240, 240, 240)', $palette, TRUE));
+    $this->assertNull(HtmlToLayoutBuilder::nearestSectionTheme('rgb(255, 255, 255)', $palette, TRUE));
+  }
+
 }
