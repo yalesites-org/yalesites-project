@@ -4474,7 +4474,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         // Gap board (Michael, 2026-10-30, homepage-list-headings): a homepage
         // news or events list keeps the heading D7 showed over it, which for a
         // blank block title is the view's own title. Never invented.
-        if ($is_front && in_array($kind, ['post_list', 'event_list'], TRUE)) {
+        // Loop board (Michael, 2026-12-21, call-dated-talk-lists: "the D7
+        // heading Departmental Colloquia 2026-2027 comes along"): the same on
+        // any page, since D7 shows the view's title over a blank block title.
+        if (in_array($kind, ['post_list', 'event_list'], TRUE)) {
           $view_title = '';
           try {
             $view_title = $title === '' ? D7Context::viewDisplayTitle((string) $b->delta) : '';
