@@ -4646,6 +4646,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         catch (\Exception) {
         }
+        // A block display that was never measured falls back on its fields,
+        // which can name an image the live page never drew (Psychology's
+        // research areas, page_1 measured with no photos). A measured
+        // display of the same view that shows no photos settles it.
+        $view_name = explode('-', D7Context::viewDelta((string) $b->delta), 2)[0];
+        foreach ((array) \Drupal::state()->get('ys_migrate_spike.views_layout', []) as $lk => $lv) {
+          if (str_starts_with((string) $lk, $view_name . '-') && array_key_exists('image', (array) $lv) && empty($lv['image'])) {
+            $one_shape['image'] = FALSE;
+          }
+        }
         if (count($one) === 1 && !empty($one_shape['image']) && ($listed_types[$one[0]] ?? '') === 'page' && (D7Context::viewMergedOptions((string) $b->delta)['style_plugin'] ?? '') !== 'views_accordion') {
           $type_name = trim((string) D7Context::db()->query('SELECT name FROM {node_type} WHERE type = :t', [':t' => $one[0]])->fetchField());
           $tag = $type_name !== '' ? $this->term('tags', mb_substr($type_name, 0, 255)) : 0;
