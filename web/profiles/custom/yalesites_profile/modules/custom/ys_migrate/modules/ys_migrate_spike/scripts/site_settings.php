@@ -1640,14 +1640,83 @@ if ($phase === 'post') {
   // 2026-10-25, environment-review): they leave the menu, the posts tagged
   // with those topics get the same post categories, and the parent's listing
   // page gets a View with a Category filter (below).
+  $topic_pages = [];
+  $topic_page_for = static function (int $d7_tid, string $tname) use ($d7, $nodes, &$topic_pages, &$out): ?int {
+    $row = $d7->query('SELECT description FROM {taxonomy_term_data} WHERE tid = :t', [':t' => $d7_tid])->fetchAssoc();
+    $html = trim((string) ($row['description'] ?? ''));
+    if ($d7->schema()->tableExists('field_data_field_body')) {
+      $html .= (string) $d7->query("SELECT field_body_value FROM {field_data_field_body} WHERE entity_type = 'taxonomy_term' AND entity_id = :t AND deleted = 0", [':t' => $d7_tid])->fetchField();
+    }
+    $text = trim(preg_replace('/[\s\x{00a0}]+/u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+    if ($tname === '' || (mb_strlen($text) < 40 && !preg_match('/<img\b/i', $html))) {
+      return NULL;
+    }
+    // Its list: pages D7 tagged with the topic (WGGC's papers), by a tag.
+    $listed = '';
+    $types = $d7->query('SELECT DISTINCT n.type FROM {node} n JOIN {taxonomy_index} ti ON ti.nid = n.nid WHERE ti.tid = :t AND n.status = 1', [':t' => $d7_tid])->fetchCol();
+    $page_types = TypeMap::pageTypes((array) \Drupal::state()->get('ys_migrate_spike.type_map', []));
+    $ltypes = array_values(array_intersect(array_map('strval', $types), array_map('strval', $page_types)));
+    if ($ltypes) {
+      $terms = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+      $found = $terms->loadByProperties(['vid' => 'tags', 'name' => mb_substr($tname, 0, 255)]);
+      $tag = $found ? reset($found) : $terms->create(['vid' => 'tags', 'name' => mb_substr($tname, 0, 255)]);
+      $tag->isNew() && $tag->save();
+      $pending = (array) \Drupal::state()->get('ys_migrate_spike.term_lists', []);
+      foreach ($ltypes as $lt) {
+        $pending["tags:{$tag->id()}:$lt"] = ['type' => $lt, 'd7' => [$d7_tid], 'field' => 'field_tags', 'tid' => (int) $tag->id()];
+      }
+      \Drupal::state()->set('ys_migrate_spike.term_lists', $pending);
+      $listed = '<p>[[spike:pages:tag.' . $tag->id() . ':list_item|]]</p>';
+    }
+    $exec = new class implements \Drupal\migrate\MigrateExecutableInterface {
+      public array $messages = [];
+      public function import() { return 0; }
+      public function rollback() { return 0; }
+      public function processRow(\Drupal\migrate\Row $row, ?array $process = NULL, $value = NULL) {}
+      public function saveMessage($message, $level = 1) { $this->messages[] = (string) $message; }
+    };
+    try {
+      $builder = HtmlToLayoutBuilder::create(\Drupal::getContainer(), ['file_dest_dir' => 'd7'], 'spike_html_to_layout_builder', []);
+      $sections = $builder->transform($html . $listed, $exec, new \Drupal\migrate\Row(['nid' => '', 'type' => 'page', 'title' => $tname]), 'layout_builder__layout');
+    }
+    catch (\Throwable $t) {
+      $out['notes'][] = sprintf('Topic "%s" has a write-up but its page could not be built (%s) (call-topic-pages-with-text).', $tname, mb_substr($t->getMessage(), 0, 100));
+      return NULL;
+    }
+    $alias = (string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "taxonomy/term/$d7_tid"])->fetchField();
+    $page = $nodes->create(['type' => 'page', 'title' => mb_substr($tname, 0, 255), 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
+    $page->set('layout_builder__layout', $sections);
+    if ($alias !== '') {
+      $page->set('path', ['alias' => '/' . ltrim($alias, '/'), 'pathauto' => 0]);
+    }
+    $page->save();
+    $topic_pages[] = $tname;
+    $out['notes'][] = sprintf('Topic "%s" had its own write-up on D7: it is a page at /%s with the write-up%s (call-topic-pages-with-text).', $tname, $alias ?: 'node/' . $page->id(), $listed !== '' ? ' and a list of the pages tagged with it' : '');
+    return (int) $page->id();
+  };
   $menu_links = \Drupal::entityTypeManager()->getStorage('menu_link_content');
   $topic_parents = [];
   $topics = [];
   foreach ($menu_links->loadByProperties(['menu_name' => 'main']) as $link) {
-    if (!preg_match('#^(?:base|internal):/?taxonomy/term/(\d+)$#', (string) $link->get('link')->uri, $tm)) {
+    if (!preg_match('#^(?:(?:base|internal):/?taxonomy/term/|(entity):taxonomy_term/)(\d+)$#', (string) $link->get('link')->uri, $tm)) {
       continue;
     }
+    $tm = [$tm[0], $tm[2], $tm[1]];
     $name = (string) ($d7->query('SELECT name FROM {taxonomy_term_data} WHERE tid = :t', [':t' => $tm[1]])->fetchField() ?: $link->label());
+    // The menu import turns a D7 term link into an entity link when a local
+    // term happens to have the same id (WGGC: "Changing Climates 2014" went to
+    // the tag "credit"). It is the D7 term only when the names agree.
+    if ($tm[2] === 'entity' && mb_strtolower(trim(html_entity_decode($name))) !== mb_strtolower(trim(html_entity_decode((string) $link->label())))) {
+      continue;
+    }
+    // Loop board (Michael, 2026-12-21, call-topic-pages-with-text "page"):
+    // a topic with its own write-up (WGGC's projects: text, a group photo)
+    // is a page at the term's D7 address with that write-up, then a list of
+    // the pages tagged with it (its papers); the menu link opens it.
+    if (($topic_page = $topic_page_for((int) $tm[1], trim(html_entity_decode($name)))) !== NULL) {
+      $link->set('link', ['uri' => 'entity:node/' . $topic_page] + ($link->get('link')->first()?->getValue() ?? []))->save();
+      continue;
+    }
     $topics[$name] = TRUE;
     $parent = (string) $link->getParentId();
     if ($parent !== '') {
