@@ -4596,6 +4596,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * its content (images, floats, quotes, columns).
    */
   private function withContentBlocks(string $html, int $nid, string $type, string $bundle, bool $is_front): string {
+    $html = self::dropStrayClosers($html);
     try {
       $around = D7Context::contentBlocksOn($nid, $type, $is_front, $bundle === 'page');
     }
@@ -4915,7 +4916,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $out[] = [$b->pos ?? PHP_INT_MAX, $notice, NULL];
           continue;
         }
-        $body = ($title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . $custom->body;
+        $body = ($title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . self::dropStrayClosers((string) $custom->body);
         if (isset($jump[$css_id = D7Context::blockCssId('block', (string) $b->delta)])) {
           $body = '<a id="' . $css_id . '"></a>' . $body;
         }
@@ -6634,7 +6635,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (trim($html) === '') {
       return [];
     }
-    $html = self::wordConditionals($html);
+    $html = self::dropStrayClosers(self::wordConditionals($html));
     $doc = new \DOMDocument();
     libxml_use_internal_errors(TRUE);
     $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
@@ -9566,6 +9567,32 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $out .= $doc->saveHTML($c);
     }
     return $out;
+  }
+
+  /**
+   * HTML without </div> tags that close nothing.
+   *
+   * Nursing a11y (2026-12-22, /about/year-review-2024-2025): a D7 block
+   * ended with more </div> than it opened. Joined with the blocks after it,
+   * the extra closer ended the converter's wrapper and every later block
+   * was lost. Unmatched closers are dropped; nothing else changes.
+   */
+  public static function dropStrayClosers(string $html): string {
+    if (stripos($html, '</div') === FALSE || preg_match_all('#<div\b#i', $html) >= preg_match_all('#</div\s*>#i', $html)) {
+      return $html;
+    }
+    $depth = 0;
+    return preg_replace_callback('#<(/?)div\b[^>]*>#i', static function ($m) use (&$depth) {
+      if ($m[1] === '') {
+        $depth++;
+        return $m[0];
+      }
+      if ($depth === 0) {
+        return '';
+      }
+      $depth--;
+      return $m[0];
+    }, $html);
   }
 
   /**

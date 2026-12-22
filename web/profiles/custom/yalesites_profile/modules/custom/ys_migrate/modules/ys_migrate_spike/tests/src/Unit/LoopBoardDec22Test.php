@@ -288,4 +288,18 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertStringContainsString('href=\\"#anchor-_ftn1\\"', $html);
   }
 
+  /**
+   * A block with an extra </div> no longer swallows the blocks after it.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::dropStrayClosers
+   */
+  public function testDropStrayClosers(): void {
+    $this->assertSame('<div><p>A</p></div><p>B</p>', HtmlToLayoutBuilder::dropStrayClosers('<div><p>A</p></div></div><p>B</p>'));
+    $this->assertSame('<p>A</p>', HtmlToLayoutBuilder::dropStrayClosers('<p>A</p></div>'));
+    $same = '<div><div>x</div></div>';
+    $this->assertSame($same, HtmlToLayoutBuilder::dropStrayClosers($same));
+    $html = json_encode(HtmlToLayoutBuilder::splitHtml('<p>One</p></div></div><h2>Two</h2><p>Three</p>'));
+    $this->assertStringContainsString('Three', $html);
+  }
+
 }
