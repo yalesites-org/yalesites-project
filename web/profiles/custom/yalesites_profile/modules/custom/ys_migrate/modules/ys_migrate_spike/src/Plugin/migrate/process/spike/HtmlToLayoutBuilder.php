@@ -7426,7 +7426,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // day of the month (the ruling's "March 3, 2026") is demoted.
     $time = preg_match('/\d\s*(?:a\.?m\.?|p\.?m\.?)(?![a-z])|\d:\d\d|\b(?:noon|midnight)\b/u', $t);
     // An academic year ("2025-26") is a year range, not a day.
-    $day = preg_match('/(?<!\d)\d{1,2}(?!\d)/u', preg_replace('/\d{4}\s*[-\x{2013}\x{2014}\/]\s*\d{2}(?!\d)/u', '', $t));
+    // Loop cycle 17 (koleskelab Select Publications): a count in brackets
+    // after a year ("2024 (4)") is not a day of the month.
+    $day = preg_match('/(?<!\d)\d{1,2}(?!\d)/u', preg_replace(['/\d{4}\s*[-\x{2013}\x{2014}\/]\s*\d{2}(?!\d)/u', '/\(\s*\d+\s*\)/u'], '', $t));
     if (!$time && !$day) {
       return FALSE;
     }
