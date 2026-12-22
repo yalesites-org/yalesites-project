@@ -3007,6 +3007,59 @@ final class D7Context {
   }
 
   /**
+   * The D7 accounts a people view's filters list, or NULL when unsure.
+   *
+   * Loop board (Michael, 2026-12-21, call-title-filter-lists): psychology's
+   * Lecturers and Research Scientists lists filter on "job title contains",
+   * which a YaleSites list can't. The accounts D7 listed are worked out here
+   * so they can get an Affiliation of their own. Supports the users status
+   * filter and field value filters (one of, contains, equals, starts with),
+   * all required (no filter groups); anything else is NULL.
+   */
+  public static function userViewMatches(array $options): ?array {
+    if (!empty($options['filter_groups']['groups']) && count((array) $options['filter_groups']['groups']) > 1) {
+      return NULL;
+    }
+    $db = self::db();
+    $q = $db->select('users', 'u')->fields('u', ['uid'])->condition('u.uid', 0, '>');
+    $n = 0;
+    foreach ((array) ($options['filters'] ?? []) as $f) {
+      if (!is_array($f) || !empty($f['exposed'])) {
+        continue;
+      }
+      $table = (string) ($f['table'] ?? '');
+      $field = (string) ($f['field'] ?? '');
+      $op = (string) ($f['operator'] ?? '=');
+      $value = $f['value'] ?? '';
+      if ($table === 'users' && $field === 'status') {
+        $q->condition('u.status', (int) $value);
+        continue;
+      }
+      if (!preg_match('/^field_data_(field_\w+)$/', $table, $m) || !str_starts_with($field, $m[1] . '_') || !$db->schema()->tableExists($table)) {
+        return NULL;
+      }
+      $alias = 'f' . $n++;
+      $q->join($table, $alias, "$alias.entity_id = u.uid AND $alias.entity_type = 'user' AND $alias.deleted = 0");
+      if (in_array($op, ['or', 'in'], TRUE) && is_array($value) && $value) {
+        $q->condition("$alias.$field", array_values(array_map('strval', $value)), 'IN');
+      }
+      elseif ($op === 'contains' && is_string($value) && $value !== '') {
+        $q->condition("$alias.$field", '%' . $db->escapeLike($value) . '%', 'LIKE');
+      }
+      elseif ($op === 'starts' && is_string($value) && $value !== '') {
+        $q->condition("$alias.$field", $db->escapeLike($value) . '%', 'LIKE');
+      }
+      elseif ($op === '=' && is_string($value) && $value !== '') {
+        $q->condition("$alias.$field", $value);
+      }
+      else {
+        return NULL;
+      }
+    }
+    return array_values(array_unique(array_map('intval', $q->execute()->fetchCol())));
+  }
+
+  /**
    * The title a D7 views block display shows when its block title is blank.
    *
    * Gap board (Michael, 2026-10-30, homepage-list-headings): D7 shows the

@@ -2653,6 +2653,38 @@ if ($phase === 'post') {
       && preg_match('/people_type|affiliation|position|role/', (string) D7Context::pathArgumentField($opts, $lopts ?? []))) {
       $filter = $word_filter(basename($path));
     }
+    // Loop board (Michael, 2026-12-21, call-title-filter-lists "one
+    // Affiliation per filtered list"): a people list that also filters on a
+    // text field (job title contains "Lecturer") lists only some people of a
+    // type. Those people get an Affiliation named after the page, and the
+    // page lists that Affiliation.
+    if ($filter === '' && $kind === 'profiles' && $row->base_table === 'users'
+      && array_filter((array) ($opts['filters'] ?? []), static fn($f) => is_array($f) && in_array($f['operator'] ?? '', ['contains', 'starts'], TRUE) && empty($f['exposed']))) {
+      $uids = D7Context::userViewMatches($opts);
+      if ($uids) {
+        $terms_s = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+        $found = $terms_s->loadByProperties(['vid' => 'affiliation', 'name' => $page_title]);
+        $aff = $found ? reset($found) : $terms_s->create(['vid' => 'affiliation', 'name' => mb_substr($page_title, 0, 255)]);
+        $aff->isNew() && $aff->save();
+        $tagged_p = 0;
+        foreach ($uids as $uid) {
+          $pnid = $lookup('migrate_map_spike_profiles', $uid);
+          $profile = $pnid ? \Drupal::entityTypeManager()->getStorage('node')->load($pnid) : NULL;
+          if ($profile && $profile->hasField('field_affiliation')) {
+            $have = array_map('intval', array_column($profile->get('field_affiliation')->getValue(), 'target_id'));
+            if (!in_array((int) $aff->id(), $have, TRUE)) {
+              $profile->get('field_affiliation')->appendItem(['target_id' => (int) $aff->id()]);
+              $profile->save();
+            }
+            $tagged_p++;
+          }
+        }
+        if ($tagged_p) {
+          $filter = (string) $aff->id();
+          $out['notes'][] = "People page /$path: D7 listed people by job title, which a YaleSites list can't filter on; its $tagged_p people got the Affiliation \"{$aff->label()}\" and the page lists it (call-title-filter-lists).";
+        }
+      }
+    }
     // English: the D7 view filters by people types ("Adjunct Professors and
     // Senior Lecturers", "Full & Part time Lecturers"); the affiliation terms
     // with those names are the filter.
