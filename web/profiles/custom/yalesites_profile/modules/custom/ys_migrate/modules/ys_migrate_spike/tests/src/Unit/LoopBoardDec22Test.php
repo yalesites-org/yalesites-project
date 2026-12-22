@@ -4,6 +4,7 @@ namespace Drupal\Tests\ys_migrate_spike\Unit;
 
 use Drupal\Tests\UnitTestCase;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TemplateStatus;
 
 /**
  * Calls Michael ruled on the loop-overnight-2026-12-22 board.
@@ -53,6 +54,20 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertMatchesRegularExpression('#<h\d><a href="/about">#', self::text('<h3><a href="/about">About us</a></h3><p>Text.</p>'));
     // A file link heading over its own write-up heads a section and stays.
     $this->assertMatchesRegularExpression('#<h\d><a href="/c.pdf"#', self::text('<h4><a href="/c.pdf">Sexual Consent</a></h4><p>Consent can only be accurately gauged through direct communication about it.</p>'));
+  }
+
+  /**
+   * Call-box-upload-pages: a page that is only a Box upload form.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\TemplateStatus::boxUploadOnly
+   */
+  public function testBoxUploadOnlyPage(): void {
+    $script = '<script src="https://yalesecure.app.box.com/upload-widget/embed.js?folderID=83955632630&amp;height=420&amp;title=Submit%20File(s)%20to%20Laptop%201&amp;width=385" type="text/javascript"></script>';
+    $this->assertSame('Submit File(s) to Laptop 1', TemplateStatus::boxUploadOnly($script));
+    $this->assertSame('Submit File(s) to Laptop 1', TemplateStatus::boxUploadOnly("<p>&nbsp;</p>\n$script"));
+    // A page with its own words keeps its status.
+    $this->assertSame('', TemplateStatus::boxUploadOnly("<p>Upload your audio here.</p>$script"));
+    $this->assertSame('', TemplateStatus::boxUploadOnly('<p>No form.</p>'));
   }
 
 }
