@@ -1057,7 +1057,9 @@ if ($phase === 'post') {
         $key = HtmlToLayoutBuilder::titleKey($bnode->label());
         if (isset($by_key[$key])) {
           $keep = $by_key[$key];
-          $paths = array_filter([(string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$src"])->fetchField(), "node/$src"]);
+          // Only the D7 alias: "node/N" is an old D7 id, and locally that id
+          // is some other page (a redirect there hijacked it).
+          $paths = array_filter([(string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$src"])->fetchField()]);
           $bnode->delete();
           foreach ($paths as $from) {
             foreach ($redirects->loadByProperties(['redirect_source__path' => $from]) as $old) {
