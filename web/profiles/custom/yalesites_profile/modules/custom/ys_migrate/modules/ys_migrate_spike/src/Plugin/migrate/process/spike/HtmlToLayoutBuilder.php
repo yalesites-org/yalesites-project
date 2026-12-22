@@ -4638,7 +4638,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         // the type, not loose images. The post phase tags each page.
         $one = D7Context::viewDisplayTypes((string) $b->delta);
         $listed_types = (array) \Drupal::state()->get('ys_migrate_spike.listed_types', []);
-        if (count($one) === 1 && ($listed_types[$one[0]] ?? '') === 'page' && (D7Context::viewMergedOptions((string) $b->delta)['style_plugin'] ?? '') !== 'views_accordion') {
+        // Only a list D7 drew with photos (the ruling is List with photos);
+        // a text-only list (Psychology's research areas) keeps its own rules.
+        $one_shape = [];
+        try {
+          $one_shape = D7Context::viewDisplayShape((string) $b->delta);
+        }
+        catch (\Exception) {
+        }
+        if (count($one) === 1 && !empty($one_shape['image']) && ($listed_types[$one[0]] ?? '') === 'page' && (D7Context::viewMergedOptions((string) $b->delta)['style_plugin'] ?? '') !== 'views_accordion') {
           $type_name = trim((string) D7Context::db()->query('SELECT name FROM {node_type} WHERE type = :t', [':t' => $one[0]])->fetchField());
           $tag = $type_name !== '' ? $this->term('tags', mb_substr($type_name, 0, 255)) : 0;
           if ($tag) {

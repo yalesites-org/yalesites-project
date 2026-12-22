@@ -2600,12 +2600,12 @@ if ($phase === 'post') {
           if (!$item_page || !$item_page->hasField('field_tags')) {
             continue;
           }
-          if (!in_array((int) $tag->id(), array_map('intval', array_column($item_page->get('field_tags')->getValue(), 'target_id')), TRUE)) {
-            $item_page->get('field_tags')->appendItem(['target_id' => (int) $tag->id()]);
-            $item_page->save();
-          }
           $count++;
         }
+        // The post phase's term lists tag each page and give it its D7 photo.
+        $pending = (array) \Drupal::state()->get('ys_migrate_spike.term_lists', []);
+        $pending['tags:' . $tag->id()] = ['type' => $ltypes[0], 'nids' => array_map(static fn($it) => (int) $it->nid, $items), 'field' => 'field_tags', 'tid' => (int) $tag->id()];
+        \Drupal::state()->set('ys_migrate_spike.term_lists', $pending);
         if ($count) {
           $live = (array) ($probe['viewsLayout']["{$row->name}-{$row->id}"] ?? []);
           $pp = json_decode(HtmlToLayoutBuilder::viewParams('pages', (string) $tag->id(), ($live['layout'] ?? '') === 'grid' ? 'card' : 'list_item'), TRUE) ?: [];
@@ -4289,6 +4289,25 @@ if ($phase === 'post') {
         if ($tl_text !== '') {
           $tl_node->set('field_teaser_text', ['value' => '<p>' . htmlspecialchars($tl_text, ENT_NOQUOTES) . '</p>', 'format' => 'basic_html']);
           $tl_save = TRUE;
+        }
+      }
+      // Loop board call-highlights-list (Michael, 2026-12-22, "List mode
+      // with photos"): D7 showed each record's own photo, so a record with no
+      // teaser image takes the first image its D7 node carried (Meg Urry's
+      // highlights).
+      if ($tl_node->hasField('field_teaser_media') && $tl_node->get('field_teaser_media')->isEmpty()) {
+        static $tl_image_fields;
+        $tl_image_fields ??= $d7->query("SELECT field_name FROM {field_config} WHERE type = 'image' AND deleted = 0 ORDER BY id")->fetchCol();
+        foreach ($tl_image_fields as $tl_if) {
+          if (!preg_match('/^[a-z0-9_]+$/', (string) $tl_if) || !$d7->schema()->tableExists("field_data_$tl_if")) {
+            continue;
+          }
+          $tl_fid = (int) $d7->query("SELECT {$tl_if}_fid FROM {field_data_$tl_if} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => (int) $tl_nid])->fetchField();
+          if ($tl_fid && ($tl_mid = $lookup('migrate_map_spike_media', $tl_fid))) {
+            $tl_node->set('field_teaser_media', ['target_id' => (int) $tl_mid]);
+            $tl_save = TRUE;
+            break;
+          }
         }
       }
       if ($tl_save) {
