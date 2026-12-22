@@ -3683,6 +3683,39 @@ if ($phase === 'post') {
           $child->save();
         }
       }
+      // Loop board call-static-items-are-text (Michael, 2026-12-22): when the
+      // live D7 landing page showed a few settled child pages with their
+      // full text (Psychology's research areas), they come over as Text.
+      $static = NULL;
+      if ($is_root && D7Context::liveBlockIds($root_d7) !== NULL) {
+        $items = [];
+        foreach ($children as $cd7 => $child) {
+          $items[] = ['title' => $child->label(), 'href' => $child->toUrl()->toString(), 'created' => (int) $d7->query('SELECT created FROM {node} WHERE nid = :n', [':n' => $cd7])->fetchField()];
+        }
+        $static = HtmlToLayoutBuilder::staticItemsText(D7Context::liveHtml($root_d7), $items, \Drupal::time()->getRequestTime());
+      }
+      if ($static) {
+        $components = [];
+        foreach ($static as $chunk) {
+          $tb = \Drupal::entityTypeManager()->getStorage('block_content')->create(['type' => 'text', 'info' => 'Text', 'reusable' => FALSE, 'field_text' => ['value' => $chunk, 'format' => 'basic_html']]);
+          $tb->save();
+          $components[] = new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+            'id' => 'inline_block:text',
+            'label' => 'Text',
+            'provider' => 'layout_builder',
+            'label_display' => FALSE,
+            'view_mode' => 'full',
+            'block_revision_id' => $tb->getRevisionId(),
+            'context_mapping' => [],
+          ]);
+        }
+        $sections = $landing->get('layout_builder__layout')->getSections();
+        $sections[] = new Section('layout_onecol', ['label' => 'Content Section'], $components, ['layout_builder_lock' => ['lock' => []]]);
+        $landing->set('layout_builder__layout', $sections)->save();
+        $child_lists++;
+        $out['notes'][] = sprintf('Section menu "%s": %s shows its %d child pages as text, each with its heading, the text D7 showed and a link (call-static-items-are-text): %s. Editors update this text by hand.', $title, $landing->label(), count($static), implode(', ', array_map(static fn($c) => $c->label(), $children)));
+        continue;
+      }
       $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
         'type' => 'view',
         'info' => 'Pages in ' . $landing->label(),

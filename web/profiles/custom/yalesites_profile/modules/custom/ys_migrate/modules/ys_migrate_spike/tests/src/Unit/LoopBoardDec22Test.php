@@ -156,4 +156,26 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertArrayNotHasKey('show_search_filter', (array) (json_decode($blk['params'], TRUE)['exposed_filter_options'] ?? []));
   }
 
+  /**
+   * A short, settled list D7 showed with real text becomes Text.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::staticItemsText
+   */
+  public function testStaticItemsAreText(): void {
+    $long = str_repeat('Research and training in clinical science. ', 8);
+    $row = static fn(string $t, string $body): string => '<div class="views-row"><h2><a href="/r">' . $t . '</a></h2><p>' . $body . '</p><p>Read more</p></div>';
+    $live = '<div class="view">' . $row('Clinical', $long) . $row('Cognitive', $long) . '</div>';
+    $items = [['title' => 'Clinical', 'href' => '/c', 'created' => 1300000000], ['title' => 'Cognitive', 'href' => '/g', 'created' => 1300000000]];
+    $out = HtmlToLayoutBuilder::staticItemsText($live, $items, 1800000000);
+    $this->assertCount(2, $out);
+    $this->assertStringContainsString('<h2>Clinical</h2>', $out[0]);
+    $this->assertStringContainsString('<a href="/c">Read more about Clinical</a>', $out[0]);
+    $this->assertStringNotContainsString('<p>Read more</p>', $out[0]);
+    // A recent item, or a short teaser, keeps the View.
+    $items[1]['created'] = 1790000000;
+    $this->assertNull(HtmlToLayoutBuilder::staticItemsText($live, $items, 1800000000));
+    $items[1]['created'] = 1300000000;
+    $this->assertNull(HtmlToLayoutBuilder::staticItemsText('<div class="view">' . $row('Clinical', 'Short.') . $row('Cognitive', $long) . '</div>', $items, 1800000000));
+  }
+
 }

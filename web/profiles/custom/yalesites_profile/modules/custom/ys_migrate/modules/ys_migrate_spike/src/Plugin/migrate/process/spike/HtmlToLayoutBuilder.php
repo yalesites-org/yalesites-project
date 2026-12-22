@@ -7713,6 +7713,70 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * A short, settled D7 list of pages as Text: one chunk of HTML per item.
+   *
+   * Loop board call-static-items-are-text (Michael, 2026-12-22): a D7 list
+   * of 2 to 10 pages, none added in the last two years, where the live page
+   * shows each with real text (200 or more characters each, 300 on average;
+   * Psychology's Clinical Psychology shows 292) comes over as text: a heading, the text D7 showed, and a
+   * link to the page. Otherwise NULL, and the list stays a View.
+   *
+   * @param string $live
+   *   The live D7 landing page's HTML.
+   * @param array $items
+   *   ['title' => string, 'href' => string, 'created' => int] per page.
+   * @param int $now
+   *   The current time.
+   */
+  public static function staticItemsText(string $live, array $items, int $now): ?array {
+    if ($live === '' || count($items) < 2 || count($items) > 10) {
+      return NULL;
+    }
+    foreach ($items as $it) {
+      if ((int) $it['created'] > $now - 2 * 365 * 86400) {
+        return NULL;
+      }
+    }
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?>' . $live);
+    $xp = new \DOMXPath($doc);
+    $rows = $xp->query('//*[contains(concat(" ", normalize-space(@class), " "), " views-row ")]');
+    $norm = static fn(string $t): string => strtolower(trim(preg_replace('/\s+/u', ' ', html_entity_decode($t, ENT_QUOTES | ENT_HTML5))));
+    $out = [];
+    $total = 0;
+    foreach ($items as $it) {
+      $title = $norm((string) $it['title']);
+      $found = NULL;
+      foreach ($rows as $row) {
+        if (str_starts_with($norm($row->textContent), $title)) {
+          $found = $row;
+          break;
+        }
+      }
+      if (!$found) {
+        return NULL;
+      }
+      $paras = '';
+      $chars = 0;
+      foreach ($found->getElementsByTagName('p') as $para) {
+        $t = trim(preg_replace('/\s+/u', ' ', $para->textContent));
+        if ($t === '' || $norm($t) === $title || preg_match('/^read more$/i', $t)) {
+          continue;
+        }
+        $chars += mb_strlen($t);
+        $paras .= '<p>' . htmlspecialchars($t, ENT_NOQUOTES) . '</p>';
+      }
+      if ($chars < 200) {
+        return NULL;
+      }
+      $total += $chars;
+      $label = htmlspecialchars(trim((string) $it['title']), ENT_NOQUOTES);
+      $out[] = '<h2>' . $label . '</h2>' . $paras . '<p><a href="' . htmlspecialchars((string) $it['href'], ENT_QUOTES) . '">Read more about ' . $label . '</a></p>';
+    }
+    return $total >= 300 * count($items) ? $out : NULL;
+  }
+
+  /**
    * Homepage blocks below the body, with D7's three columns kept as columns.
    *
    * Loop board call-homepage-three-columns (Michael, 2026-12-22, "two
