@@ -58,7 +58,11 @@ class UtilityNavByPositionTest extends UnitTestCase {
    */
   public function testHeaderLinkRow(): void {
     $row = HtmlToLayoutBuilder::headerLinkRow('<ul><li><a href="/alumni">Alumni</a></li><li><a href="/news">News</a></li><li><a href="https://give.yale.edu">Donate Now</a></li></ul>');
-    $this->assertSame([['title' => 'Alumni', 'href' => '/alumni'], ['title' => 'News', 'href' => '/news'], ['title' => 'Donate Now', 'href' => 'https://give.yale.edu']], $row);
+    $this->assertSame([
+      ['title' => 'Alumni', 'href' => '/alumni'],
+      ['title' => 'News', 'href' => '/news'],
+      ['title' => 'Donate Now', 'href' => 'https://give.yale.edu'],
+    ], $row);
     $this->assertNull(HtmlToLayoutBuilder::headerLinkRow('<p><a href="https://nursing.yale.edu/"><img alt="School of Nursing logo" src="/logo.svg"></a></p>'));
     $this->assertNull(HtmlToLayoutBuilder::headerLinkRow('<p>Welcome to the school. Read our <a href="/news">news</a> and <a href="/events">events</a> to learn what we are working on this year.</p>'));
   }
