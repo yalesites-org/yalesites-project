@@ -391,6 +391,30 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
   border-radius: 0.375rem;
 }
 
+/* A palette option shows its colors as one joined strip: the swatches abut
+   (the negative margin cancels the flex gap) and only the ends are rounded. */
+.palette-dropdown-swatch--strip {
+  width: 1rem;
+  border-radius: 0;
+}
+
+.palette-dropdown-swatch--strip + .palette-dropdown-swatch--strip {
+  margin-inline-start: -0.75rem;
+  border-inline-start: 0;
+}
+
+.palette-dropdown-swatch--strip:first-child {
+  border-start-start-radius: 0.375rem;
+  border-end-start-radius: 0.375rem;
+}
+
+.palette-dropdown-swatch--strip:has(+ .palette-dropdown-text) {
+  border-start-end-radius: 0.375rem;
+  border-end-end-radius: 0.375rem;
+  /* The strip and the name sit a gap apart, as for a single swatch. */
+  margin-inline-end: 0;
+}
+
 .palette-dropdown-text {
   /* One line, "Name - #hex". Inline children wrap at the spaces, so a narrow
      panel breaks between name and hex rather than inside them. */

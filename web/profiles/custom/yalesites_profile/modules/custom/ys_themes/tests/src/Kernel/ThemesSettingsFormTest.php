@@ -4,6 +4,7 @@ namespace Drupal\Tests\ys_themes\Kernel;
 
 use Drupal\Core\Form\FormState;
 use Drupal\Core\Render\Element;
+use Drupal\Core\Render\RenderContext;
 use Drupal\Core\Messenger\MessengerInterface;
 use Drupal\Core\Url;
 use Drupal\Tests\ys_core\Kernel\YsKernelTestBase;
@@ -77,23 +78,23 @@ class ThemesSettingsFormTest extends YsKernelTestBase {
   }
 
   /**
-   * Tests build form populates radios from settings and config.
+   * Tests build form populates selects from settings and config.
    *
-   * BuildForm() builds one radios element per theme setting, with options
+   * BuildForm() builds one select element per theme setting, with options
    * and attributes taken from ThemeSettingsManager::THEME_SETTINGS, and a
    * default value taken from saved config (not just each setting's own
    * hardcoded default -- proven here by saving a non-default value first).
    *
    * @covers ::buildForm
    */
-  public function testBuildFormPopulatesRadiosFromSettingsAndConfig(): void {
+  public function testBuildFormPopulatesSelectsFromSettingsAndConfig(): void {
     $this->config('ys_themes.theme_settings')->set('global_theme', 'three')->save();
 
     $form_state = new FormState();
     $form = $this->form->buildForm([], $form_state);
 
     $global_theme = $form['global_settings']['palette']['global_theme'];
-    $this->assertSame('radios', $global_theme['#type']);
+    $this->assertSame('select', $global_theme['#type']);
     $this->assertSame([
       'one' => 'Old Blues',
       'two' => 'New Haven Green',
@@ -136,7 +137,7 @@ class ThemesSettingsFormTest extends YsKernelTestBase {
    *   The built form.
    *
    * @return string[]
-   *   Every radios element's key, across all sections.
+   *   Every setting element's key, across all sections.
    */
   protected function settingKeys(array $form): array {
     $keys = [];
@@ -185,11 +186,130 @@ class ThemesSettingsFormTest extends YsKernelTestBase {
     $form = $this->form->buildForm([], new FormState());
     foreach (Element::children($form['global_settings']) as $section) {
       foreach (Element::children($form['global_settings'][$section]) as $setting) {
-        $expected = array_map(
-          fn(array $value) => $value['label'],
-          ThemeSettingsManager::THEME_SETTINGS[$setting]['values']
+        $this->assertSame(
+          array_keys(ThemeSettingsManager::THEME_SETTINGS[$setting]['values']),
+          array_keys($form['global_settings'][$section][$setting]['#options']),
+          $setting
         );
-        $this->assertSame($expected, $form['global_settings'][$section][$setting]['#options'], $setting);
+      }
+    }
+  }
+
+  /**
+   * Color options read "Name - #hex"; a palette option reads as its name.
+   *
+   * @covers ::buildForm
+   */
+  public function testOptionsReadNameAndHex(): void {
+    $form = $this->form->buildForm([], new FormState());
+    $settings = $form['global_settings'];
+
+    $this->assertSame('Old Blues', $settings['palette']['global_theme']['#options']['one']);
+    foreach (['header', 'footer'] as $section) {
+      $theme = $section . '_theme';
+      $this->assertSame([
+        'one' => 'White - #ffffff',
+        'two' => 'Gray 800 - #222222',
+        'three' => 'Blue Yale - #00356b',
+      ], $settings[$section][$theme]['#options'], $theme);
+    }
+    $colorSettings = [
+      ['header', 'header_accent'],
+      ['footer', 'footer_accent'],
+      ['buttons', 'button_theme'],
+      ['navigation', 'book_navigation'],
+    ];
+    foreach ($colorSettings as [$section, $setting]) {
+      foreach ($settings[$section][$setting]['#options'] as $key => $label) {
+        $this->assertMatchesRegularExpression('/^.+ - #[0-9a-f]{6}$/i', $label, "$setting $key");
+        $this->assertStringNotContainsString('Basic White', $label);
+      }
+    }
+  }
+
+  /**
+   * Builds the form through the form builder, so its process callbacks run.
+   *
+   * In a render context, as a real request has, because the dropdown is
+   * rendered while the form is processed.
+   *
+   * @return array
+   *   The processed form.
+   */
+  protected function buildProcessedForm(): array {
+    return $this->container->get('renderer')->executeInRenderContext(
+      new RenderContext(),
+      fn() => $this->container->get('form_builder')->getForm(ThemesSettingsForm::class)
+    );
+  }
+
+  /**
+   * Accent and button lists have two headings; the others have none.
+   *
+   * @covers ::buildForm
+   */
+  public function testAccentAndButtonListsHaveTwoGroups(): void {
+    $form = $this->buildProcessedForm();
+    $render = $this->container->get('renderer');
+    $grouped = [
+      ['header', 'header_accent', 8],
+      ['footer', 'footer_accent', 8],
+      ['buttons', 'button_theme', 7],
+    ];
+    foreach ($grouped as [$section, $setting, $count]) {
+      $html = (string) $render->renderInIsolation($form['global_settings'][$section][$setting]);
+      $this->assertSame(1, substr_count($html, 'From your palette'), $setting);
+      $this->assertSame(1, substr_count($html, 'Same in every palette'), $setting);
+      $this->assertSame($count, substr_count($html, 'role="option"'), $setting);
+    }
+    $ungrouped = [
+      ['navigation', 'book_navigation'],
+      ['header', 'header_theme'],
+      ['palette', 'global_theme'],
+    ];
+    foreach ($ungrouped as [$section, $setting]) {
+      $html = (string) $render->renderInIsolation($form['global_settings'][$section][$setting]);
+      $this->assertStringNotContainsString('palette-dropdown-group-heading', $html, $setting);
+    }
+  }
+
+  /**
+   * Each setting shows the shared dropdown and its help text from the design.
+   *
+   * @covers ::buildForm
+   */
+  public function testEachSettingRendersTheDropdownWithHelpText(): void {
+    $form = $this->buildProcessedForm();
+    $render = $this->container->get('renderer');
+    foreach (Element::children($form['global_settings']) as $section) {
+      foreach (Element::children($form['global_settings'][$section]) as $setting) {
+        $html = (string) $render->renderInIsolation($form['global_settings'][$section][$setting]);
+        $this->assertStringContainsString('palette-selector--dropdown', $html, $setting);
+        $this->assertStringContainsString(ThemesSettingsForm::HELP_TEXT[$setting], $html, $setting);
+      }
+    }
+    // A palette option is a strip of swatches and its name, with no hex code.
+    // Built again: an element that has been rendered once renders empty.
+    $form = $this->buildProcessedForm();
+    $html = (string) $render->renderInIsolation($form['global_settings']['palette']['global_theme']);
+    $this->assertStringContainsString('palette-dropdown-swatch--strip', $html);
+    $this->assertStringNotContainsString('palette-dropdown-hex', $html);
+  }
+
+  /**
+   * The browser gets every palette's color names, to rename options live.
+   *
+   * @covers ::buildForm
+   */
+  public function testBuildFormAttachesPaletteSlotNames(): void {
+    $form = $this->form->buildForm([], new FormState());
+    $slots = $form['#attached']['drupalSettings']['ysThemes']['paletteSlots'];
+    $this->assertNotEmpty($slots);
+    foreach ($slots as $palette) {
+      foreach ($palette as $color) {
+        $this->assertNotSame('', $color['name']);
+        $this->assertMatchesRegularExpression('/^#[0-9a-f]{6}$/', $color['hex']);
+        $this->assertNotSame('Basic White', $color['name']);
       }
     }
   }
