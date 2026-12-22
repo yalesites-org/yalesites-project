@@ -176,6 +176,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $this->headingFixes = 0;
     $this->tableFixes = 0;
     $this->vagueLinks = 0;
+    $this->a11yFixed = [];
     $html = (string) $value;
     // Day round 15: a body in the PHP code format showed its code's output.
     if (str_contains($html, '<?php')) {
@@ -717,6 +718,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($this->vagueLinks) {
       $this->report("Vague link text (vague-links): {$this->vagueLinks} on this page");
     }
+    if ($this->a11yFixed) {
+      $this->report('Accessibility fixes (a11y-converter-fixes): ' . implode(', ', array_map(static fn($k, $n) => "$n $k", array_keys($this->a11yFixed), $this->a11yFixed)));
+    }
     return $bundle === 'page' ? $this->pageSections($content_sections, $is_front, $banner) : $this->bundleSections($bundle, $content_sections, $bundle === 'profile' ? self::profileSidebarBlocks($this->profileButtons($row), $profile_side) : []);
   }
 
@@ -988,7 +992,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           // venue overflowed the 255-character field and stopped the whole
           // site's migration. The full text is in the citation anyway.
           'field_journal_publication_name' => mb_strlen((string) ($e['venue'] ?? '')) <= 250 ? ($e['venue'] ?? NULL) : NULL,
-          'field_citation' => ['value' => '<p>' . $e['html'] . '</p>', 'format' => 'basic_html'],
+          'field_citation' => ['value' => $this->a11yClean('<p>' . $e['html'] . '</p>'), 'format' => 'basic_html'],
           'status' => 1,
           'moderation_state' => 'published',
           'uid' => 1,
@@ -9825,6 +9829,105 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Text HTML without the accessibility errors the converter can fix.
+   *
+   * Nursing a11y check (tonight list, 2026-12-22): headings with no text,
+   * links with no words (only spaces or punctuation, no image) and tables
+   * with no header cells. A table whose rows each start with a short label
+   * (a date, a footnote number) gets those as row headers; other tables are
+   * left for the owner. Reported once per kind.
+   */
+  public function a11yClean(string $html): string {
+    [$out, $fixed] = self::a11yFix($html);
+    foreach ($fixed as $kind => $n) {
+      $this->a11yFixed[$kind] = ($this->a11yFixed[$kind] ?? 0) + $n;
+    }
+    return $out;
+  }
+
+  /**
+   * Counts of a11yFix() changes on the page being built, by kind.
+   */
+  private array $a11yFixed = [];
+
+  /**
+   * See a11yClean(): [html, [kind => count]].
+   */
+  public static function a11yFix(string $html): array {
+    $fixed = [];
+    if ($html === '' || !preg_match('/<(h[1-6]|a|table)\b/i', $html)) {
+      return [$html, $fixed];
+    }
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?><div id="a11y-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    $root = $doc->getElementById('a11y-root') ?? $doc->documentElement;
+    $xp = new \DOMXPath($doc);
+    $blank = static fn(string $t): bool => trim(preg_replace('/[\s\x{00a0}\x{200b}]+/u', '', $t)) === '';
+    foreach (iterator_to_array($xp->query('.//h1|.//h2|.//h3|.//h4|.//h5|.//h6', $root)) as $h) {
+      if ($blank($h->textContent) && !$xp->query('.//img|.//iframe', $h)->length) {
+        $h->parentNode->removeChild($h);
+        $fixed['empty heading'] = ($fixed['empty heading'] ?? 0) + 1;
+      }
+    }
+    foreach (iterator_to_array($xp->query('.//a', $root)) as $a) {
+      if ($xp->query('.//img', $a)->length || trim((string) $a->getAttribute('aria-label')) !== '') {
+        continue;
+      }
+      $words = preg_match('/[\p{L}\p{N}]/u', $a->textContent);
+      if ($blank($a->textContent)) {
+        $a->parentNode->removeChild($a);
+        $fixed['link with no words'] = ($fixed['link with no words'] ?? 0) + 1;
+      }
+      elseif (!$words) {
+        while ($a->firstChild) {
+          $a->parentNode->insertBefore($a->firstChild, $a);
+        }
+        $a->parentNode->removeChild($a);
+        $fixed['link with no words'] = ($fixed['link with no words'] ?? 0) + 1;
+      }
+    }
+    foreach (iterator_to_array($xp->query('.//table', $root)) as $table) {
+      if ($xp->query('.//th', $table)->length) {
+        continue;
+      }
+      $rows = iterator_to_array($xp->query('.//tr', $table));
+      $firsts = [];
+      foreach ($rows as $tr) {
+        $cells = $xp->query('./td', $tr);
+        if ($cells->length < 2) {
+          $firsts = [];
+          break;
+        }
+        $firsts[] = $cells->item(0);
+      }
+      if (count($firsts) < 2 || array_filter($firsts, static fn($td) => mb_strlen(trim(preg_replace('/\s+/u', ' ', $td->textContent))) > 40)) {
+        continue;
+      }
+      foreach ($firsts as $td) {
+        $th = $doc->createElement('th');
+        foreach (['colspan', 'rowspan'] as $attr) {
+          if ($td->hasAttribute($attr)) {
+            $th->setAttribute($attr, $td->getAttribute($attr));
+          }
+        }
+        while ($td->firstChild) {
+          $th->appendChild($td->firstChild);
+        }
+        $td->parentNode->replaceChild($th, $td);
+      }
+      $fixed['table with no header cells'] = ($fixed['table with no header cells'] ?? 0) + 1;
+    }
+    if (!$fixed) {
+      return [$html, $fixed];
+    }
+    $out = '';
+    foreach ($root->childNodes as $child) {
+      $out .= $doc->saveHTML($child);
+    }
+    return [$out, $fixed];
+  }
+
+  /**
    * A heading alone right above cards becomes the Custom Cards title.
    *
    * Nursing tonight-list (Michael, 2026-12-22): the homepage's "Academic
@@ -10804,6 +10907,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $fields['field_style_variation'] = $this->bannerSizeFor((int) ($fields['field_media']['target_id'] ?? 0));
     }
     $fields = $this->fitLinks($fields);
+    foreach ($fields as $fname => $fval) {
+      if (is_array($fval) && isset($fval['value']) && is_string($fval['value']) && ($fval['format'] ?? '') === 'basic_html') {
+        $fields[$fname]['value'] = $this->a11yClean($fval['value']);
+      }
+    }
     $block = $this->entityTypeManager->getStorage('block_content')->create([
       'type' => $type,
       'info' => $info,

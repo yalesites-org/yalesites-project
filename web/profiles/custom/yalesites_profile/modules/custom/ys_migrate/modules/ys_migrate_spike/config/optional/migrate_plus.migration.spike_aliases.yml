@@ -29,7 +29,13 @@ process:
   _new_nid: { plugin: null_coalesce, source: ['@_from_node', '@_from_user'] }
   _nid: { plugin: skip_on_empty, source: '@_new_nid', method: row }
   path: { plugin: concat, source: [constants/node_prefix, '@_nid'] }
-  alias: { plugin: concat, source: [constants/slash, alias] }
+  # Nursing a11y check (2026-12-22): two D7 aliases were whole web addresses
+  # (https://nursing.yale.edu/cynap), which made pages at /https://...;
+  # the site's own path is kept, and an address with no path is skipped.
+  _alias:
+    - { plugin: str_replace, source: alias, regex: true, search: '#^\s*https?://[^/]+/*#i', replace: '' }
+    - { plugin: skip_on_empty, method: row }
+  alias: { plugin: concat, source: [constants/slash, '@_alias'] }
   langcode: constants/langcode
 destination:
   plugin: entity:path_alias

@@ -250,4 +250,24 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertNotSame(HtmlToLayoutBuilder::titleKey('Food Chains in Freshwaters'), HtmlToLayoutBuilder::titleKey('Food chains in freshwater'));
   }
 
+  /**
+   * The converter fixes the a11y errors it can.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::a11yFix
+   */
+  public function testA11yFix(): void {
+    [$out, $fixed] = HtmlToLayoutBuilder::a11yFix('<h2> </h2><h2>Fall 2021</h2><p><a href="/node/463">&nbsp;</a> text <a href="http://x"><span>.</span></a> <a href="/y">Read</a></p><table><tbody><tr><td>Aug 9</td><td>Registration opens</td></tr><tr><td>Aug 16</td><td>Classes begin</td></tr></tbody></table>');
+    $this->assertStringNotContainsString('<h2> </h2>', $out);
+    $this->assertStringContainsString('<h2>Fall 2021</h2>', $out);
+    $this->assertStringNotContainsString('/node/463', $out);
+    $this->assertStringNotContainsString('http://x', $out);
+    $this->assertStringContainsString('<span>.</span>', $out);
+    $this->assertStringContainsString('<a href="/y">Read</a>', $out);
+    $this->assertStringContainsString('<th>Aug 9</th>', $out);
+    $this->assertSame(['empty heading' => 1, 'link with no words' => 2, 'table with no header cells' => 1], $fixed);
+    // A table with long first cells is left for the owner.
+    [, $none] = HtmlToLayoutBuilder::a11yFix('<table><tr><td>' . str_repeat('word ', 20) . '</td><td>x</td></tr><tr><td>y</td><td>z</td></tr></table>');
+    $this->assertSame([], $none);
+  }
+
 }
