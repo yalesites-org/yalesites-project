@@ -2117,7 +2117,7 @@ if ($phase === 'post') {
     $htemp = $side_storage->create(['menu_name' => 'main', 'title' => trim(html_entity_decode((string) $hl->link_title)) ?: $hpath, 'link' => ['uri' => "internal:/$hpath"], 'enabled' => FALSE, 'weight' => 950 + count($header_temp), 'expanded' => FALSE]);
     $htemp->save();
     $header_temp[$hpath] = (int) $htemp->id();
-    $out['notes'][] = "Hidden D7 menu link \"{$hl->link_title}\" opened the D7 Views page /$hpath: its list page is built, left out of the menu (call-hidden-list-pages).";
+    $out['notes'][] = "Hidden D7 menu link \"{$hl->link_title}\" opened the D7 Views page /$hpath: it gets a list page like a menu link would (see the Menu link note for /$hpath), left out of the menu (call-hidden-list-pages).";
   }
   foreach (\Drupal::entityTypeManager()->getStorage('menu_link_content')->loadByProperties(['menu_name' => 'main']) as $link) {
     $uri = (string) $link->get('link')->uri;
@@ -3453,6 +3453,11 @@ if ($phase === 'post') {
       }
     }
     foreach ($clinks as $lpath => $link) {
+      // A hidden D7 link (call-hidden-list-pages) was only a temporary link,
+      // already deleted once its list page was made.
+      if (!$side_storage->load($link->id())) {
+        continue;
+      }
       $link->set('link', ['uri' => 'entity:node/' . $croot->id()] + ($link->get('link')->first()?->getValue() ?? []));
       $link->save();
       $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 list /$lpath: it now opens the \"{$croot->label()}\" collection page (catalog records ruling).";
