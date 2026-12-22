@@ -4631,6 +4631,29 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             }
           }
         }
+        // Loop board call-highlights-list (Michael, 2026-12-22, "Pages View
+        // in List mode with photos, both places"): a list of one D7 type
+        // whose items came over as their own pages (Meg Urry's homepage
+        // Research & Science Highlights) is a Pages View of a tag named for
+        // the type, not loose images. The post phase tags each page.
+        $one = D7Context::viewDisplayTypes((string) $b->delta);
+        $listed_types = (array) \Drupal::state()->get('ys_migrate_spike.listed_types', []);
+        if (count($one) === 1 && ($listed_types[$one[0]] ?? '') === 'page' && (D7Context::viewMergedOptions((string) $b->delta)['style_plugin'] ?? '') !== 'views_accordion') {
+          $type_name = trim((string) D7Context::db()->query('SELECT name FROM {node_type} WHERE type = :t', [':t' => $one[0]])->fetchField());
+          $tag = $type_name !== '' ? $this->term('tags', mb_substr($type_name, 0, 255)) : 0;
+          if ($tag) {
+            $pending = (array) \Drupal::state()->get('ys_migrate_spike.term_lists', []);
+            $pending["tags:$tag"] = ['type' => $one[0], 'nids' => array_map('intval', D7Context::db()->query('SELECT nid FROM {node} WHERE type = :t AND status = 1', [':t' => $one[0]])->fetchCol()), 'field' => 'field_tags', 'tid' => $tag];
+            \Drupal::state()->set('ys_migrate_spike.term_lists', $pending);
+            $title = trim((string) $b->title);
+            $title = $title === '<none>' ? '' : $title;
+            $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][] = [$b->pos ?? PHP_INT_MAX,
+              '<p>[[spike:pages:tag.' . $tag . ':list_item|' . htmlspecialchars(str_replace('|', '', $title), ENT_NOQUOTES) . ']]</p>',
+            ];
+            $this->report(sprintf('D7 list of "%s" pages came over as a Pages View of the tag "%s", List with photos (call-highlights-list)', $one[0], $type_name));
+            continue;
+          }
+        }
         // Parity scan (2026-11-03, WGSS /academics): a views accordion of a
         // custom type is an Accordion under the block's heading.
         $acc = D7Context::liveBlockAccordion(D7Context::liveHtml($nid), $css);

@@ -2584,6 +2584,39 @@ if ($phase === 'post') {
           $gallery_shape = $gshape === 'grid' ? 'cards' : 'a list';
         }
       }
+      elseif ($mode === 'page') {
+        // Loop board call-highlights-list (Michael, 2026-12-22, "Pages View
+        // in List mode with photos, both places"): a menu-linked list of one
+        // type whose items are their own pages is a Pages View of a tag named
+        // for the type (Meg Urry's Research & Science Highlights), so it
+        // updates when an editor adds one. It replaces the Nov 2 Custom Cards.
+        $type_name = trim((string) $d7->query('SELECT name FROM {node_type} WHERE type = :t', [':t' => $ltypes[0]])->fetchField()) ?: $page_title;
+        $terms = $etm->getStorage('taxonomy_term');
+        $found = $terms->loadByProperties(['vid' => 'tags', 'name' => mb_substr($type_name, 0, 255)]);
+        $tag = $found ? reset($found) : $terms->create(['vid' => 'tags', 'name' => mb_substr($type_name, 0, 255)]);
+        $tag->isNew() && $tag->save();
+        foreach ($items as $it) {
+          $item_page = ($pid = $lookup('migrate_map_spike_pages', $it->nid)) ? $nodes->load($pid) : NULL;
+          if (!$item_page || !$item_page->hasField('field_tags')) {
+            continue;
+          }
+          if (!in_array((int) $tag->id(), array_map('intval', array_column($item_page->get('field_tags')->getValue(), 'target_id')), TRUE)) {
+            $item_page->get('field_tags')->appendItem(['target_id' => (int) $tag->id()]);
+            $item_page->save();
+          }
+          $count++;
+        }
+        if ($count) {
+          $live = (array) ($probe['viewsLayout']["{$row->name}-{$row->id}"] ?? []);
+          $pp = json_decode(HtmlToLayoutBuilder::viewParams('pages', (string) $tag->id(), ($live['layout'] ?? '') === 'grid' ? 'card' : 'list_item'), TRUE) ?: [];
+          if (!isset($live['image']) || !empty($live['image'])) {
+            $pp['field_options'] = ['show_thumbnail' => 'show_thumbnail'] + (array) ($pp['field_options'] ?? []);
+          }
+          $block = $etm->getStorage('block_content')->create(['type' => 'view', 'info' => $page_title, 'reusable' => FALSE, 'field_view_params' => ['params' => json_encode($pp)]]);
+          $plugin = 'inline_block:view';
+          $page_view_tag = $tag->label();
+        }
+      }
       elseif (!in_array($mode, ['accordion', 'post', 'media_view', 'photos'], TRUE)) {
         $cards = [];
         $with_text = 0;
@@ -2690,7 +2723,8 @@ if ($phase === 'post') {
       }
       $view_pages++;
       $out['notes'][] = sprintf('Menu link "%s" pointed at the D7 Views page /%s (%s): a YaleSites page there now holds %s (menu-linked-views-pages ruling).', $link->label(), $path, $row->name,
-        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => $plugin === 'inline_block:text' ? "a list of links to its $count post(s), in D7's order" : "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'media_view' => sprintf('a Pages View of the "%s" page Category (%d page(s)), media ruling', $media_label ?? '', $count), 'photos' => "a Gallery of $count photo(s), and $moved old item URL(s) redirect to it (media ruling)", 'gallery' => sprintf('a Pages View of the "Gallery" page Category as %s (%d gallery page(s), A to Z; each one\'s first photo is its teaser image), call-galleries', $gallery_shape ?? 'a list', $count), 'page' => "Custom Cards of $count page(s)" . (!empty($with_text) ? ", $with_text with the text D7 showed under the title (a long text is trimmed to its first paragraph; the full text is on each page)" : '')][$mode]);
+        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => $plugin === 'inline_block:text' ? "a list of links to its $count post(s), in D7's order" : "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'media_view' => sprintf('a Pages View of the "%s" page Category (%d page(s)), media ruling', $media_label ?? '', $count), 'photos' => "a Gallery of $count photo(s), and $moved old item URL(s) redirect to it (media ruling)", 'gallery' => sprintf('a Pages View of the "Gallery" page Category as %s (%d gallery page(s), A to Z; each one\'s first photo is its teaser image), call-galleries', $gallery_shape ?? 'a list', $count), 'page' => isset($page_view_tag) ? sprintf('a Pages View of the tag "%s" (%d page(s)), call-highlights-list', $page_view_tag, $count) : "Custom Cards of $count page(s)" . (!empty($with_text) ? ", $with_text with the text D7 showed under the title (a long text is trimmed to its first paragraph; the full text is on each page)" : '')][$mode] ?? "Custom Cards of $count page(s)");
+      unset($page_view_tag);
       if ($banner || $intro !== '') {
         $out['notes'][] = sprintf('/%s: what D7 showed above the list came too: %s (card-landing-banner-intro).', $path, implode(' and ', array_filter([$banner ? 'its header image as the Image Banner' : '', $intro !== '' ? 'the view\'s header text as a Text block above the list' : ''])));
       }
