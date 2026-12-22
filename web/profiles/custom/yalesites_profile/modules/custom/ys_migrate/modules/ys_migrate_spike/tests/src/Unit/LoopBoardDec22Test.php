@@ -103,4 +103,18 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['link' => '/x'] + $hand));
   }
 
+  /**
+   * The code-defined people view takes its page displays' measured look.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context::pageLayoutFallback
+   */
+  public function testCodeViewPageTakesMeasuredLook(): void {
+    $look = ['layout' => 'stack', 'image' => FALSE, 'headshot' => TRUE];
+    $layouts = ['people-page_1' => $look + ['rows' => 4], 'people-page_5' => $look + ['rows' => 2], 'calendar-page_1' => ['layout' => 'grid']];
+    $this->assertSame($look, D7Context::pageLayoutFallback($layouts, 'people', 'page'));
+    $this->assertSame([], D7Context::pageLayoutFallback($layouts, 'people', 'block_1'));
+    $layouts['people-page_5']['layout'] = 'grid';
+    $this->assertSame([], D7Context::pageLayoutFallback($layouts, 'people', 'page'));
+  }
+
 }

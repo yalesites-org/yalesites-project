@@ -2586,8 +2586,29 @@ final class D7Context {
     $default = isset($rows['default']) ? (@unserialize((string) $rows['default'], ['allowed_classes' => FALSE]) ?: []) : [];
     $own = $display !== 'default' && isset($rows[$display]) ? (@unserialize((string) $rows[$display], ['allowed_classes' => FALSE]) ?: []) : [];
     $layouts = (array) \Drupal::state()->get('ys_migrate_spike.views_layout', []);
-    $live = (array) ($layouts[$view_delta] ?? []);
+    $live = (array) ($layouts[$view_delta] ?? self::pageLayoutFallback($layouts, $view, $display));
     return self::shapeFromOptions($own + $default, $live);
+  }
+
+  /**
+   * The live layout of a view's page displays, when they all agree.
+   *
+   * Loop board call-small-headshots (genderandsexuality): the Yale people
+   * view is defined in code, so its list page is read as "people-page", while
+   * the live page measured "people-page_1" and "people-page_5". When every
+   * measured page display of the view looks the same, that look counts.
+   */
+  public static function pageLayoutFallback(array $layouts, string $view, string $display): array {
+    if ($display !== 'page') {
+      return [];
+    }
+    $found = [];
+    foreach ($layouts as $key => $live) {
+      if (preg_match('/^' . preg_quote($view, '/') . '-page(_\d+)?$/', (string) $key)) {
+        $found[] = array_intersect_key((array) $live, ['layout' => 1, 'image' => 1, 'headshot' => 1]);
+      }
+    }
+    return $found && count(array_unique(array_map('serialize', $found))) === 1 ? $found[0] : [];
   }
 
   /**
