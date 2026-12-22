@@ -6459,6 +6459,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // possible headings become headings (fakeHeadings()); dates, greetings,
     // lead-ins and name lists still stay bold.
     self::emphasisLines($doc, $root);
+    self::joinSplitBoldLines($root);
     self::fakeHeadings($doc, $root);
     self::anchorTargets($doc, $root);
     self::definitionLists($doc, $root);
@@ -9241,6 +9242,43 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $own = $h === $host;
     }
     return $own ? $base . '#' . self::safeAnchorId(substr($href, $hash + 1)) : $href;
+  }
+
+  /**
+   * A bold heading D7 split over two lines becomes one line.
+   *
+   * Loop board call-split-heading-lines (Michael, 2026-12-22, yes): caas
+   * shows "The Connecticut Academy" / "of Arts and Sciences" in bold on two
+   * lines. Exactly two bold-only lines join when the second starts lowercase
+   * or the first ends on a joining word (of, and, the). Three or more bold
+   * lines stay a list of names.
+   */
+  private static function joinSplitBoldLines(\DOMElement $root): void {
+    $xpath = new \DOMXPath($root->ownerDocument);
+    $bold = static fn($n): bool => $n instanceof \DOMElement && strtolower($n->tagName) === 'p' && self::isBoldOnly($n) && mb_strlen(self::trimSpace($n->textContent)) <= 80;
+    foreach (iterator_to_array($xpath->query('.//p', $root)) as $p) {
+      if (!$p->parentNode || !$bold($p) || $bold(self::elementSibling($p, -1)) || !$bold($next = self::elementSibling($p, 1)) || $bold(self::elementSibling($next, 1))) {
+        continue;
+      }
+      $a = self::trimSpace(str_replace("\u{a0}", ' ', $p->textContent));
+      $b = self::trimSpace(str_replace("\u{a0}", ' ', $next->textContent));
+      if (!preg_match('/^\p{Ll}/u', $b) && !preg_match('/\b(of|and|the|for|in|to|at|on|with|a|an|&)$/iu', $a)) {
+        continue;
+      }
+      // Regressions: phone and fax lines (Nursing), a lettered item under a
+      // label (yalesite585) and a byline (yalesite389) are separate lines.
+      if (preg_match('/[\d:]/u', $a . $b) || preg_match('/^(\(?[a-z]{1,4}[.)]\s|by\s)/iu', $b)) {
+        continue;
+      }
+      // Bold-only lines hold no links or images, so the joined text is all
+      // that needs keeping.
+      while ($p->firstChild) {
+        $p->removeChild($p->firstChild);
+      }
+      $p->appendChild($p->ownerDocument->createElement('strong'))->appendChild($p->ownerDocument->createTextNode("$a $b"));
+      $next->parentNode->removeChild($next);
+      self::$splitNotes[] = "A bold line D7 split over two lines was joined: '$a $b'";
+    }
   }
 
   /**
