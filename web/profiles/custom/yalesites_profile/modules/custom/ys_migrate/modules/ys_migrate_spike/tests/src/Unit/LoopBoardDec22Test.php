@@ -89,4 +89,18 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertSame('condensed', $posts['view_mode']);
   }
 
+  /**
+   * Call-small-image-beside-sidebar: walpole's pointing hand.
+   *
+   * @covers ::decorativeBesideSidebar
+   */
+  public function testSmallDecorativeImageBesideSidebar(): void {
+    $hand = ['type' => 'wrapped', 'small' => TRUE, 'alt' => '', 'src' => '/files/hand.png', 'html' => '<p>Fellowships</p>'];
+    $this->assertTrue(HtmlToLayoutBuilder::decorativeBesideSidebar($hand));
+    $this->assertTrue(HtmlToLayoutBuilder::decorativeBesideSidebar(['type' => 'image'] + $hand));
+    $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['alt' => 'A hand'] + $hand));
+    $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['small' => FALSE] + $hand));
+    $this->assertFalse(HtmlToLayoutBuilder::decorativeBesideSidebar(['link' => '/x'] + $hand));
+  }
+
 }

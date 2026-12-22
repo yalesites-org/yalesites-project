@@ -547,6 +547,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $spot_lead = (string) $part['html'];
         continue;
       }
+      // Loop board call-small-image-beside-sidebar (Michael, 2026-12-22,
+      // drop-decorative): a small image with no alt text in the sidebar's
+      // section (walpole's 100px pointing hand) can only be a full-width
+      // Image there. It's left out and logged; its text stays.
+      if ($first && self::decorativeBesideSidebar($part)) {
+        $this->report('Small decorative image (no alt text) in a sidebar section left out: ' . basename((string) parse_url((string) ($part['src'] ?? ''), PHP_URL_PATH)));
+        if ($part['type'] === 'wrapped' && trim(strip_tags((string) ($part['html'] ?? ''))) !== '') {
+          array_push($current, ...$this->blocksFor(['type' => 'text', 'html' => $part['html']], $first));
+        }
+        continue;
+      }
       if ($first && $spot_moves($part)) {
         if ($spot_lead !== '') {
           // A spotlight names it as its heading; a wrapped photo (and a
@@ -9329,6 +9340,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $next->parentNode->removeChild($next);
       self::$splitNotes[] = "A bold line D7 split over two lines was joined: '$a $b'";
     }
+  }
+
+  /**
+   * Whether a part is a small decorative image (no alt text, unlinked).
+   *
+   * Loop board call-small-image-beside-sidebar (Michael, 2026-12-22).
+   */
+  public static function decorativeBesideSidebar(array $part): bool {
+    return in_array($part['type'] ?? '', ['image', 'wrapped'], TRUE) && !empty($part['small'])
+      && trim((string) ($part['alt'] ?? '')) === '' && empty($part['link']) && empty($part['caption']);
   }
 
   /**
