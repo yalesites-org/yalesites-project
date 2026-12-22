@@ -460,6 +460,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $below_sidebar = [];
     $pre_sidebar = [];
     $wrapped_in_order = 0;
+    $pre_text = '';
     $theme = NULL;
     $close = static function () use (&$current, &$content_sections, $sidebar, $sidebar_layout, $sidebar_settings, &$theme): void {
       $has_content = array_filter($content_sections, static fn($cs) => empty($cs['header']));
@@ -593,8 +594,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         // Welcome), else the sidebar section ends there and the page goes
         // on in one-column sections.
         $wpart = $part['type'] === 'portrait_spotlight' && isset($part['fallback']) ? (array) $part['fallback'] : $part;
-        if (!$current) {
-          array_push($pre_sidebar, ...$this->blocksFor($wpart, FALSE));
+        // A short run above it (archsci People: a name and an email) goes
+        // with it, so the sidebar doesn't stand beside two lines and a gap.
+        if (!$current || mb_strlen(self::trimSpace(html_entity_decode($pre_text, ENT_QUOTES | ENT_HTML5))) < 400) {
+          array_push($pre_sidebar, ...$current, ...$this->blocksFor($wpart, FALSE));
+          $current = [];
+          $pre_text = '';
         }
         else {
           $close();
@@ -602,6 +607,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         $wrapped_in_order++;
         continue;
+      }
+      if ($first) {
+        $pre_text .= ' ' . strip_tags((string) ($part['html'] ?? ''));
       }
       array_push($current, ...$this->blocksFor($part, $first));
     }
