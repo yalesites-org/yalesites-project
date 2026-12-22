@@ -2143,6 +2143,21 @@ final class D7Context {
   }
 
   /**
+   * A node's place (1, 2, ...) among the D7 main menu's top-level pages.
+   *
+   * Loop board call-inner-page-banners (Michael, 2026-12-22, top-level
+   * section pages): NULL when the node isn't a visible top-level main menu
+   * link.
+   */
+  public static function topMenuIndex(int $nid): ?int {
+    $db = self::db();
+    $menu = (string) (self::variable('menu_main_links_source') ?: 'main-menu');
+    $paths = $db->query("SELECT link_path FROM {menu_links} WHERE menu_name = :m AND plid = 0 AND hidden = 0 AND link_path LIKE 'node/%' ORDER BY weight, link_title, mlid", [':m' => $menu])->fetchCol();
+    $at = array_search("node/$nid", $paths, TRUE);
+    return $at === FALSE ? NULL : $at + 1;
+  }
+
+  /**
    * The published slides of the first slideshow the D7 front page shows.
    *
    * In the D7 view's order (rotating_header_image: newest first, the others

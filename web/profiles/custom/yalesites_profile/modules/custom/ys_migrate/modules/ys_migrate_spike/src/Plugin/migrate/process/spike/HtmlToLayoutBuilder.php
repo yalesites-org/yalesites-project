@@ -317,6 +317,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $html .= self::contactLine($row->getSourceProperty('field_contact_name')[0] ?? [], (string) ($row->getSourceProperty('field_email')[0]['email'] ?? ''), (string) ($row->getSourceProperty('field_phone')[0]['value'] ?? ''));
     }
     $banner = $is_front && $bundle === 'page' ? $this->homepageBanner((int) $nid, $type) : NULL;
+    if (!$is_front && $bundle === 'page' && $nid !== '') {
+      $banner = $this->sectionBanner((int) $nid, $type);
+    }
     $header_reusable = [];
     if ($nid !== '' && $bundle === 'page') {
       foreach (D7Context::headerImageBlocks((int) $nid, $type, $is_front) as $hb) {
@@ -5437,6 +5440,38 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $fields['field_text'] = ['value' => $text, 'format' => 'basic_html'];
     }
     return $this->block('image_banner', 'Image Banner', $fields);
+  }
+
+  /**
+   * A top-level section page's banner, from the D7 rotating header.
+   *
+   * Loop board call-inner-page-banners (Michael, 2026-12-22, "top-level
+   * section pages"): D7's rotating header (Psychology's 75 images) drew a
+   * photo across every page. Each main menu landing page gets one Image
+   * Banner, a different image from the rotation each (its menu place picks
+   * it; the homepage keeps the first). Other inner pages get none.
+   */
+  private function sectionBanner(int $nid, string $type): ?BlockContentInterface {
+    try {
+      $k = D7Context::topMenuIndex($nid);
+      $slides = $k !== NULL ? D7Context::homepageSlides($nid, $type) : [];
+    }
+    catch (\Exception) {
+      return NULL;
+    }
+    $slides = array_values(array_filter($slides, static fn($s) => ($s['kind'] ?? '') === 'rotating_header_image'));
+    if (!$slides) {
+      return NULL;
+    }
+    $slide = $slides[$k % count($slides)];
+    $media_id = \Drupal::database()->schema()->tableExists('migrate_map_spike_media')
+      ? \Drupal::database()->query('SELECT destid1 FROM {migrate_map_spike_media} WHERE sourceid1 = :f', [':f' => $slide['fid']])->fetchField() : NULL;
+    if (!$media_id) {
+      return NULL;
+    }
+    $this->bannerFocus((int) $media_id);
+    $this->report(sprintf('Top-level section page banner: one image from the D7 rotating header (%s; image %d of %d), call-inner-page-banners', basename((string) ($slide['uri'] ?? '')), $k % count($slides) + 1, count($slides)));
+    return $this->block('image_banner', 'Image Banner', ['field_media' => ['target_id' => $media_id]]);
   }
 
   /**
