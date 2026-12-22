@@ -2584,7 +2584,10 @@ if ($phase === 'post') {
           $gallery_shape = $gshape === 'grid' ? 'cards' : 'a list';
         }
       }
-      elseif ($mode === 'page') {
+      elseif ($mode === 'page' && in_array($ltypes[0], array_column((array) \Drupal::state()->get('ys_migrate_spike.term_lists', []), 'type'), TRUE)) {
+        // Only when the homepage list of the same type already became a
+        // Pages View ("both places"). A menu page alone (Nursing's Past
+        // Issues) keeps the Nov 2 Custom Cards ruling until Michael rules.
         // Loop board call-highlights-list (Michael, 2026-12-22, "Pages View
         // in List mode with photos, both places"): a menu-linked list of one
         // type whose items are their own pages is a Pages View of a tag named
