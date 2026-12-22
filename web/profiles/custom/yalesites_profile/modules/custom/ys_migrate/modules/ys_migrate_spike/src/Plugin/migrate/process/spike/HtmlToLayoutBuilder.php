@@ -9137,15 +9137,6 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         if ($run >= 3) {
           continue;
         }
-        // Loop round 4 (caas sidebar address): a bold line split over two
-        // lines ("The Connecticut Academy" / "of Arts and Sciences") is one
-        // name in bold, not two headings: the second half starts lowercase.
-        $prev = self::elementSibling($el, -1);
-        $nxt = self::elementSibling($el, 1);
-        if (($nxt && strtolower($nxt->tagName) === 'p' && ($h = self::fakeHeadingLine($nxt, TRUE, TRUE)) && $h['kind'] === 'bold' && self::startsLowercase($nxt->textContent))
-          || ($prev && strtolower($prev->tagName) === 'p' && ($h = self::fakeHeadingLine($prev, TRUE, TRUE)) && $h['kind'] === 'bold' && self::startsLowercase($el->textContent))) {
-          continue;
-        }
       }
       // Content has to follow: in the same paragraph, or the next element.
       $next = self::elementSibling($el, 1);
@@ -9237,13 +9228,6 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
   public static function headerViewsPathCandidate(string $path): bool {
     return $path !== '' && $path !== '<front>' && !preg_match('#^(node/\d+|https?:|mailto:|tel:|sites/|user)#i', $path) && (bool) preg_match('#^[a-z0-9_\-/]+$#i', $path);
-  }
-
-  /**
-   * Whether text starts with a lowercase letter (a line that continues).
-   */
-  public static function startsLowercase(string $text): bool {
-    return (bool) preg_match('/^\p{Ll}/u', trim(html_entity_decode($text), " \t\n\r\0\x0B\u{00A0}"));
   }
 
   /**
