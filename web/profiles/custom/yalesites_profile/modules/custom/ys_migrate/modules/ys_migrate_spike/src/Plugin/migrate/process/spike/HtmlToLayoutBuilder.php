@@ -549,7 +549,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       if ($first && $spot_moves($part)) {
         if ($spot_lead !== '') {
-          $part['html'] = $spot_lead . ($part['html'] ?? '');
+          // A spotlight names it as its heading; a wrapped photo (and a
+          // spotlight's fallback) takes it as the lead above its text.
+          if ($part['type'] === 'portrait_spotlight' && trim((string) ($part['heading'] ?? '')) === '') {
+            $part['heading'] = self::trimSpace(html_entity_decode(strip_tags($spot_lead), ENT_QUOTES | ENT_HTML5));
+          }
+          elseif ($part['type'] !== 'portrait_spotlight') {
+            $part['html'] = $spot_lead . ($part['html'] ?? '');
+            $part['lead'] = $spot_lead;
+          }
+          if (isset($part['fallback']['type']) && $part['fallback']['type'] === 'wrapped' && empty($part['fallback']['lead'])) {
+            $part['fallback']['html'] = $spot_lead . ($part['fallback']['html'] ?? '');
+            $part['fallback']['lead'] = $spot_lead;
+          }
           $spot_lead = '';
         }
         $below_sidebar[] = $part;
