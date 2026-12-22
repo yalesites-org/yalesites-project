@@ -479,7 +479,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     $parts = $flat;
     $in_band = FALSE;
-    foreach ($parts as $part) {
+    $spot_moves = static fn(array $p): bool => (in_array($p['type'], ['wrapped', 'portrait_spotlight'], TRUE) || ($p['type'] === 'image' && !empty($p['small']) && empty($p['link'])))
+      && !(trim((string) ($p['alt'] ?? '')) === '' && !empty($p['small']));
+    $spot_lead = '';
+    foreach ($parts as $pi => $part) {
       if ($part['type'] === '_band_end') {
         if ($current) {
           $close();
@@ -538,8 +541,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // their text follow in a one-column section of spotlights below it.
       // Small photos with no alt text stay (call-small-image-beside-sidebar);
       // wider ones move (MB&B Undergraduate, the call's own example).
-      if ($first && (in_array($part['type'], ['wrapped', 'portrait_spotlight'], TRUE) || ($part['type'] === 'image' && !empty($part['small']) && empty($part['link'])))
-        && !(trim((string) ($part['alt'] ?? '')) === '' && !empty($part['small']))) {
+      // A heading right above a photo that moves goes with it (MB&B
+      // Undergraduate: "Combined B.S. & M.S." was left behind on its own).
+      if ($first && $part['type'] === 'text' && preg_match('#^\s*<h([2-6])\b[^>]*>.*?</h\1>\s*$#s', (string) $part['html']) && isset($parts[$pi + 1]) && $spot_moves($parts[$pi + 1])) {
+        $spot_lead = (string) $part['html'];
+        continue;
+      }
+      if ($first && $spot_moves($part)) {
+        if ($spot_lead !== '') {
+          $part['html'] = $spot_lead . ($part['html'] ?? '');
+          $spot_lead = '';
+        }
         $below_sidebar[] = $part;
         continue;
       }
