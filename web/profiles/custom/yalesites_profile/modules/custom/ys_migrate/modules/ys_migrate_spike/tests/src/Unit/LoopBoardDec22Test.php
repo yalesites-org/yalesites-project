@@ -190,4 +190,18 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertNull(HtmlToLayoutBuilder::nearestSectionTheme('rgb(255, 255, 255)', $palette, TRUE));
   }
 
+  /**
+   * Three homepage boxes: two columns, unless a box holds a list.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::homepageColumns
+   */
+  public function testHomepageColumnsSkipLists(): void {
+    $b = (new \ReflectionClass(HtmlToLayoutBuilder::class))->newInstanceWithoutConstructor();
+    $regions = [1 => 'postscript_first', 2 => 'postscript_second', 3 => 'postscript_third'];
+    $keyed = [[1, 0, '<p>Events</p>'], [2, 0, '<p>Contact</p>'], [3, 0, '<p>Apply</p>']];
+    $this->assertStringContainsString('<div class="row"><div><p>Events</p></div><div><p>Contact</p></div></div><p>Apply</p>', $b->homepageColumns($keyed, $regions));
+    $keyed[1][2] = '<h2>News</h2><p>[[spike:news:all:list_item|News]]</p><p><a href="/news">More news</a></p>';
+    $this->assertStringNotContainsString('class="row"', $b->homepageColumns($keyed, $regions));
+  }
+
 }

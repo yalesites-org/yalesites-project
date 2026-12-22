@@ -7887,6 +7887,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (in_array('', array_map(static fn($c) => trim(strip_tags($c, '<img><iframe><script>')), $cols), TRUE)) {
       return implode('', array_column($keyed, 2));
     }
+    // A list (View) can't sit inside a text column; Psychology's News box
+    // split into a lone More news button beside Events with the list below.
+    // Keep the boxes stacked when either of the first two holds a list.
+    if (str_contains($cols['postscript_first'] . $cols['postscript_second'], '[[spike:')) {
+      $this->report('Homepage: D7\'s three side-by-side boxes stay stacked, because one of the first two is a list that can\'t sit in a text column (call-homepage-three-columns)');
+      return implode('', array_column($keyed, 2));
+    }
     $this->report('Homepage: D7\'s three side-by-side boxes became two columns (the first two), then the third below (call-homepage-three-columns)');
     return $before . '<div class="row"><div>' . $cols['postscript_first'] . '</div><div>' . $cols['postscript_second'] . '</div></div>' . $cols['postscript_third'] . $after;
   }
