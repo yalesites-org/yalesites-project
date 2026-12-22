@@ -621,7 +621,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // Section rules board (Michael, 2026-12-03, allowed): every block in a
     // region that allows it (DAVE TO REVIEW, see allowedBundles()).
     if ($bundle === 'page') {
-      $content_sections = self::enforceAllowed($content_sections, [self::class, 'allowedBundles'], static fn($b) => $b->bundle(), fn($m) => $this->report($m));
+      $content_sections = self::enforceAllowed($content_sections, [self::class, 'allowedBundles'], [self::class, 'placedBundle'], fn($m) => $this->report($m));
       // Section rules board (Michael, 2026-12-03, colors): two colored
       // sections a page at most, never two in a row in the same color.
       $limited = self::limitSectionColors(array_map(static fn($cs) => $cs['settings']['theme'] ?? NULL, $content_sections));
@@ -7698,6 +7698,25 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return $by_region ? self::allowedFromRestrictions($by_region, $layout, $region) : NULL;
+  }
+
+  /**
+   * The bundle a block will have once the page is finished.
+   *
+   * Loop board built-collection-lists (Michael, 2026-12-22, change: "move
+   * view into this section"): a View block becomes its per-type list block
+   * last (site_settings.php), and the 70/30 main column allows those (YRIHS's
+   * Pages lists), so it is judged as that block, not as a View.
+   */
+  public static function placedBundle(object $block): string {
+    $bundle = (string) $block->bundle();
+    if (!in_array($bundle, ['view', 'resource_view'], TRUE)) {
+      return $bundle;
+    }
+    $field = $bundle === 'resource_view' ? 'field_view_resource_params' : 'field_view_params';
+    $raw = $block->hasField($field) && !$block->get($field)->isEmpty() ? (string) ($block->get($field)->first()->getValue()['params'] ?? '') : '';
+    $params = json_decode($raw, TRUE);
+    return (is_array($params) ? self::listBlockType($params, $bundle === 'resource_view') : NULL) ?? $bundle;
   }
 
   /**
