@@ -4728,7 +4728,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $this->report("Block beside the body not carried over ({$b->module}): " . (trim((string) $b->title) ?: $b->delta));
     }
-    $render = function (array $rows, array $extra, bool $above = FALSE) use ($bundle, $is_front): string {
+    // Loop board call-homepage-three-columns (Michael, 2026-12-22,
+    // two-then-one): which D7 region each placed block sat in, by its place
+    // on the live page.
+    $region_at = [];
+    foreach (array_merge($around['above'] ?? [], $around['below'] ?? [], $around['other'] ?? []) as $rb) {
+      if (isset($rb->pos) && $rb->pos !== PHP_INT_MAX) {
+        $region_at[(int) $rb->pos] = (string) $rb->region;
+      }
+    }
+    $render = function (array $rows, array $extra, bool $above = FALSE) use ($bundle, $is_front, $region_at): string {
       $out = [];
       foreach ($rows as $b) {
         $custom = D7Context::customBlock((string) $b->delta);
@@ -4782,6 +4791,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         return [$c[0], $i++, $c[1]];
       }, $out);
       usort($keyed, static fn ($a, $b) => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
+      if (!$above && $is_front && $bundle === 'page') {
+        return $this->homepageColumns($keyed, $region_at);
+      }
       return implode('', array_column($keyed, 2));
     };
     return $render($around['above'], $markers['above'], TRUE) . $html . $render($around['below'], $markers['below']);
@@ -7698,6 +7710,45 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return $by_region ? self::allowedFromRestrictions($by_region, $layout, $region) : NULL;
+  }
+
+  /**
+   * Homepage blocks below the body, with D7's three columns kept as columns.
+   *
+   * Loop board call-homepage-three-columns (Michael, 2026-12-22, "two
+   * columns, then one"): the yalenew theme draws postscript_first, second
+   * and third side by side (Psychology's Upcoming Events, News and Contact
+   * Information). When all three hold blocks, the first two become a 50/50
+   * section and the third follows below, so nothing reads as missing.
+   *
+   * @param array $keyed
+   *   [position, order, html] rows, sorted.
+   * @param array $region_at
+   *   D7 region by live page position.
+   */
+  public function homepageColumns(array $keyed, array $region_at): string {
+    $cols = ['postscript_first' => '', 'postscript_second' => '', 'postscript_third' => ''];
+    $before = '';
+    $after = '';
+    $seen = FALSE;
+    foreach ($keyed as [$pos, , $html]) {
+      $region = $region_at[(int) $pos] ?? '';
+      if (isset($cols[$region])) {
+        $cols[$region] .= $html;
+        $seen = TRUE;
+      }
+      elseif ($seen) {
+        $after .= $html;
+      }
+      else {
+        $before .= $html;
+      }
+    }
+    if (in_array('', array_map(static fn($c) => trim(strip_tags($c, '<img><iframe><script>')), $cols), TRUE)) {
+      return implode('', array_column($keyed, 2));
+    }
+    $this->report('Homepage: D7\'s three side-by-side boxes became two columns (the first two), then the third below (call-homepage-three-columns)');
+    return $before . '<div class="row"><div>' . $cols['postscript_first'] . '</div><div>' . $cols['postscript_second'] . '</div></div>' . $cols['postscript_third'] . $after;
   }
 
   /**
