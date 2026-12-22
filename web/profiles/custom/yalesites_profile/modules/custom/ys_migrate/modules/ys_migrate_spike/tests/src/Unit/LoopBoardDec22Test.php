@@ -238,4 +238,15 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertArrayNotHasKey('heading', $parts[2]);
   }
 
+  /**
+   * Duplicate titles match with case and punctuation ignored.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::titleKey
+   */
+  public function testTitleKeyIgnoresCaseAndPunctuation(): void {
+    $this->assertSame(HtmlToLayoutBuilder::titleKey('BIOLOGICAL-CONTROL OF EUTROPHICATION IN LAKES'), HtmlToLayoutBuilder::titleKey('Biological control of eutrophication in lakes'));
+    $this->assertSame(HtmlToLayoutBuilder::titleKey('Studying invasion: have we missed the boat?'), HtmlToLayoutBuilder::titleKey('Studying invasion have we missed the boat'));
+    $this->assertNotSame(HtmlToLayoutBuilder::titleKey('Food Chains in Freshwaters'), HtmlToLayoutBuilder::titleKey('Food chains in freshwater'));
+  }
+
 }

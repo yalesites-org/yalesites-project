@@ -974,6 +974,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // named after the page and its Resource View shows only that category.
       $name = trim(html_entity_decode(strip_tags($title)));
       $tid = $name !== '' ? $this->term('resource_category', mb_substr($name, 0, 255)) : 0;
+      $dup_citations = 0;
       foreach ($plan['entries'] as $e) {
         $link = $e['doi'] ?? $e['link'] ?? '';
         if ($link !== '' && !preg_match('#^https?://#', $link)) {
@@ -1002,6 +1003,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $authors = ResourceAuthors::forText((string) ($e['authors'] ?? ''));
         $fields['field_authors'] = array_map(static fn($nid) => ['target_id' => $nid], $authors['affiliated']);
         $fields['field_nonaffiliated_authors'] = $authors['nonaffiliated'];
+        // Post Lab duplicates (Michael, 2026-12-22, keep public copy): a
+        // citation an earlier list already made (Post Lab's two publication
+        // pages share 30) is one Resource in both pages' categories.
+        if ($same = $this->citationAlreadyMade((string) $fields['title'])) {
+          if ($tid && $same->hasField('field_category') && !in_array($tid, array_map('intval', array_column($same->get('field_category')->getValue(), 'target_id')), TRUE)) {
+            $same->get('field_category')->appendItem(['target_id' => $tid]);
+            $same->save();
+          }
+          $dup_citations++;
+          continue;
+        }
         // One bad entry is reported, never fatal for the site (round 2).
         try {
           $node = $nodes->create($fields);
@@ -1013,13 +1025,46 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
       }
       $markers = '<p>[[spike:resources:' . ($tid ?: '') . '|]]</p>';
-      $this->report(sprintf('Citation list page: %d resources created', count($plan['entries'])));
+      $this->report(sprintf('Citation list page: %d resources created', count($plan['entries']) - $dup_citations));
+      if ($dup_citations) {
+        $this->report(sprintf('Citation list page: %d citation(s) an earlier list already made were not made twice; that Resource is in this page\'s category too (call-duplicate-publications)', $dup_citations));
+      }
     }
     foreach ($plan['misses'] as $miss) {
       $this->report('List line not parsed, kept as text: ' . $miss);
     }
     // Text before the list stays first; lines that didn't parse follow the list.
     return ($plan['intro_html'] ?? '') . $markers . ($plan['rest_html'] ?? '');
+  }
+
+  /**
+   * Titles compared the way the duplicates rule does: case and punctuation
+   * ignored.
+   */
+  public static function titleKey(string $title): string {
+    return trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', mb_strtolower(html_entity_decode(strip_tags($title), ENT_QUOTES | ENT_HTML5))));
+  }
+
+  /**
+   * A Resource a citation list already made with this title, or NULL.
+   *
+   * Only citation Resources count (not ones from D7 publication nodes,
+   * which the post phase compares itself).
+   */
+  private function citationAlreadyMade(string $title): ?NodeInterface {
+    $key = self::titleKey($title);
+    if ($key === '') {
+      return NULL;
+    }
+    $db = \Drupal::database();
+    $mapped = $db->schema()->tableExists('migrate_map_spike_resources') ? array_flip(array_map('intval', $db->query('SELECT destid1 FROM {migrate_map_spike_resources} WHERE destid1 IS NOT NULL')->fetchCol())) : [];
+    $ids = \Drupal::entityQuery('node')->accessCheck(FALSE)->condition('type', 'resource')->condition('title', mb_substr($title, 0, 250))->execute();
+    foreach ($this->entityTypeManager->getStorage('node')->loadMultiple($ids) as $n) {
+      if (!isset($mapped[(int) $n->id()]) && self::titleKey($n->label()) === $key) {
+        return $n;
+      }
+    }
+    return NULL;
   }
 
   /**

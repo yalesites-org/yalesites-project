@@ -1029,6 +1029,67 @@ if ($phase === 'post') {
     }
   }
 
+  // --- Post Lab duplicates (Michael, 2026-12-22, "keep public copy"): a D7
+  // Bibliography entry whose title matches a citation Resource exactly (case
+  // and punctuation ignored) is the same paper twice. The public citation
+  // copy stays; the Bibliography copy goes and its D7 address redirects to
+  // the kept one. Near matches are listed for a person to check, never
+  // merged; entries with no match stay as they are.
+  if ($db->schema()->tableExists('migrate_map_spike_resources') && $d7->schema()->tableExists('biblio')) {
+    $biblio_src = array_flip(array_map('intval', $d7->query("SELECT nid FROM {node} WHERE type = 'biblio'")->fetchCol()));
+    $map = array_filter($db->query('SELECT sourceid1, destid1 FROM {migrate_map_spike_resources} WHERE destid1 IS NOT NULL')->fetchAllKeyed(), static fn($d, $s) => isset($biblio_src[(int) $s]), ARRAY_FILTER_USE_BOTH);
+    $all_mapped = array_flip(array_map('intval', $db->query('SELECT destid1 FROM {migrate_map_spike_resources} WHERE destid1 IS NOT NULL')->fetchCol()));
+    $by_key = [];
+    foreach ($db->query("SELECT nid, title FROM {node_field_data} WHERE type = 'resource' ORDER BY nid")->fetchAllKeyed() as $rnid => $rtitle) {
+      if (!isset($all_mapped[(int) $rnid])) {
+        $by_key[HtmlToLayoutBuilder::titleKey((string) $rtitle)] ??= (int) $rnid;
+      }
+    }
+    $merged = [];
+    $near = [];
+    if ($by_key && $map) {
+      $redirects = \Drupal::entityTypeManager()->getStorage('redirect');
+      foreach ($map as $src => $dest) {
+        $bnode = \Drupal::entityTypeManager()->getStorage('node')->load($dest);
+        if (!$bnode) {
+          continue;
+        }
+        $key = HtmlToLayoutBuilder::titleKey($bnode->label());
+        if (isset($by_key[$key])) {
+          $keep = $by_key[$key];
+          $paths = array_filter([(string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$src"])->fetchField(), "node/$src"]);
+          $bnode->delete();
+          foreach ($paths as $from) {
+            foreach ($redirects->loadByProperties(['redirect_source__path' => $from]) as $old) {
+              $old->delete();
+            }
+            $redirects->create(['redirect_source' => ['path' => $from, 'query' => []], 'redirect_redirect' => ['uri' => "internal:/node/$keep"], 'status_code' => 301, 'language' => 'und'])->save();
+          }
+          $merged[] = $bnode->label();
+          continue;
+        }
+        $best = 0;
+        $best_key = '';
+        foreach (array_keys($by_key) as $ckey) {
+          similar_text($key, (string) $ckey, $pct);
+          if ($pct > $best) {
+            $best = $pct;
+            $best_key = (string) $ckey;
+          }
+        }
+        if ($best >= 80) {
+          $near[] = sprintf('"%s" (D7 /%s) and the citation /node/%d (%d%% alike)', $bnode->label(), (string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$src"])->fetchField() ?: "node/$src", $by_key[$best_key], (int) round($best));
+        }
+      }
+    }
+    if ($merged) {
+      $out['notes'][] = sprintf('Duplicate publications (call-duplicate-publications): %d Bibliography entr(ies) had the same title as a citation from a publications list page; the public citation copy stays, and each Bibliography entry\'s D7 address redirects to it.', count($merged));
+    }
+    if ($near) {
+      $out['notes'][] = sprintf('Duplicate publications, check by hand: %d Bibliography entr(ies) may be the same paper as a citation; both copies were kept. %s', count($near), implode('; ', $near));
+    }
+  }
+
   // --- Image sizes (round 2, globalscholars): a 17000x11000 photo was too big
   // for the image toolkit, so its media had no width and the page using it
   // crashed. getimagesize() only reads the file header.
