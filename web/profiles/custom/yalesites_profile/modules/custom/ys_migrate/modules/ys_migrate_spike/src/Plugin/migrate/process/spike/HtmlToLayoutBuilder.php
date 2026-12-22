@@ -1042,7 +1042,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * ignored.
    */
   public static function titleKey(string $title): string {
-    return trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', mb_strtolower(html_entity_decode(strip_tags($title), ENT_QUOTES | ENT_HTML5))));
+    // Spaces count as punctuation too: "intra-cohort" and "intracohort",
+    // "BIOLOGICAL-CONTROL" and "Biological control" are the same title.
+    return preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower(html_entity_decode(strip_tags($title), ENT_QUOTES | ENT_HTML5)));
   }
 
   /**

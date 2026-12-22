@@ -246,6 +246,7 @@ class LoopBoardDec22Test extends UnitTestCase {
   public function testTitleKeyIgnoresCaseAndPunctuation(): void {
     $this->assertSame(HtmlToLayoutBuilder::titleKey('BIOLOGICAL-CONTROL OF EUTROPHICATION IN LAKES'), HtmlToLayoutBuilder::titleKey('Biological control of eutrophication in lakes'));
     $this->assertSame(HtmlToLayoutBuilder::titleKey('Studying invasion: have we missed the boat?'), HtmlToLayoutBuilder::titleKey('Studying invasion have we missed the boat'));
+    $this->assertSame(HtmlToLayoutBuilder::titleKey('intra-cohort cannibalism'), HtmlToLayoutBuilder::titleKey('Intracohort cannibalism'));
     $this->assertNotSame(HtmlToLayoutBuilder::titleKey('Food Chains in Freshwaters'), HtmlToLayoutBuilder::titleKey('Food chains in freshwater'));
   }
 
