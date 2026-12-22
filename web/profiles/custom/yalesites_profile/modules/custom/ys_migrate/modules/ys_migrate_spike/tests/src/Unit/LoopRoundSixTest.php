@@ -103,6 +103,13 @@ class LoopRoundSixTest extends UnitTestCase {
     $this->assertFalse(HtmlToLayoutBuilder::pageDrawsMain('<div id="block-views-news-block-4"></div><div id="block-block-6"></div>'));
     $this->assertTrue(HtmlToLayoutBuilder::pageDrawsMain('<div id="block-block-6"></div><div id="block-system-main"></div>'));
     $this->assertTrue(HtmlToLayoutBuilder::pageDrawsMain('<main>no block ids</main>'));
+    // Nursing: the front node is drawn in full with no main block around it.
+    $nursing = '<div id="block-block-6"></div><div id="node-home-page-289" class="ds-1col node node-home-page view-mode-full node-published"></div>';
+    $this->assertTrue(HtmlToLayoutBuilder::pageDrawsMain($nursing, '289'));
+    // Reflections: a different node drawn in full does not count.
+    $this->assertFalse(HtmlToLayoutBuilder::pageDrawsMain($nursing, '12'));
+    $this->assertFalse(HtmlToLayoutBuilder::pageDrawsMain($nursing));
+    $this->assertTrue(HtmlToLayoutBuilder::pageDrawsMain('<div id="block-x"></div><div about="/node/6" typeof="foaf:Document" class="ds-1col node node-page view-mode-full">', '6'));
   }
 
   /**

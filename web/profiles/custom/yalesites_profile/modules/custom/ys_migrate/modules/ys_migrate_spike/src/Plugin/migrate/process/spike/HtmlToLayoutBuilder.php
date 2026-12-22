@@ -9326,8 +9326,18 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * Only a page that is clearly a D7 block layout counts as not drawing it:
    * blocks present, main content block absent.
    */
-  public static function pageDrawsMain(string $html): bool {
-    return !str_contains($html, 'id="block-') || str_contains($html, 'id="block-system-main"');
+  public static function pageDrawsMain(string $html, string $nid = ''): bool {
+    if (!str_contains($html, 'id="block-') || str_contains($html, 'id="block-system-main"')) {
+      return TRUE;
+    }
+    // Loop cycle 22 (nursing): the theme draws the front node in full with no
+    // block-system-main wrapper around it. Only that node counts: reflections
+    // draws a different "home hero" node in full and hides the front text.
+    if ($nid === '') {
+      return FALSE;
+    }
+    $own = '(?:id="node-[\w-]*-' . $nid . '"|about="/node/' . $nid . '"|data-history-node-id="' . $nid . '")';
+    return (bool) preg_match('#<[^>]*' . $own . '[^>]*\bview-mode-full\b|<[^>]*\bview-mode-full\b[^>]*' . $own . '#', $html);
   }
 
   /**

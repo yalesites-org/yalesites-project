@@ -4009,7 +4009,7 @@ final class D7Context {
     catch (\Exception) {
       return $shows = NULL;
     }
-    return $shows = HtmlToLayoutBuilder::pageDrawsMain($html);
+    return $shows = HtmlToLayoutBuilder::pageDrawsMain($html, (string) \Drupal::state()->get('ys_migrate_spike.front_nid', ''));
   }
 
   /**
