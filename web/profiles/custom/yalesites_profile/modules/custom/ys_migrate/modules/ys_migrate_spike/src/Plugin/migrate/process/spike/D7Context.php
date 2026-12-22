@@ -2597,9 +2597,12 @@ final class D7Context {
    * view is defined in code, so its list page is read as "people-page", while
    * the live page measured "people-page_1" and "people-page_5". When every
    * measured page display of the view looks the same, that look counts.
+   * MB&B's /people (display page_5) was never measured while page_1, 2, 7
+   * and 8 all measured a 4-per-row grid, so any unmeasured page display of
+   * the view takes the shared look too.
    */
   public static function pageLayoutFallback(array $layouts, string $view, string $display): array {
-    if ($display !== 'page') {
+    if (!preg_match('/^page(_\d+)?$/', $display)) {
       return [];
     }
     $found = [];

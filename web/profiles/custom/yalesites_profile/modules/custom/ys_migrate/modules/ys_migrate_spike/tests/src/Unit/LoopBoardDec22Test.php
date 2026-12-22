@@ -120,6 +120,7 @@ class LoopBoardDec22Test extends UnitTestCase {
     $layouts = ['people-page_1' => $look + ['rows' => 4], 'people-page_5' => $look + ['rows' => 2], 'calendar-page_1' => ['layout' => 'grid']];
     $this->assertSame($look, D7Context::pageLayoutFallback($layouts, 'people', 'page'));
     $this->assertSame([], D7Context::pageLayoutFallback($layouts, 'people', 'block_1'));
+    $this->assertSame($look, D7Context::pageLayoutFallback($layouts, 'people', 'page_5'));
     $layouts['people-page_5']['layout'] = 'grid';
     $this->assertSame([], D7Context::pageLayoutFallback($layouts, 'people', 'page'));
   }
