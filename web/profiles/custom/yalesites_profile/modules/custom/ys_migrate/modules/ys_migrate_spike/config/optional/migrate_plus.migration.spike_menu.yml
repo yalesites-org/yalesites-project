@@ -18,7 +18,7 @@ process:
     - { plugin: skip_on_empty, method: process }
     - { plugin: get, source: '@_parts' }
     - { plugin: extract, index: [1], default: '' }
-    - { plugin: migration_lookup, migration: [spike_pages, spike_posts, spike_events, spike_resources, spike_report_resources, spike_person_nodes], no_stub: true }
+    - { plugin: spike_node_lookup, migration: [spike_pages, spike_posts, spike_events, spike_resources, spike_report_resources, spike_person_nodes] }
   _from_user:
     - { plugin: static_map, source: '@_parts/0', map: { user: user }, default_value: '' }
     - { plugin: skip_on_empty, method: process }

@@ -16,6 +16,8 @@ $out = ['nodes' => [], 'menu' => [], 'settings' => []];
 
 $maps = [
   'pages' => 'nid', 'posts' => 'nid', 'events' => 'nid', 'resources' => 'nid', 'profiles' => 'uid',
+  // Loop round 9 (lgbts): a news item that is mainly a report PDF.
+  'report_resources' => 'nid',
 ];
 foreach ($maps as $m => $key) {
   $table = "migrate_map_spike_$m";
