@@ -1977,6 +1977,60 @@ if ($phase === 'post') {
       }
     }
   }
+  // Loop board (Michael, 2026-12-21, call-redirected-nodes "redirect, and
+  // point menu items at the target"): a D7 page D7's Redirect module always
+  // sent elsewhere (wgss /people to /people/faculty) was never seen. Its
+  // page stays as an unpublished draft without its address, the address
+  // redirects where D7 sent visitors, and menu links go there too (a Views
+  // target then gets its list page in the step below).
+  if ($d7->schema()->tableExists('redirect')) {
+    $etm_r = \Drupal::entityTypeManager();
+    foreach ($d7->query("SELECT source, redirect FROM {redirect} WHERE status = 1 ORDER BY rid")->fetchAll() as $rr) {
+      $rsrc = trim((string) $rr->source, '/');
+      $rdst = trim((string) preg_replace('/[?#].*$/', '', (string) $rr->redirect), '/');
+      if ($rsrc === '' || $rdst === '' || ExternalRedirect::isExternal((string) $rr->redirect) || $rdst === $rsrc) {
+        continue;
+      }
+      $rsys = preg_match('#^node/\d+$#', $rsrc) ? $rsrc : (string) $d7->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $rsrc])->fetchField();
+      if (!preg_match('#^node/(\d+)$#', $rsys, $rn) || !($stub_nid = $node_for($rn[1]))) {
+        continue;
+      }
+      $stub = $etm_r->getStorage('node')->load($stub_nid);
+      if (!$stub || $stub->bundle() !== 'page' || \Drupal::configFactory()->get('system.site')->get('page.front') === "/node/$stub_nid") {
+        continue;
+      }
+      // Where D7 sent visitors: a migrated node, else the D7 path.
+      $dsys = preg_match('#^node/\d+$#', $rdst) ? $rdst : (string) $d7->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $rdst])->fetchField();
+      $dnid = preg_match('#^node/(\d+)$#', $dsys, $dn) ? $node_for($dn[1]) : NULL;
+      if ($dnid === $stub_nid) {
+        continue;
+      }
+      $target_uri = $dnid ? "entity:node/$dnid" : "internal:/$rdst";
+      $old_alias = $alias_manager->getAliasByPath("/node/$stub_nid");
+      foreach ($etm_r->getStorage('path_alias')->loadByProperties(['path' => "/node/$stub_nid"]) as $pa) {
+        $pa->delete();
+      }
+      $stub->setUnpublished()->save();
+      $moved = 0;
+      foreach ($etm_r->getStorage('menu_link_content')->loadByProperties(['link__uri' => "entity:node/$stub_nid"]) as $ml) {
+        $ml->set('link', ['uri' => $target_uri] + ($ml->get('link')->first()?->getValue() ?? []))->save();
+        $moved++;
+      }
+      if ($old_alias !== "/node/$stub_nid") {
+        $src_path = ltrim($old_alias, '/');
+        foreach ($etm_r->getStorage('redirect')->loadByProperties(['redirect_source__path' => $src_path]) as $dup) {
+          $dup->delete();
+        }
+        $etm_r->getStorage('redirect')->create([
+          'redirect_source' => ['path' => $src_path, 'query' => []],
+          'redirect_redirect' => ['uri' => $dnid ? "internal:/node/$dnid" : "internal:/$rdst"],
+          'status_code' => 301,
+          'language' => 'und',
+        ])->save();
+      }
+      $out['notes'][] = sprintf('D7 page "%s" (%s) was always redirected to /%s on D7: its page is an unpublished draft, its address redirects there, and %d menu link(s) point there (call-redirected-nodes).', $stub->label(), $old_alias, $rdst, $moved);
+    }
+  }
   // --- Header list pages (loop round 5, wgss.yale.edu): News and Calendar
   // were D7 Views pages linked only from the header (the utility navigation),
   // not the main menu, so no list page was made and both utility links led
