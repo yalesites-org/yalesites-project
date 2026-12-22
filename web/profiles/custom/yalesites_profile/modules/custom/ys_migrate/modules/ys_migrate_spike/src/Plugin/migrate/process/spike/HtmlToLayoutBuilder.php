@@ -8013,9 +8013,25 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   public static function isLayoutTable(\DOMElement $table): bool {
     $rows = $table->getElementsByTagName('tr')->length;
     $cells = $table->getElementsByTagName('td')->length;
-    return $table->getElementsByTagName('table')->length > 0
-      || $table->getElementsByTagName('img')->length > 0
-      || ($rows <= 2 && $cells >= 2 && $table->getElementsByTagName('th')->length === 0);
+    if ($table->getElementsByTagName('table')->length > 0 || $table->getElementsByTagName('img')->length > 0) {
+      return TRUE;
+    }
+    if (!($rows <= 2 && $cells >= 2 && $table->getElementsByTagName('th')->length === 0)) {
+      return FALSE;
+    }
+    // Loop cycle 16 (caccone /publications): a one-column table of two rows
+    // (one year's papers) in a series of one-column tables with more rows is
+    // data like the rest of the series, not layout.
+    if ($cells === $rows && $table->ownerDocument) {
+      foreach ($table->ownerDocument->getElementsByTagName('table') as $other) {
+        $o_rows = $other->getElementsByTagName('tr')->length;
+        if ($other !== $table && $o_rows >= 3 && $other->getElementsByTagName('td')->length === $o_rows
+          && !$other->getElementsByTagName('img')->length && !$other->getElementsByTagName('table')->length) {
+          return FALSE;
+        }
+      }
+    }
+    return TRUE;
   }
 
   /**
@@ -8954,7 +8970,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       elseif ($first && preg_match('/^h[2-6]$/', $tag) && self::isSentence($text) && !preg_match('/\?["\x{201D}\')]?$/u', $text)) {
         $hit = TRUE;
       }
-      $first = FALSE;
+      // Loop cycle 16 (caccone /publications): two sentence headings in a
+      // row at the top ("To visit ..., click here." then "To download ...,
+      // click here.") are both lead lines; only the first was, so the second
+      // became a large H2. The top run of sentence headings counts.
+      $first = $hit && preg_match('/^h[2-6]$/', $tag);
       if (!$hit) {
         continue;
       }
