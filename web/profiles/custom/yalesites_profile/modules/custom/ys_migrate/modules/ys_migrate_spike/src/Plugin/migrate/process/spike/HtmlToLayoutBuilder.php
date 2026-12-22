@@ -8530,6 +8530,23 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Whether a listed type's items carry their own text, not just photos.
+   *
+   * Loop round 7 (naturewalk): tree items with long write-ups were read as
+   * photo galleries (a multi-image field) and put on one page as Galleries.
+   *
+   * @param int[] $word_counts
+   *   Body word counts of the published items that have a body.
+   */
+  public static function itemsCarryText(array $word_counts, int $published): bool {
+    if (!$word_counts || $published <= 0) {
+      return FALSE;
+    }
+    // At least half the published items have a real write-up (40+ words).
+    return count(array_filter($word_counts, static fn($n) => (int) $n >= 40)) * 2 >= $published;
+  }
+
+  /**
    * How a menu-linked D7 Views page's list comes over, for this display.
    *
    * Parity scan (2026-11-03, Green Chemistry): the list kind is chosen per D7

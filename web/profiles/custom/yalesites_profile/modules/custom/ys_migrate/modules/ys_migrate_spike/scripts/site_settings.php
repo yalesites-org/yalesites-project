@@ -277,11 +277,23 @@ if ($phase === 'pre') {
       $multi = array_filter($images, static fn($f) => (int) ($cardinality[$f] ?? 1) !== 1);
       $dated = array_filter($tf, static fn($t) => in_array($t, ['datetime', 'date', 'datestamp'], TRUE));
       $listed[$vtype] = ($vopts['style_plugin'] ?? '') === 'views_accordion' ? 'accordion' : ($multi ? 'galleries' : ($images && $dated ? 'post' : 'page'));
+      // Loop round 7 (naturewalk): the one-page-of-galleries rule is for
+      // photo items. Trees with long write-ups each became a Gallery on one
+      // page (their text lost), and 200 Galleries overflowed the page's
+      // layout so the build stopped. Items with their own text get a page
+      // each with their Gallery, and a list page (call-galleries).
+      if ($listed[$vtype] === 'galleries' && $d7->schema()->tableExists('field_data_body')) {
+        $bodies = $d7->query("SELECT b.body_value FROM {node} n JOIN {field_data_body} b ON b.entity_type = 'node' AND b.entity_id = n.nid AND b.deleted = 0 AND b.delta = 0
+          WHERE n.type = :t AND n.status = 1", [':t' => $vtype])->fetchCol();
+        if (HtmlToLayoutBuilder::itemsCarryText(array_map(static fn($b) => str_word_count(strip_tags((string) $b)), $bodies), (int) ($types[$vtype] ?? 0))) {
+          $listed[$vtype] = 'gallery';
+        }
+      }
       if (!in_array($listed[$vtype], ['accordion', 'galleries'], TRUE)) {
         $map[$vtype] = $listed[$vtype] === 'post' ? 'post' : 'page';
       }
       $out['notes'][] = sprintf('D7 type "%s" (%d published) is listed by the menu-linked Views page /%s: %s (menu-linked-views-pages ruling).', $vtype, $types[$vtype], $vopts['path'],
-        ['accordion' => 'D7 showed it as an accordion, so the list page becomes an Accordion and each item\'s URL redirects there', 'galleries' => 'no item pages; the list page holds a Gallery per item, newest first under its title and date, and each item\'s URL redirects there (eall-galleries-one-page)', 'post' => 'items came over as posts, and the list page is a Post View of their category', 'page' => 'each item came over as a page, and the list page shows them as cards'][$listed[$vtype]]);
+        ['accordion' => 'D7 showed it as an accordion, so the list page becomes an Accordion and each item\'s URL redirects there', 'gallery' => 'its items carry their own text, so each came over as a page with its images as a Gallery, and the list page lists them (call-galleries)', 'galleries' => 'no item pages; the list page holds a Gallery per item, newest first under its title and date, and each item\'s URL redirects there (eall-galleries-one-page)', 'post' => 'items came over as posts, and the list page is a Post View of their category', 'page' => 'each item came over as a page, and the list page shows them as cards'][$listed[$vtype]]);
     }
   }
   // The same for a main menu link straight to one node of such a type
