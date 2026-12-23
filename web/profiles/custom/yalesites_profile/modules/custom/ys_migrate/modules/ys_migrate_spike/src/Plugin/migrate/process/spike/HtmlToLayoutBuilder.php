@@ -144,6 +144,32 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
   private const TEMPLATE_SAMPLE = 'This page shows the various text and formatting styles offered through';
 
+  /**
+   * The Yale D7 template's four starter news stories (titles).
+   *
+   * Tool review board (Michael, 2026-12-15, tool-review-p09): skip the
+   * template's sample news. About 30 of 80 cached sites still have them.
+   */
+  public const STARTER_STORIES = [
+    'Tree of life of birds almost complete',
+    'Yale researchers share some of their coldest moments',
+    'Portraits of Lincoln among ‘jewels’ of newly acquired photography collection',
+    '‘Everything is Dada’ in Yale Art Gallery’s new exhibit',
+  ];
+
+  /**
+   * Whether a post title is one of the template's starter stories.
+   */
+  public static function isStarterStory(string $title): bool {
+    $key = self::titleKey($title);
+    foreach (self::STARTER_STORIES as $t) {
+      if ($key === self::titleKey($t)) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
   public function __construct(
     array $configuration,
     $plugin_id,
@@ -200,6 +226,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // content, not the site's. 21 of 46 corpus sites still publish them.
     if ($bundle === 'page' && self::isTemplateSample($html)) {
       throw new MigrateSkipRowException('D7 template sample page (demo content): skipped');
+    }
+    if ($bundle === 'post' && self::isStarterStory((string) $row->getSourceProperty('title'))) {
+      throw new MigrateSkipRowException('D7 template starter news story (demo content): skipped (tool-review-p09)');
     }
     $front = $this->configuration['front_page_nid'] ?? \Drupal::state()->get('ys_migrate_spike.front_nid', '');
     $nid = (string) $row->getSourceProperty('nid');

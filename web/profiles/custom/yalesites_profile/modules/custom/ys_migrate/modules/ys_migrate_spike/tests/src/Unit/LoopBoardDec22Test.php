@@ -302,4 +302,15 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertStringContainsString('Three', $html);
   }
 
+  /**
+   * The template's starter news stories are recognized by title.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::isStarterStory
+   */
+  public function testStarterStories(): void {
+    $this->assertTrue(HtmlToLayoutBuilder::isStarterStory('Tree of life of birds almost complete'));
+    $this->assertTrue(HtmlToLayoutBuilder::isStarterStory("'Everything is Dada' in Yale Art Gallery's new exhibit"));
+    $this->assertFalse(HtmlToLayoutBuilder::isStarterStory('Tree of life of fish almost complete'));
+  }
+
 }
