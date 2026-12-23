@@ -11608,6 +11608,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Creates an Embed block, or NULL when no ys_embed source matches the code.
    */
+  /**
+   * The accessible title for an Embed: the D7 iframe title, else a label.
+   */
+  public static function embedTitle(string $code, string $label): string {
+    if (preg_match('/<iframe\b[^>]*\btitle\s*=\s*("([^"]*)"|\'([^\']*)\')/i', $code, $m)) {
+      $title = trim(html_entity_decode(($m[2] ?? '') !== '' ? $m[2] : ($m[3] ?? ''), ENT_QUOTES | ENT_HTML5));
+      if ($title !== '') {
+        return mb_substr(preg_replace('/\s+/u', ' ', $title), 0, 120);
+      }
+    }
+    return $label !== '' ? $label : 'Embedded content';
+  }
+
   private function embedBlock(string $code): ?BlockContentInterface {
     $manager = \Drupal::service('plugin.manager.embed_source');
     $source = NULL;
@@ -11633,7 +11646,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         'input' => $code,
         'embed_source' => $source->getPluginId(),
         'params' => $source->getParams($code),
-        'title' => '',
+        // Loop cycle 2 (getc map): the platform prints this as the iframe
+        // title, which screen readers need. D7's own title, else the
+        // source's name ("Google Maps").
+        'title' => self::embedTitle($code, (string) $source->getPluginDefinition()['label']),
       ],
     ]);
     $media->save();

@@ -343,4 +343,13 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertStringContainsString('"caption":"Students at the lab, 2024"', $json);
   }
 
+  /**
+   * An Embed gets an accessible title: D7's own, else the source name.
+   */
+  public function testEmbedTitle(): void {
+    $this->assertSame('Becton Center map', HtmlToLayoutBuilder::embedTitle('<iframe src="https://www.google.com/maps/embed?pb=1" title=" Becton  Center map "></iframe>', 'Google Maps'));
+    $this->assertSame('Google Maps', HtmlToLayoutBuilder::embedTitle('<iframe src="https://www.google.com/maps/embed?pb=1" title=""></iframe>', 'Google Maps'));
+    $this->assertSame('Embedded content', HtmlToLayoutBuilder::embedTitle('https://example.com/x', ''));
+  }
+
 }
