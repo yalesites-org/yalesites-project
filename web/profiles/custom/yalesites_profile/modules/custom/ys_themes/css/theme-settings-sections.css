@@ -201,6 +201,32 @@
   padding: 0 1rem 1rem;
 }
 
+/*
+ * Space between the settings of one section (Header theme and Header accent,
+ * Footer theme and Footer accent), on the full page and in the side panel.
+ */
+.ys-themes-section .component-color-picker-wrapper + .component-color-picker-wrapper,
+#drupal-off-canvas-wrapper
+  .ys-themes-section
+  .component-color-picker-wrapper
+  + .component-color-picker-wrapper {
+  margin-block-start: 1.5rem;
+}
+
+/*
+ * Side panel: core lays a form item out as a row, so the help text shares a
+ * line with the setting name and long names wrap. Stack them, name first and
+ * heavier, then the help text, as the full page and the handoff do.
+ */
+#drupal-off-canvas-wrapper .ys-themes-sections--panel .component-color-picker-wrapper .form-item {
+  display: block;
+}
+
+#drupal-off-canvas-wrapper .ys-themes-sections--panel .component-color-picker-wrapper .form-item__label {
+  display: block;
+  font-weight: 700;
+}
+
 @media (min-width: 48rem) {
   .ys-themes-sections--page > .fieldset__wrapper,
   .ys-themes-sections--page > .fieldset-wrapper {

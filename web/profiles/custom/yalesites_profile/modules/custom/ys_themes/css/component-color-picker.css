@@ -334,17 +334,32 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
  * Fits the container width so it never pushes the settings panel sideways.
  * Colors come from Gin, which handles light and dark mode.
  */
-.palette-selector--dropdown {
+.palette-selector--dropdown,
+#drupal-off-canvas-wrapper .palette-selector--dropdown {
   display: block;
   position: relative;
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  /* Lets the narrow-panel rules below key off the panel width, not the window. */
+}
+
+/* Lets the narrow rules below key off the width the dropdown is given. */
+.palette-selector--dropdown {
   container-type: inline-size;
 }
 
-.palette-dropdown-button {
+/*
+ * Not in the side panel. With a size container there, Chrome shrank every
+ * dropdown to zero width after a window resize, until the panel was reopened.
+ * The panel is never narrower than 360px, so the narrow rules below are not
+ * needed there.
+ */
+#drupal-off-canvas-wrapper .palette-selector--dropdown {
+  container-type: normal;
+}
+
+.palette-dropdown-button,
+#drupal-off-canvas-wrapper .palette-dropdown-button {
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -360,7 +375,8 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
   cursor: pointer;
 }
 
-.palette-dropdown-button:hover {
+.palette-dropdown-button:hover,
+#drupal-off-canvas-wrapper .palette-dropdown-button:hover {
   border-color: var(--gin-color-text, #222330);
 }
 
@@ -368,13 +384,16 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
    button, which is as wide as the panel, so no edge of the ring is clipped.
    Uses the primary color, as the swatch options do: Gin's focus color is a
    translucent black on Layout Builder pages and fails 3:1 contrast. */
-.palette-selector--dropdown .palette-dropdown-button:focus-visible {
+.palette-selector--dropdown .palette-dropdown-button:focus-visible,
+#drupal-off-canvas-wrapper .palette-selector--dropdown .palette-dropdown-button:focus-visible {
   outline: 3px solid var(--gin-color-primary, #0073e6);
   outline-offset: -1px;
 }
 
 .palette-dropdown-value,
-.palette-dropdown-option {
+.palette-dropdown-option,
+#drupal-off-canvas-wrapper .palette-dropdown-value,
+#drupal-off-canvas-wrapper .palette-dropdown-option {
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -382,7 +401,8 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
   min-width: 0;
 }
 
-.palette-dropdown-swatch {
+.palette-dropdown-swatch,
+#drupal-off-canvas-wrapper .palette-dropdown-swatch {
   flex: 0 0 auto;
   box-sizing: border-box;
   width: 1.75rem;
@@ -391,7 +411,36 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
   border-radius: 0.375rem;
 }
 
-.palette-dropdown-text {
+/* A palette option shows its colors as one joined strip: the swatches abut
+   (the negative margin cancels the flex gap) and only the ends are rounded. */
+.palette-dropdown-swatch--strip,
+#drupal-off-canvas-wrapper .palette-dropdown-swatch--strip {
+  width: 1rem;
+  border-radius: 0;
+}
+
+.palette-dropdown-swatch--strip + .palette-dropdown-swatch--strip,
+#drupal-off-canvas-wrapper .palette-dropdown-swatch--strip + .palette-dropdown-swatch--strip {
+  margin-inline-start: -0.75rem;
+  border-inline-start: 0;
+}
+
+.palette-dropdown-swatch--strip:first-child,
+#drupal-off-canvas-wrapper .palette-dropdown-swatch--strip:first-child {
+  border-start-start-radius: 0.375rem;
+  border-end-start-radius: 0.375rem;
+}
+
+.palette-dropdown-swatch--strip:has(+ .palette-dropdown-text),
+#drupal-off-canvas-wrapper .palette-dropdown-swatch--strip:has(+ .palette-dropdown-text) {
+  border-start-end-radius: 0.375rem;
+  border-end-end-radius: 0.375rem;
+  /* The strip and the name sit a gap apart, as for a single swatch. */
+  margin-inline-end: 0;
+}
+
+.palette-dropdown-text,
+#drupal-off-canvas-wrapper .palette-dropdown-text {
   /* One line, "Name - #hex". Inline children wrap at the spaces, so a narrow
      panel breaks between name and hex rather than inside them. */
   display: block;
@@ -402,12 +451,14 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
   min-width: 0;
 }
 
-.palette-dropdown-name {
+.palette-dropdown-name,
+#drupal-off-canvas-wrapper .palette-dropdown-name {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.palette-dropdown-hex {
+.palette-dropdown-hex,
+#drupal-off-canvas-wrapper .palette-dropdown-hex {
   min-width: 0;
   font-family: monospace;
   overflow-wrap: anywhere;
@@ -417,12 +468,14 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
 /* Inside the Layout Builder dialog in dark mode, --gin-color-text-light is
    remapped to a dark gray that cannot be read on the dark list. Same treatment
    as .palette-hex-code above. */
-.gin--dark-mode .palette-dropdown-hex {
+.gin--dark-mode .palette-dropdown-hex,
+.gin--dark-mode #drupal-off-canvas-wrapper .palette-dropdown-hex {
   color: rgba(255, 255, 255, 0.85);
 }
 
 /* Chevron, drawn in CSS: svg does not survive the admin XSS filter. */
-.palette-dropdown-chevron {
+.palette-dropdown-chevron,
+#drupal-off-canvas-wrapper .palette-dropdown-chevron {
   flex: 0 0 auto;
   width: 0.5rem;
   height: 0.5rem;
@@ -432,14 +485,16 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
   transform: translateY(-25%) rotate(45deg);
 }
 
-.palette-dropdown-button[aria-expanded="true"] .palette-dropdown-chevron {
+.palette-dropdown-button[aria-expanded="true"] .palette-dropdown-chevron,
+#drupal-off-canvas-wrapper .palette-dropdown-button[aria-expanded="true"] .palette-dropdown-chevron {
   transform: translateY(25%) rotate(-135deg);
 }
 
 /* In normal flow, not absolutely positioned: the open list pushes the rest of
    the form down, so the settings panel's own vertical scroll reaches every
    option. Positioned, it was clipped by the panel's `overflow: auto`. */
-.palette-dropdown-list {
+.palette-dropdown-list,
+#drupal-off-canvas-wrapper .palette-dropdown-list {
   display: none;
   box-sizing: border-box;
   /* No height limit and no scrollbar of its own: every option shows, and the
@@ -453,17 +508,20 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
   box-shadow: var(--gin-shadow-l2, 0 4px 12px rgba(0, 0, 0, 0.2));
 }
 
-.palette-dropdown-button[aria-expanded="true"] + .palette-dropdown-list {
+.palette-dropdown-button[aria-expanded="true"] + .palette-dropdown-list,
+#drupal-off-canvas-wrapper .palette-dropdown-button[aria-expanded="true"] + .palette-dropdown-list {
   display: block;
 }
 
 /* Closed by a press below it: keeps its space until that click has landed. */
-.palette-dropdown-list.is-closing {
+.palette-dropdown-list.is-closing,
+#drupal-off-canvas-wrapper .palette-dropdown-list.is-closing {
   display: block;
   visibility: hidden;
 }
 
-.palette-dropdown-option {
+.palette-dropdown-option,
+#drupal-off-canvas-wrapper .palette-dropdown-option {
   box-sizing: border-box;
   /* Matches the list padding, so scrolling an option into view, in the list
      or in the panel around it, also shows its active outline. */
@@ -475,20 +533,24 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
 }
 
 .palette-dropdown-option:hover,
-.palette-dropdown-option.is-active {
+.palette-dropdown-option.is-active,
+#drupal-off-canvas-wrapper .palette-dropdown-option:hover,
+#drupal-off-canvas-wrapper .palette-dropdown-option.is-active {
   background-color: var(--gin-bg-item-hover, rgba(0, 115, 230, 0.1));
 }
 
 /* The keyboard-active option. Drawn in the list's padding, so it contrasts
    with the list background whether or not the option is selected. */
-.palette-dropdown-option.is-active {
+.palette-dropdown-option.is-active,
+#drupal-off-canvas-wrapper .palette-dropdown-option.is-active {
   outline: 2px solid var(--gin-color-text, #222330);
   outline-offset: 0;
 }
 
 /* Group headings, for a list that sets them. Not options: arrow keys skip
    them, and the group's role names it to a screen reader. */
-.palette-dropdown-group-heading {
+.palette-dropdown-group-heading,
+#drupal-off-canvas-wrapper .palette-dropdown-group-heading {
   padding: 0.5rem 0.75rem 0.25rem;
   font-size: 0.75rem;
   font-weight: 600;
@@ -497,7 +559,8 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
   color: var(--gin-color-text-light, #545560);
 }
 
-.gin--dark-mode .palette-dropdown-group-heading {
+.gin--dark-mode .palette-dropdown-group-heading,
+.gin--dark-mode #drupal-off-canvas-wrapper .palette-dropdown-group-heading {
   color: rgba(255, 255, 255, 0.85);
 }
 
@@ -506,16 +569,19 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
    text keeps the normal text color, which reads on the tint in light and dark
    mode. (Gin's dialog styles force the option's own color to --gin-color-text
    anyway.) */
-.palette-dropdown-option[aria-selected="true"] {
+.palette-dropdown-option[aria-selected="true"],
+#drupal-off-canvas-wrapper .palette-dropdown-option[aria-selected="true"] {
   background-color: var(--gin-color-primary-light, rgba(0, 115, 230, 0.15));
   font-weight: 600;
 }
 
-.palette-dropdown-option[aria-selected="true"] .palette-dropdown-hex {
+.palette-dropdown-option[aria-selected="true"] .palette-dropdown-hex,
+#drupal-off-canvas-wrapper .palette-dropdown-option[aria-selected="true"] .palette-dropdown-hex {
   color: inherit;
 }
 
-.palette-dropdown-check {
+.palette-dropdown-check,
+#drupal-off-canvas-wrapper .palette-dropdown-check {
   flex: 0 0 auto;
   width: 0.375rem;
   height: 0.75rem;
@@ -526,29 +592,37 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
   visibility: hidden;
 }
 
-.palette-dropdown-option[aria-selected="true"] .palette-dropdown-check {
+.palette-dropdown-option[aria-selected="true"] .palette-dropdown-check,
+#drupal-off-canvas-wrapper .palette-dropdown-option[aria-selected="true"] .palette-dropdown-check {
   visibility: visible;
 }
 
 /* Very narrow settings panel: hide the hex code and tighten the row, so each
    color name keeps room to read instead of wrapping one character per line. */
 @container (max-width: 200px) {
-  .palette-dropdown-hex {
+  .palette-dropdown-hex,
+  #drupal-off-canvas-wrapper .palette-dropdown-hex {
     display: none;
   }
 
   .palette-dropdown-button,
   .palette-dropdown-value,
-  .palette-dropdown-option {
+  .palette-dropdown-option,
+  #drupal-off-canvas-wrapper .palette-dropdown-button,
+  #drupal-off-canvas-wrapper .palette-dropdown-value,
+  #drupal-off-canvas-wrapper .palette-dropdown-option {
     gap: 0.375rem;
   }
 
   .palette-dropdown-button,
-  .palette-dropdown-option {
+  .palette-dropdown-option,
+  #drupal-off-canvas-wrapper .palette-dropdown-button,
+  #drupal-off-canvas-wrapper .palette-dropdown-option {
     padding-inline: 0.375rem;
   }
 
-  .palette-dropdown-swatch {
+  .palette-dropdown-swatch,
+  #drupal-off-canvas-wrapper .palette-dropdown-swatch {
     width: 1.25rem;
     height: 1.25rem;
   }
