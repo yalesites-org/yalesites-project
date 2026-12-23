@@ -1616,6 +1616,13 @@ if ($phase === 'post') {
       $set('ys_core.footer_settings', 'content.school_logo', $school_logo['media'], 'a wide D7 footer wordmark goes in the horizontal School Logo slot (hub note 2026-12-15)');
       $set('ys_core.footer_settings', 'content.school_logo_url', $school_logo['url'], 'the wordmark\'s link');
     }
+    // Cycle 8 (wrg): the one D7 footer logo was not in the site's files, so
+    // the mega footer had nothing in it and its empty text printed a PHP
+    // notice on every page. A footer with nothing that came over is basic.
+    $landed = array_filter(array_keys($out['set'] ?? []), static fn($k) => preg_match('#^ys_core\.footer_settings:(content\.|links\.)#', $k));
+    if (!$landed) {
+      $set('ys_core.footer_settings', 'footer_variation', 'basic', 'D7 footer content could not be brought over (see the footer notes), so the footer stays basic');
+    }
   }
   else {
     $set('ys_core.footer_settings', 'footer_variation', 'basic', 'D7 footer shows only the default Yale footer and social icons');
