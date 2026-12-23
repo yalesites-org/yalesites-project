@@ -3204,6 +3204,11 @@ final class D7Context {
   }
 
   /**
+   * The Yale D7 template's code-defined homepage news block (view-display).
+   */
+  public const TEMPLATE_NEWS_BLOCK = 'news-block';
+
+  /**
    * The title a D7 views block display shows when its block title is blank.
    *
    * Gap board (Michael, 2026-10-30, homepage-list-headings): D7 shows the
@@ -3219,6 +3224,12 @@ final class D7Context {
     }
     $rows = $db->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
       [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    // Cycle 9 (tpg, bctn, odonnelllab): the Yale D7 template's news block is
+    // defined in code (no views_display rows), and live D7 shows its title
+    // "News" over the homepage list. The rebuild had no heading there.
+    if (!$rows && $view_delta === self::TEMPLATE_NEWS_BLOCK) {
+      return 'News';
+    }
     $options = [];
     foreach (['default', $display] as $id) {
       $options[$id] = isset($rows[$id]) ? (@unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) ?: []) : [];
