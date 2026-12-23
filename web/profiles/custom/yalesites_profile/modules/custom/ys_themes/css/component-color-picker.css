@@ -341,8 +341,21 @@ body.gin--dark-mode .palette-option[data-selected="true"] .palette-circle {
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  /* Lets the narrow-panel rules below key off the panel width, not the window. */
+}
+
+/* Lets the narrow rules below key off the width the dropdown is given. */
+.palette-selector--dropdown {
   container-type: inline-size;
+}
+
+/*
+ * Not in the side panel. With a size container there, Chrome shrank every
+ * dropdown to zero width after a window resize, until the panel was reopened.
+ * The panel is never narrower than 360px, so the narrow rules below are not
+ * needed there.
+ */
+#drupal-off-canvas-wrapper .palette-selector--dropdown {
+  container-type: normal;
 }
 
 .palette-dropdown-button,

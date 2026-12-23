@@ -27,7 +27,7 @@ class ThemeSettingsManager {
    */
   const THEME_SETTINGS = [
     'global_theme' => [
-      'name' => 'Color Palette',
+      'name' => 'Palette',
       'prop_type' => 'element',
       'selector' => '[data-global-theme]',
       'default' => 'one',
@@ -63,7 +63,7 @@ class ThemeSettingsManager {
       ],
     ],
     'button_theme' => [
-      'name' => 'Button Theme',
+      'name' => 'Button theme',
       'prop_type' => 'element',
       'selector' => '[data-cta-theme]',
       'default' => 'one',
@@ -99,7 +99,7 @@ class ThemeSettingsManager {
       ],
     ],
     'book_navigation' => [
-      'name' => 'Content Collection Navigation Theme',
+      'name' => 'Content collection navigation theme',
       'prop_type' => 'element',
       'selector' => '.in-this-section[data-component-theme]',
       'default' => 'one',
@@ -127,7 +127,7 @@ class ThemeSettingsManager {
       ],
     ],
     'header_theme' => [
-      'name' => 'Header Theme',
+      'name' => 'Header theme',
       'prop_type' => 'element',
       'selector' => 'header[data-header-theme]',
       'default' => 'one',
@@ -150,7 +150,7 @@ class ThemeSettingsManager {
       ],
     ],
     'header_accent' => [
-      'name' => 'Header Accent',
+      'name' => 'Header accent',
       'prop_type' => 'element',
       'selector' => 'header[data-header-accent]',
       'default' => 'one',
@@ -190,7 +190,7 @@ class ThemeSettingsManager {
       ],
     ],
     'footer_theme' => [
-      'name' => 'Footer Theme',
+      'name' => 'Footer theme',
       'prop_type' => 'element',
       'selector' => 'footer[data-footer-theme]',
       'default' => 'one',
@@ -213,7 +213,7 @@ class ThemeSettingsManager {
       ],
     ],
     'footer_accent' => [
-      'name' => 'Footer Accent',
+      'name' => 'Footer accent',
       'prop_type' => 'element',
       'selector' => 'footer[data-footer-accent]',
       'default' => 'one',
