@@ -52,6 +52,17 @@ final class D7Context {
   }
 
   /**
+   * D7's site_frontpage as a system path (an alias resolved to node/N).
+   */
+  public static function frontSystemPath(): string {
+    $front = trim((string) self::variable('site_frontpage'), '/');
+    if ($front !== '' && !preg_match('#^node/\d+$#', $front)) {
+      $front = (string) (self::db()->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $front])->fetchField() ?: $front);
+    }
+    return $front;
+  }
+
+  /**
    * Blocks the public sees on node $nid, in the given regions, in order.
    *
    * Follows D7 block visibility: listed pages (0 = all except, 1 = only),
@@ -69,6 +80,12 @@ final class D7Context {
     if ($paths === NULL) {
       $alias = (string) $db->query("SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC", [':s' => "node/$nid"])->fetchField();
       $paths = array_filter(["node/$nid", $alias]);
+      // Cycle 1 (changlab, 2026-12-22): D7's front page is another node that
+      // redirects to this one, so the live page sits at its own path and
+      // "<front>" never matches it (the contact box D7 hid on <front> shows).
+      if ($is_front && $nid && preg_match('#^node/(\d+)$#', self::frontSystemPath(), $fm) && (int) $fm[1] !== $nid) {
+        $is_front = FALSE;
+      }
     }
     $out = [];
     $rows = $db->query('SELECT module, delta, title, region, weight, visibility, pages FROM {block} WHERE theme = :t AND status = 1 AND region IN (:r[]) ORDER BY region, weight',
