@@ -2380,7 +2380,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $list = $this->paragraph('link_list', ['field_links' => $items, 'field_list_heading' => $list_heading]);
         $blocks[] = $this->block('link_grid', 'Link Grid', ['field_link_lists' => [$list]]);
         $this->report('Sidebar box of links became a Link Grid in the sidebar (ruling 2): ' . ($list_heading ?: $b->delta));
-        $this->shareSidebarBox($share_key, array_slice($blocks, $start), $label ?: (string) $b->delta, 0);
+        $this->shareSidebarBox($share_key, array_slice($blocks, $start), $label, (string) $b->delta, 0);
         continue;
       }
       // A normal-size heading (h3), not the big H2 the sample showed. The
@@ -2416,7 +2416,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $last->set('field_padding_options', 'no_top');
         $last->save();
       }
-      $this->shareSidebarBox($share_key, array_slice($blocks, $start), $label ?: (string) $b->delta, count($this->sidebarOverflow) - $overflow_before);
+      $this->shareSidebarBox($share_key, array_slice($blocks, $start), $label, (string) $b->delta, count($this->sidebarOverflow) - $overflow_before);
     }
     // Section rules board (Michael, 2026-12-03, sidebars): only a sidebar
     // the live theme draws on the left is a 30/70 section.
@@ -5510,20 +5510,42 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    *
    * @param \Drupal\block_content\BlockContentInterface[] $made
    *   The blocks the box became on this page, not placed anywhere yet.
+   * @param string $label
+   *   The box's D7 title, '' if it had none.
+   * @param string $delta
+   *   The D7 block delta, naming the block in the library when untitled.
+   * @param int $overflow
+   *   How many of its pieces moved under the main content.
    */
-  private function shareSidebarBox(string $key, array $made, string $label, int $overflow): void {
+  private function shareSidebarBox(string $key, array $made, string $label, string $delta, int $overflow): void {
     if (!self::sidebarBoxShareable(array_map(static fn($b) => $b->bundle(), $made), $overflow)) {
       return;
     }
     foreach ($made as $i => $block) {
       $block->setReusable();
-      $block->set('info', 'D7 sidebar: ' . $label . (count($made) > 1 ? ' (' . ($i + 1) . ')' : ''));
+      $block->set('info', 'D7 sidebar: ' . ($label ?: $delta) . (count($made) > 1 ? ' (' . ($i + 1) . ')' : ''));
       $block->save();
     }
     $map = \Drupal::state()->get('ys_migrate_spike.reusable', []);
     $map[$key] = array_map(static fn($b) => $b->id(), $made);
     \Drupal::state()->set('ys_migrate_spike.reusable', $map);
-    $this->report('Sidebar box is one shared reusable block, placed on every page D7 showed it on: ' . $label);
+    $this->report(self::sharedSidebarBoxNote($label));
+  }
+
+  /**
+   * The owner-log line for a D7 sidebar box that became one shared block.
+   *
+   * Wording (Michael, chat, 2026-12-22). A title that is blank or only
+   * punctuation (nursing has many boxes titled ".") names nothing, so the
+   * line leaves the name out.
+   *
+   * @param string $label
+   *   The box's D7 title.
+   */
+  public static function sharedSidebarBoxNote(string $label): string {
+    $label = trim($label);
+    $what = preg_match('/[\p{L}\p{N}]/u', $label) ? 'Sidebar box "' . $label . '"' : 'Sidebar box';
+    return $what . ' is one shared block: edit it once and it changes on every page that shows it.';
   }
 
   /**
