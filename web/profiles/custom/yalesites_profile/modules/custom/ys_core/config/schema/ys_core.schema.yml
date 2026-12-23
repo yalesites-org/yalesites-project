@@ -65,7 +65,7 @@ ys_core.header_settings:
     focus_header_image:
       # A media_library element returns implode(',', $ids), so a string even
       # when several items are selected. Legacy data can hold an array here -
-      # see the comment in ys_core_preprocess_region(), which clears the key on
+      # see the comment in PreprocessHooks::preprocessRegion(), which clears the key on
       # the next header render. Not repaired by ys_core_deploy_10009() because
       # that read already self-heals it.
       type: string

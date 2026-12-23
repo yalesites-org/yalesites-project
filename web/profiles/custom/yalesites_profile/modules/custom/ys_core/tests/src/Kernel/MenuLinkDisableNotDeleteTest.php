@@ -7,6 +7,7 @@ use Drupal\menu_link_content\Entity\MenuLinkContent;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\node\NodeInterface;
+use Drupal\ys_core\Hook\FormHooks;
 
 /**
  * Tests the node form's "Hide from menu" option.
@@ -65,7 +66,7 @@ class MenuLinkDisableNotDeleteTest extends YsKernelTestBase {
       'weight' => 0,
     ]);
     $form = [];
-    ys_core_menu_ui_node_form_submit($form, $form_state);
+    FormHooks::menuUiNodeFormSubmit($form, $form_state);
   }
 
   /**
@@ -162,7 +163,7 @@ class MenuLinkDisableNotDeleteTest extends YsKernelTestBase {
 
     // A link disabled elsewhere loads as provided and hidden.
     $form = $build($link->id());
-    ys_core_form_node_form_alter($form, new FormState());
+    \Drupal::service(FormHooks::class)->formNodeFormAlter($form, new FormState());
     $this->assertSame(1, $form['menu']['enabled']['#default_value']);
     $this->assertNotEmpty($form['menu']['enabled']['#description']);
     $this->assertSame(1, $form['menu']['link']['hidden']['#default_value']);
@@ -171,13 +172,13 @@ class MenuLinkDisableNotDeleteTest extends YsKernelTestBase {
     $this->assertTrue($form['menu']['link']['hidden']['#ys_description_inline']);
     $this->assertContains('ys_core/menu_link_form', $form['menu']['#attached']['library']);
     $this->assertSame(
-      ['::submitForm', '::save', 'ys_core_menu_ui_node_form_submit'],
+      ['::submitForm', '::save', [FormHooks::class, 'menuUiNodeFormSubmit']],
       $form['actions']['submit']['#submit'],
     );
 
     $link->set('enabled', TRUE)->save();
     $form = $build($link->id());
-    ys_core_form_node_form_alter($form, new FormState());
+    \Drupal::service(FormHooks::class)->formNodeFormAlter($form, new FormState());
     $this->assertSame(0, $form['menu']['link']['hidden']['#default_value']);
 
     // Drupal 11.4+ registers core's submit handler as a hook class method
@@ -188,15 +189,15 @@ class MenuLinkDisableNotDeleteTest extends YsKernelTestBase {
       '::save',
       'Drupal\\menu_ui\\Hook\\MenuUiHooks:formNodeFormSubmit',
     ];
-    ys_core_form_node_form_alter($form, new FormState());
+    \Drupal::service(FormHooks::class)->formNodeFormAlter($form, new FormState());
     $this->assertSame(
-      ['::submitForm', '::save', 'ys_core_menu_ui_node_form_submit'],
+      ['::submitForm', '::save', [FormHooks::class, 'menuUiNodeFormSubmit']],
       $form['actions']['submit']['#submit'],
     );
 
     // No link yet: no hide box.
     $form = $build(0);
-    ys_core_form_node_form_alter($form, new FormState());
+    \Drupal::service(FormHooks::class)->formNodeFormAlter($form, new FormState());
     $this->assertArrayNotHasKey('hidden', $form['menu']['link']);
   }
 

@@ -5,14 +5,16 @@ namespace Drupal\Tests\ys_core\Kernel;
 use Drupal\block_content\Entity\BlockContent;
 use Drupal\block_content\Entity\BlockContentType;
 use Drupal\Core\Form\FormState;
+use Drupal\ys_core\Hook\FormHooks;
 
 /**
  * Tests the configure-block alter on reusable vs inline block placements.
  *
  * Regression test for the bug where adding a reusable (Custom Block Library)
- * Grand Hero block to a page via Layout Builder failed on save with false
- * "… field is required" errors and logged an "Undefined array key block_form"
- * warning in ys_core_form_layout_builder_configure_block_alter().
+ * Grand Hero block to a page via Layout Builder failed on save with false "…
+ * field is required" errors and logged an "Undefined array key block_form"
+ * warning in
+ * \Drupal\ys_core\Hook\FormHooks::formLayoutBuilderConfigureBlockAlter().
  *
  * For a reusable block placement (plugin id block_content:UUID) the entity
  * subform lives at $form['block_form'], not $form['settings']['block_form']
@@ -92,10 +94,10 @@ class GrandHeroReusableBlockFormAlterTest extends YsKernelTestBase {
       // that keeps the inline-only validator off a reusable placement.
       $this->assertSame('grand_hero', ys_core_get_block_type($form, $form_state));
 
-      ys_core_form_layout_builder_configure_block_alter($form, $form_state, $form_id);
+      \Drupal::service(FormHooks::class)->formLayoutBuilderConfigureBlockAlter($form, $form_state, $form_id);
 
       $this->assertNotContains(
-        'ys_core_grand_hero_validate',
+        [FormHooks::class, 'grandHeroValidate'],
         $form['#validate'] ?? [],
         "The grand_hero validate handler must not be attached for a reusable placement ($form_id)."
       );
@@ -124,10 +126,10 @@ class GrandHeroReusableBlockFormAlterTest extends YsKernelTestBase {
 
     $this->assertSame('grand_hero', ys_core_get_block_type($form, $form_state));
 
-    ys_core_form_layout_builder_configure_block_alter($form, $form_state, 'layout_builder_add_block');
+    \Drupal::service(FormHooks::class)->formLayoutBuilderConfigureBlockAlter($form, $form_state, 'layout_builder_add_block');
 
     $this->assertContains(
-      'ys_core_grand_hero_validate',
+      [FormHooks::class, 'grandHeroValidate'],
       $form['#validate'] ?? [],
       'The grand_hero validate handler must be attached for an inline block placement.'
     );

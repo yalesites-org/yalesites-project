@@ -6,6 +6,11 @@ use Drupal\Core\Form\FormState;
 use Drupal\Core\Routing\AdminContext;
 use Drupal\Tests\UnitTestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Drupal\ys_core\Hook\FormHooks;
+use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Session\AccountProxyInterface;
+use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
  * Tests that Layout Builder block forms render their own validation messages.
@@ -45,7 +50,8 @@ class LayoutBuilderBlockFormMessagesTest extends UnitTestCase {
    */
   protected function setUp(): void {
     parent::setUp();
-    // The function under test is procedural, so the file has to be loaded.
+    // The hook class calls helper functions that still live in the module
+    // file, so it has to be loaded.
     require_once dirname(__DIR__, 3) . '/ys_core.module';
 
     // ys_core_form_alter() asks whether this is an admin route before
@@ -55,6 +61,22 @@ class LayoutBuilderBlockFormMessagesTest extends UnitTestCase {
     $container = new ContainerBuilder();
     $container->set('router.admin_context', $admin_context);
     \Drupal::setContainer($container);
+  }
+
+  /**
+   * Builds the hook class under test with inert collaborators.
+   *
+   * @param \Drupal\Core\Config\ConfigFactoryInterface|null $config_factory
+   *   The config factory, or NULL for an inert mock.
+   */
+  private function formHooks(?ConfigFactoryInterface $config_factory = NULL): FormHooks {
+    return new FormHooks(
+      $config_factory ?? $this->createMock(ConfigFactoryInterface::class),
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(EntityTypeManagerInterface::class),
+      new RequestStack(),
+      new \stdClass(),
+    );
   }
 
   /**
@@ -89,7 +111,7 @@ class LayoutBuilderBlockFormMessagesTest extends UnitTestCase {
         "The messages element must come from the alter, not the fixture ($form_id)."
       );
 
-      ys_core_form_layout_builder_configure_block_alter($form, $form_state, $form_id);
+      $this->formHooks()->formLayoutBuilderConfigureBlockAlter($form, $form_state, $form_id);
 
       $this->assertArrayHasKey(
         'status_messages',
@@ -114,7 +136,7 @@ class LayoutBuilderBlockFormMessagesTest extends UnitTestCase {
    */
   public function testCoreAjaxMessagesElementDoesNotDuplicateOurs(): void {
     [$form, $form_state] = $this->blockForm('inline_block:quick_links');
-    ys_core_form_layout_builder_configure_block_alter($form, $form_state, 'layout_builder_update_block');
+    $this->formHooks()->formLayoutBuilderConfigureBlockAlter($form, $form_state, 'layout_builder_update_block');
 
     // Exactly what core does when an Ajax submit fails validation.
     $form['status_messages'] = [
@@ -148,7 +170,7 @@ class LayoutBuilderBlockFormMessagesTest extends UnitTestCase {
   public function testSiteWideFormAlterDoesNotCarryTheAlteration(): void {
     [$form, $form_state] = $this->blockForm('inline_block:quick_links');
 
-    ys_core_form_alter($form, $form_state, 'layout_builder_update_block');
+    $this->formHooks()->formAlter($form, $form_state, 'layout_builder_update_block');
 
     $this->assertArrayNotHasKey('status_messages', $form);
   }

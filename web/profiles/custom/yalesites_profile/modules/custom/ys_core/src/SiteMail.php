@@ -22,7 +22,7 @@ namespace Drupal\ys_core;
  * address is wrong while the form refuses to let them change it.
  *
  * @see \Drupal\ys_core\Form\SiteSettingsForm::validateEmail()
- * @see ys_core_form_layout_builder_configure_block_alter()
+ * @see \Drupal\ys_core\Hook\FormHooks::formLayoutBuilderConfigureBlockAlter()
  */
 final class SiteMail {
 

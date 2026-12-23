@@ -28,11 +28,11 @@ use Drupal\Core\Security\TrustedCallbackInterface;
  * Remove this if core's Inline Form Errors starts wiring aria-describedby
  * itself.
  *
- * @see ys_core_form_alter()
- * @see ys_core_preprocess_form_element()
- * @see ys_core_preprocess_input()
- * @see ys_core_preprocess_fieldset()
- * @see ys_core_element_info_alter()
+ * @see \Drupal\ys_core\Hook\FormHooks::formAlter()
+ * @see \Drupal\ys_core\Hook\PreprocessHooks::preprocessFormElement()
+ * @see \Drupal\ys_core\Hook\PreprocessHooks::preprocessInput()
+ * @see \Drupal\ys_core\Hook\PreprocessHooks::preprocessFieldset()
+ * @see \Drupal\ys_core\Hook\FormHooks::elementInfoAlter()
  */
 final class FormErrorDescription implements TrustedCallbackInterface {
 

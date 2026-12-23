@@ -4,6 +4,7 @@ namespace Drupal\Tests\ys_core\Kernel;
 
 use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\Tests\user\Traits\UserCreationTrait;
+use Drupal\ys_core\Hook\MenuHooks;
 
 /**
  * Tests that the single content sync tab is hidden per user, cache-safely.
@@ -52,7 +53,7 @@ class SingleContentSyncTabCacheTest extends YsKernelTestBase {
   protected function runAlter(): array {
     $data = $this->tabs();
     $cacheability = new CacheableMetadata();
-    ys_core_menu_local_tasks_alter($data, 'entity.node.canonical', $cacheability);
+    \Drupal::service(MenuHooks::class)->menuLocalTasksAlter($data, 'entity.node.canonical', $cacheability);
     return [$data, $cacheability];
   }
 

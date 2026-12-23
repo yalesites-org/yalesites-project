@@ -22,7 +22,7 @@ use Drupal\Core\Security\TrustedCallbackInterface;
  * (yalesites-org/YaleSites-Internal#1575).
  *
  * @see \_webform_form_webform_submission_form_after_build()
- * @see ys_core_form_alter()
+ * @see \Drupal\ys_core\Hook\FormHooks::formAlter()
  * @see \Drupal\ys_layouts\WebformResultsLinkBuilder
  */
 class WebformContextualLinksSuppressor implements TrustedCallbackInterface {

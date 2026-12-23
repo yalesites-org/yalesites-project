@@ -3,6 +3,7 @@
 namespace Drupal\Tests\ys_core\Kernel;
 
 use Drupal\Core\Form\FormState;
+use Drupal\ys_core\Hook\FormHooks;
 
 /**
  * Tests that Layout Builder block dialogs load the details aria-expanded sync.
@@ -24,7 +25,7 @@ class BlockDialogDetailsAriaTest extends YsKernelTestBase {
   public function testLibraryAttached(string $form_id, bool $expected): void {
     $form = [];
     $form_state = new FormState();
-    ys_core_form_alter($form, $form_state, $form_id);
+    \Drupal::service(FormHooks::class)->formAlter($form, $form_state, $form_id);
     $libraries = $form['#attached']['library'] ?? [];
     $this->assertSame($expected, in_array('ys_admin_theme/details_aria_expanded', $libraries, TRUE));
   }
