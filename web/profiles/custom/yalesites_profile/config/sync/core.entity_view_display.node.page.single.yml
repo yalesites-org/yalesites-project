@@ -117,6 +117,7 @@ third_party_settings:
               - tabs
               - text
               - video
+              - wrapped_image
               - wrapped_text_callout
               - office_hours
             'Inline blocks':
@@ -152,6 +153,7 @@ third_party_settings:
               - 'inline_block:tabs'
               - 'inline_block:text'
               - 'inline_block:video'
+              - 'inline_block:wrapped_image'
               - 'inline_block:wrapped_text_callout'
               - 'inline_block:office_hours'
             'YaleSites Layouts': {  }
@@ -206,6 +208,7 @@ third_party_settings:
               - tabs
               - text
               - video
+              - wrapped_image
               - wrapped_text_callout
               - office_hours
             'Inline blocks':
@@ -241,6 +244,7 @@ third_party_settings:
               - 'inline_block:tabs'
               - 'inline_block:text'
               - 'inline_block:video'
+              - 'inline_block:wrapped_image'
               - 'inline_block:wrapped_text_callout'
               - 'inline_block:office_hours'
             'YaleSites Layouts': {  }
