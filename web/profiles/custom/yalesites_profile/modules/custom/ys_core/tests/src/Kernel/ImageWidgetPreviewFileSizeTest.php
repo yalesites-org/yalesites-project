@@ -3,6 +3,7 @@
 namespace Drupal\Tests\ys_core\Kernel;
 
 use Drupal\file\Entity\File;
+use Drupal\ys_core\Hook\PreprocessHooks;
 
 /**
  * Tests that the image widget preview shows the saved file's size.
@@ -58,7 +59,7 @@ class ImageWidgetPreviewFileSizeTest extends YsKernelTestBase {
         'file_' . $file->id() => ['filename' => []],
       ],
     ];
-    ys_core_preprocess_image_widget($variables);
+    \Drupal::service(PreprocessHooks::class)->preprocessImageWidget($variables);
 
     $suffix = (string) $variables['data']['file_' . $file->id()]['filename']['#suffix'];
     $this->assertStringContainsString('<span class="file-size">(2 KB)</span>', $suffix);

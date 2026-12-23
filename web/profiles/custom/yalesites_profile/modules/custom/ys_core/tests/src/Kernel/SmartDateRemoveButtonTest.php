@@ -6,6 +6,7 @@ use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Field\FieldDefinitionInterface;
 use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\Core\Form\FormState;
+use Drupal\ys_core\Hook\FormHooks;
 
 /**
  * Tests that Smart Date rows keep one remove control on Drupal 11.4.
@@ -46,7 +47,14 @@ class SmartDateRemoveButtonTest extends YsKernelTestBase {
     $items->method('getEntity')->willReturn($entity);
 
     $form = ['widget' => $widget];
-    ys_core_field_widget_complete_form_alter($form, new FormState(), ['items' => $items]);
+    // ys_core is not enabled here, so build the hook class by hand.
+    $hooks = new FormHooks(
+      $this->container->get('config.factory'),
+      $this->container->get('current_user'),
+      $this->container->get('entity_type.manager'),
+      $this->container->get('request_stack'),
+    );
+    $hooks->fieldWidgetCompleteFormAlter($form, new FormState(), ['items' => $items]);
     return $form['widget'];
   }
 

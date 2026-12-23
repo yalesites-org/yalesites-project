@@ -9,6 +9,10 @@ use Drupal\Core\Routing\AdminContext;
 use Drupal\Core\Routing\UrlGeneratorInterface;
 use Drupal\Tests\UnitTestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Drupal\ys_core\Hook\FormHooks;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Session\AccountProxyInterface;
+use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
  * Tests the site email warning on Pre-Built Form blocks in Layout Builder.
@@ -27,6 +31,11 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  * @group yalesites
  */
 class WebformBlockSiteMailWarningTest extends UnitTestCase {
+
+  /**
+   * The config factory the current test put in the container.
+   */
+  private ConfigFactoryInterface $configFactory;
 
   /**
    * The path the stubbed URL generator returns for Site Settings.
@@ -121,13 +130,13 @@ class WebformBlockSiteMailWarningTest extends UnitTestCase {
     $form_state = new FormState();
     $form_state->setBuildInfo(['args' => [NULL, NULL, NULL, "inline_block:$block_type"]]);
 
-    ys_core_form_layout_builder_configure_block_alter($form, $form_state, 'layout_builder_update_block');
+    $this->formHooks()->formLayoutBuilderConfigureBlockAlter($form, $form_state, 'layout_builder_update_block');
 
     return $form['settings']['block_form']['email_warning'] ?? NULL;
   }
 
   /**
-   * Puts the services ys_core_form_alter() reaches for in the container.
+   * Puts the services the alter reaches for in the container.
    */
   private function setContainerWithSiteMail(string $site_mail): void {
     $config = $this->createMock(ImmutableConfig::class);
@@ -152,6 +161,20 @@ class WebformBlockSiteMailWarningTest extends UnitTestCase {
     $container->set('url_generator', $url_generator);
     $container->set('string_translation', $this->getStringTranslationStub());
     \Drupal::setContainer($container);
+    $this->configFactory = $factory;
+  }
+
+  /**
+   * Builds the hook class under test with inert collaborators.
+   */
+  private function formHooks(): FormHooks {
+    return new FormHooks(
+      $this->configFactory,
+      $this->createMock(AccountProxyInterface::class),
+      $this->createMock(EntityTypeManagerInterface::class),
+      new RequestStack(),
+      new \stdClass(),
+    );
   }
 
 }

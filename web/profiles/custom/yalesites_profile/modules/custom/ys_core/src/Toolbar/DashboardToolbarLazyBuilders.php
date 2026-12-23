@@ -11,7 +11,7 @@ use Drupal\ys_core\DashboardAnnouncements;
  * Lazy builder that renders the unread-announcements badge on the admin menu.
  *
  * The placeholder is attached to the Dashboard menu link in
- * `ys_core_preprocess_menu()`. Keeping the per-user count behind a lazy
+ * `PreprocessHooks::preprocessMenu()`. Keeping the per-user count behind a lazy
  * builder lets the surrounding admin menu render stay shared across users.
  *
  * The viewer is resolved here rather than passed in as an argument.
