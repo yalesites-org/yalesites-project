@@ -601,12 +601,45 @@ class FormHooks {
       else {
         menu_ui_form_node_form_submit($form, $form_state);
       }
+      if ($id) {
+        // Core 11.5+ saves an existing link only when a field or the revision
+        // state changed, so a lone "Hide from menu" change never reaches the
+        // presave hook. Save the link here when the state still differs.
+        static::saveHiddenState($id, empty($values['hidden']), $form_state->getFormObject()->getEntity());
+      }
     }
     finally {
       if ($id) {
         _ys_core_menu_link_pending_enabled($id, NULL);
       }
     }
+  }
+
+  /**
+   * Saves a menu link whose enabled state core's node save left unchanged.
+   *
+   * Mirrors core's revision handling: a draft node gets a pending link
+   * revision, so the live link changes only when the draft is published.
+   *
+   * @param int|string $id
+   *   The menu link content ID.
+   * @param bool $enabled
+   *   The wanted enabled state.
+   * @param \Drupal\node\NodeInterface $node
+   *   The node being saved.
+   */
+  protected static function saveHiddenState($id, bool $enabled, NodeInterface $node): void {
+    $link = \Drupal::service('entity.repository')->getActive('menu_link_content', $id);
+    if (!$link || $link->isEnabled() === $enabled) {
+      return;
+    }
+    $link = $link->getUntranslated();
+    $link->isDefaultRevision($node->isDefaultRevision());
+    if (!$link->isDefaultRevision()) {
+      $link->setNewRevision();
+    }
+    // The presave hook reads the wanted state while it is still registered.
+    $link->save();
   }
 
   /**

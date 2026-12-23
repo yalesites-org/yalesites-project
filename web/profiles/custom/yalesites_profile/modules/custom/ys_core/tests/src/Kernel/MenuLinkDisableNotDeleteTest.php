@@ -82,6 +82,27 @@ class MenuLinkDisableNotDeleteTest extends YsKernelTestBase {
   }
 
   /**
+   * Hiding a link with no other field changed still saves the hidden state.
+   *
+   * Core 11.5 skips saving an unchanged link, so the state must be saved by
+   * ys_core itself. Core 11.4 always saves, so on it this guards the outcome
+   * rather than the skip.
+   */
+  public function testHideWithNoOtherChange(): void {
+    $node = Node::create(['type' => 'page', 'title' => 'Child']);
+    $node->save();
+    $this->submitMenu($node, ['enabled' => 1]);
+    $links = $this->linksFor($node);
+    $id = key($links);
+
+    $this->submitMenu($node, ['enabled' => 1, 'hidden' => 1, 'entity_id' => $id]);
+    $this->assertFalse($this->linksFor($node)[$id]->isEnabled());
+
+    $this->submitMenu($node, ['enabled' => 1, 'hidden' => 0, 'entity_id' => $id]);
+    $this->assertTrue($this->linksFor($node)[$id]->isEnabled());
+  }
+
+  /**
    * Covers create, hide, show, and uncheck (delete) on published saves.
    */
   public function testHideShowAndRemove(): void {
