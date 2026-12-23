@@ -69,6 +69,7 @@ third_party_settings:
           all_regions:
             'Custom block types':
               - button_link
+              - custom_cards
               - divider
               - embed
               - image
@@ -79,6 +80,7 @@ third_party_settings:
               - office_hours
             'Inline blocks':
               - 'inline_block:button_link'
+              - 'inline_block:custom_cards'
               - 'inline_block:divider'
               - 'inline_block:embed'
               - 'inline_block:event_card'
@@ -158,6 +160,7 @@ third_party_settings:
           sidebar:
             'Custom block types':
               - button_link
+              - custom_cards
               - divider
               - image
               - link_grid
@@ -168,6 +171,7 @@ third_party_settings:
               - office_hours
             'Inline blocks':
               - 'inline_block:button_link'
+              - 'inline_block:custom_cards'
               - 'inline_block:divider'
               - 'inline_block:event_card'
               - 'inline_block:event_condensed'
@@ -247,6 +251,7 @@ third_party_settings:
           sidebar:
             'Custom block types':
               - button_link
+              - custom_cards
               - divider
               - image
               - link_grid
@@ -257,6 +262,7 @@ third_party_settings:
               - office_hours
             'Inline blocks':
               - 'inline_block:button_link'
+              - 'inline_block:custom_cards'
               - 'inline_block:divider'
               - 'inline_block:event_card'
               - 'inline_block:event_condensed'
@@ -281,6 +287,7 @@ third_party_settings:
             'Custom block types':
               - accordion
               - button_link
+              - custom_cards
               - divider
               - embed
               - image
@@ -294,6 +301,7 @@ third_party_settings:
             'Inline blocks':
               - 'inline_block:accordion'
               - 'inline_block:button_link'
+              - 'inline_block:custom_cards'
               - 'inline_block:divider'
               - 'inline_block:embed'
               - 'inline_block:event_card'

@@ -217,6 +217,7 @@ third_party_settings:
             'Custom block types':
               - accordion
               - button_link
+              - custom_cards
               - divider
               - image
               - link_grid
@@ -229,6 +230,7 @@ third_party_settings:
             'Inline blocks':
               - 'inline_block:accordion'
               - 'inline_block:button_link'
+              - 'inline_block:custom_cards'
               - 'inline_block:divider'
               - 'inline_block:event_card'
               - 'inline_block:event_condensed'
@@ -311,6 +313,7 @@ third_party_settings:
             'Custom block types':
               - accordion
               - button_link
+              - custom_cards
               - divider
               - image
               - link_grid
@@ -323,6 +326,7 @@ third_party_settings:
             'Inline blocks':
               - 'inline_block:accordion'
               - 'inline_block:button_link'
+              - 'inline_block:custom_cards'
               - 'inline_block:divider'
               - 'inline_block:event_card'
               - 'inline_block:event_condensed'
