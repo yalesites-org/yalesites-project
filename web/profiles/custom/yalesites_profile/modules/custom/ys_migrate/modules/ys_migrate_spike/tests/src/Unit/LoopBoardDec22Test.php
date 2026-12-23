@@ -392,4 +392,12 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertSame('Links', $parts[1]['heading']);
   }
 
+  /**
+   * A body's opening heading, for a sidebar box with no block title.
+   */
+  public function testLeadHeading(): void {
+    $this->assertSame('Other Christian Organizations at Yale', HtmlToLayoutBuilder::leadHeading("<h5>Other Christian Organizations at Yale</h5>\n<ul><li><a href=\"/a\">A</a></li></ul>"));
+    $this->assertSame('', HtmlToLayoutBuilder::leadHeading('<ul><li><a href="/a">A</a></li></ul><h5>Late</h5>'));
+  }
+
 }

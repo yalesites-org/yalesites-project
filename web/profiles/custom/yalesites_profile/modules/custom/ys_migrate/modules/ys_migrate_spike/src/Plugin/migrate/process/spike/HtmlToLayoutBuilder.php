@@ -2374,9 +2374,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $only_links = $logo_only ? [] : self::linkListLinks((string) $custom->body);
       if ($only_links) {
         $items = array_map(static fn($l) => ['uri' => self::linkUri($l['url']), 'title' => $l['title']], $only_links);
-        $list = $this->paragraph('link_list', ['field_links' => $items, 'field_list_heading' => $label]);
+        // Cycle 7 (ygscf): a box with no block title but its own heading
+        // above the links keeps that heading.
+        $list_heading = $label !== '' ? $label : self::leadHeading((string) $custom->body);
+        $list = $this->paragraph('link_list', ['field_links' => $items, 'field_list_heading' => $list_heading]);
         $blocks[] = $this->block('link_grid', 'Link Grid', ['field_link_lists' => [$list]]);
-        $this->report('Sidebar box of links became a Link Grid in the sidebar (ruling 2): ' . ($label ?: $b->delta));
+        $this->report('Sidebar box of links became a Link Grid in the sidebar (ruling 2): ' . ($list_heading ?: $b->delta));
         $this->shareSidebarBox($share_key, array_slice($blocks, $start), $label ?: (string) $b->delta, 0);
         continue;
       }
@@ -8746,6 +8749,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return NULL;
     }
     return self::imagePiece($img) + ['caption' => $text];
+  }
+
+  /**
+   * The text of a heading that opens an HTML body, else ''.
+   */
+  public static function leadHeading(string $html): string {
+    if (!preg_match('#^\s*(?:<p>\s*(?:&nbsp;|\xC2\xA0)?\s*</p>\s*)*<h([2-6])\b[^>]*>(.*?)</h\1>#is', $html, $m)) {
+      return '';
+    }
+    $text = self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($m[2]), ENT_QUOTES | ENT_HTML5)));
+    return mb_strlen($text) <= 120 ? $text : '';
   }
 
   /**
