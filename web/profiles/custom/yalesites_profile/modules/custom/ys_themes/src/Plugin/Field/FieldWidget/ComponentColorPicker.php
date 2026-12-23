@@ -168,9 +168,13 @@ class ComponentColorPicker extends OptionsSelectWidget implements ContainerFacto
     $global_theme = $element['#global_theme'] ?? 'one';
     $selected_value = $element['#selected_value'] ?? NULL;
     $color_styles = $element['#color_styles'] ?? [];
+    // Optional headings for the dropdown, set by a form that wants them (for
+    // example "From your palette"): a list of ['label' => ..., 'keys' =>
+    // [...]].
+    $palette_groups = $element['#palette_groups'] ?? [];
 
     // Remove the palette data from the element.
-    unset($element['#palette_options'], $element['#global_theme'], $element['#selected_value'], $element['#color_styles']);
+    unset($element['#palette_options'], $element['#global_theme'], $element['#selected_value'], $element['#color_styles'], $element['#palette_groups']);
 
     // Normalize selected value to string.
     $selected_value_string = '';
@@ -206,6 +210,7 @@ class ComponentColorPicker extends OptionsSelectWidget implements ContainerFacto
       '#theme' => 'component_color_picker',
       '#group_label' => $element['#title'] ?? NULL,
       '#palette_options' => $safe_palette_options,
+      '#palette_groups' => $palette_groups,
       '#global_theme' => $global_theme,
       '#selected_value' => $selected_value_string,
       '#color_info' => $color_info,

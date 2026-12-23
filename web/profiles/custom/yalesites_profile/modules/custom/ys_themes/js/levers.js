@@ -1,8 +1,67 @@
 ((Drupal) => {
+  /**
+   * Re-colors and re-names the dropdown options that follow the palette.
+   *
+   * Each such option, and the copy of it on the closed control, carries the
+   * palette slot it reads (data-slot). Fixed colors and palette strips carry
+   * none and are left as they are.
+   *
+   * @param {HTMLElement} root
+   *   The element holding the dropdowns.
+   * @param {Object} slots
+   *   The chosen palette's slots: { 'slot-one': { hex, name }, ... }.
+   */
+  function applyPaletteToDropdowns(root, slots) {
+    root
+      .querySelectorAll('.palette-dropdown-swatch[data-slot]')
+      .forEach((el) => {
+        const color = slots[`slot-${el.dataset.slot}`];
+        if (color) {
+          el.dataset.hex = color.hex;
+          el.style.setProperty('background-color', color.hex);
+        }
+      });
+    root.querySelectorAll('.palette-dropdown-text[data-slot]').forEach((el) => {
+      const color = slots[`slot-${el.dataset.slot}`];
+      if (color) {
+        const name = el.querySelector('.palette-dropdown-name');
+        const hex = el.querySelector('.palette-dropdown-hex');
+        if (name) {
+          name.textContent = color.name;
+        }
+        if (hex) {
+          hex.textContent = color.hex;
+        }
+      }
+    });
+    root
+      .querySelectorAll('.palette-dropdown-option[data-slot]')
+      .forEach((option) => {
+        const color = slots[`slot-${option.dataset.slot}`];
+        if (color) {
+          option.setAttribute('aria-label', `${color.name} - ${color.hex}`);
+        }
+      });
+    // The hidden select's own option text, which is what a screen reader
+    // reads if the select is reached.
+    root.querySelectorAll('select.ys-themes--setting').forEach((select) => {
+      const picker = select.closest('.component-color-picker-wrapper');
+      select.querySelectorAll('option').forEach((option) => {
+        const match = picker?.querySelector(
+          `.palette-dropdown-option[data-palette="${option.value}"][data-slot]`,
+        );
+        const color = match && slots[`slot-${match.dataset.slot}`];
+        if (color) {
+          option.textContent = `${color.name} - ${color.hex}`;
+        }
+      });
+    });
+  }
+
   Drupal.behaviors.ysLevers = {
     attach(context, settings) {
       // eslint-disable-line
-      once('ysLevers', '.layout-container', context).forEach((element) => {
+      once('ysLevers', '.layout-container', context).forEach(() => {
         // Update root CSS variables
         function updateRoot(selector, value) {
           const prefix = selector.match(/--([a-z]*[0-9]*)/g);
@@ -29,21 +88,24 @@
         }
 
         function initStyleDrawer() {
+          // Each setting is a hidden select; the dropdown beside it sets its
+          // value and fires a change event, which previews the page behind
+          // the panel before anything is saved.
           const formItems = context.querySelectorAll(
-            'input.ys-themes--setting',
+            'select.ys-themes--setting',
           );
 
-          for (let i = 0; i < formItems.length; i++) {
-            formItems[i].addEventListener('click', (event) => {
-              const { propType, selector } = event.target.dataset;
+          formItems.forEach((select) => {
+            select.addEventListener('change', () => {
+              const { propType, selector } = select.dataset;
               if (propType === 'root') {
-                updateRoot(selector, formItems[i].value);
+                updateRoot(selector, select.value);
               }
               if (propType === 'element') {
-                updateElement(selector, formItems[i].value);
+                updateElement(selector, select.value);
               }
             });
-          }
+          });
         }
 
         // Wait for the drawer items to become available before init.
@@ -52,93 +114,27 @@
         }, 0);
       });
 
-      //
-      // Add Checked (checked = "checked") attribute to clicked radio elements
-      // to visually identify the active clicked theme option.
-      //
-
-      // Get all radio inputs in the glogal_theme name group
-      const radioInputs = document.querySelectorAll(
-        'input[name="global_theme"]',
-      );
-
-      // Add event listener to each radio input
-      radioInputs.forEach((input) => {
-        input.addEventListener('change', function () {
-          if (this.checked) {
-            this.setAttribute('checked', 'checked');
-
-            // Remove the 'checked' attribute from other radio inputs
-            radioInputs.forEach((otherInput) => {
-              if (otherInput !== this) {
-                otherInput.removeAttribute('checked');
-              }
-            });
-          }
-
-          // Re-tint the swatches that follow the palette (button, header,
-          // footer, book navigation) so they preview the palette just picked
-          // rather than the saved one. The palette swatches themselves are
-          // excluded: each one shows its own palette.
-          //
-          // The newly selected palette is this radio's own value -- the page
-          // used to be asked for it via div[data-global-theme], which only
-          // exists on front-end pages and so is null on the settings page.
-          const slotColors = (settings.ysThemes || {}).paletteColors || {};
-          const paletteColors = slotColors[this.value];
-
-          if (paletteColors) {
-            document
-              .querySelectorAll('span.component-color[data-slot]')
-              .forEach((swatch) => {
-                const hex = paletteColors[`slot-${swatch.dataset.slot}`];
-                if (hex) {
-                  swatch.style.background = hex;
-                }
-              });
-          }
-        });
-      });
-
-      // Function to handle radio input checked behavior based on radio element selection.
-      // Note: 'global_theme' is excluded because we're doing the same thing above,
-      // but adding on to it.
-      function handleRadioInputs(radioGroup) {
-        // Get references to the radio input elements within the specified group
-        const groupInputs = document.querySelectorAll(radioGroup);
-
-        // Add event listener to each radio input
-        groupInputs.forEach((input) => {
-          input.addEventListener('change', function () {
-            if (this.checked) {
-              this.setAttribute('checked', 'checked');
-              // Remove the 'checked' attribute from other radio inputs
-              groupInputs.forEach((otherInput) => {
-                if (otherInput !== this) {
-                  otherInput.removeAttribute('checked');
-                }
-              });
+      // Picking a palette re-tints the swatches, names and hex codes of the
+      // settings that follow it, so they preview the palette just picked
+      // rather than the saved one. The palette options themselves are
+      // excluded: each one shows its own palette. The newly selected palette
+      // is the select's own value; the page cannot be asked for it, because
+      // div[data-global-theme] only exists on front-end pages.
+      once('ysLeversPalette', 'select[name="global_theme"]', context).forEach(
+        (select) => {
+          select.addEventListener('change', () => {
+            const slots = ((settings.ysThemes || {}).paletteSlots || {})[
+              select.value
+            ];
+            const form = select.closest('form');
+            if (slots && form) {
+              applyPaletteToDropdowns(form, slots);
+              // Summaries read the dropdowns, so they update after them.
+              form.dispatchEvent(new CustomEvent('ysThemesPaletteChanged'));
             }
           });
-        });
-      }
-
-      // Store radio input groups in an array
-      const radioGroups = [
-        'input[name="nav_position"]',
-        'input[name="nav_type"]',
-        'input[name="button_theme"]',
-        'input[name="book_navigation"]',
-        'input[name="header_theme"]',
-        'input[name="header_accent"]',
-        'input[name="footer_theme"]',
-        'input[name="footer_accent"]',
-      ];
-
-      // Apply the function to each radio input group
-      radioGroups.forEach((group) => {
-        handleRadioInputs(group);
-      });
+        },
+      );
     },
   };
 })(Drupal);

@@ -368,6 +368,33 @@ class ColorTokenResolver {
   }
 
   /**
+   * Maps every palette's slots to their hex values and color names.
+   *
+   * Like getSlotHexMap(), plus the name, so the settings form can update the
+   * names shown in its dropdowns when a different palette is selected.
+   *
+   * @return array
+   *   Keyed by theme ID then by slot, e.g.
+   *   ['one' => ['slot-one' => ['hex' => '#00366b', 'name' => 'Blue Yale']]].
+   */
+  public function getSlotMap() {
+    $map = [];
+    foreach ($this->getGlobalThemeColors() as $theme_id => $theme) {
+      foreach ($theme['colors'] ?? [] as $slot => $color) {
+        if (!empty($color['hex'])) {
+          $name = $color['name'] ?? '';
+          $map[$theme_id][$slot] = [
+            'hex' => $color['hex'],
+            'name' => $name === 'Basic White' ? 'White' : $name,
+          ];
+        }
+      }
+    }
+
+    return $map;
+  }
+
+  /**
    * Tells whether a token value is a 3 or 6 digit hex color.
    *
    * @param mixed $value

@@ -288,6 +288,16 @@
       option.setAttribute('id', `${baseId}-option-${index}`);
     });
 
+    // Group headings are named by id, and these ids must not repeat when a
+    // form holds several pickers.
+    list.querySelectorAll('.palette-dropdown-group').forEach((group, index) => {
+      const heading = group.querySelector('.palette-dropdown-group-heading');
+      if (heading) {
+        heading.setAttribute('id', `${baseId}-group-${index}`);
+        group.setAttribute('aria-labelledby', heading.id);
+      }
+    });
+
     let activeOption = null;
 
     function isOpen() {

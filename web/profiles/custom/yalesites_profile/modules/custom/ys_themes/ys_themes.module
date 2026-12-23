@@ -308,12 +308,24 @@ function ys_themes_theme($existing, $type, $theme, $path) {
         'display' => 'swatches',
         'group_label' => NULL,
         'palette_options' => [],
+        // Dropdown only: optional headings, as a list of ['label', 'keys'].
+        'palette_groups' => [],
         'global_theme' => 'one',
         'selected_value' => NULL,
         'color_info' => [],
       ],
       'template' => 'component-color-picker',
     ],
+  ];
+
+  // Title of a section on the theme settings form: its name, plus a summary of
+  // the colors currently chosen in it, which stays visible while it is closed.
+  $items['ys_themes_section_title'] = [
+    'variables' => [
+      'title' => NULL,
+      'summary' => [],
+    ],
+    'template' => 'form/ys-themes-section-title',
   ];
 
   // Swatch labels for the theme settings form. Formdazzle sets each radio's
