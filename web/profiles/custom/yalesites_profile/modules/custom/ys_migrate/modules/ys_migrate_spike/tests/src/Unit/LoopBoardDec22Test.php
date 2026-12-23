@@ -364,4 +364,16 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertStringContainsString('<h2>The Facility</h2>', $json);
   }
 
+  /**
+   * Prose typed as a heading becomes a paragraph; real headings stay.
+   */
+  public function testProseHeadings(): void {
+    $json = json_encode(HtmlToLayoutBuilder::splitHtml('<h2>OIS 2026</h2><h5>Dear Class of 2030,</h5><h5>We are so excited to welcome you to Yale and New Haven!</h5><h5>Organizers:</h5><h5>What is a long question about the program?</h5><p>Text.</p>'), JSON_UNESCAPED_SLASHES);
+    $this->assertStringContainsString('<p>Dear Class of 2030,</p>', $json);
+    $this->assertStringContainsString('<p>We are so excited to welcome you to Yale and New Haven!</p>', $json);
+    $this->assertStringContainsString('<h2>OIS 2026</h2>', $json);
+    $this->assertStringNotContainsString('<p>Organizers:</p>', $json);
+    $this->assertStringNotContainsString('<p>What is a long', $json);
+  }
+
 }

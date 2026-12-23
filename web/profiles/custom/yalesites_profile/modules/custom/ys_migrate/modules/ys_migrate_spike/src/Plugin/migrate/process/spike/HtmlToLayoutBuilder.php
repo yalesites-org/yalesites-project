@@ -6690,6 +6690,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     self::unclosedHeadings($root);
+    self::proseHeadings($root);
     self::fileLinkHeadings($doc, $root);
     self::shiftH1($doc, $root);
     self::divParagraphs($doc, $root);
@@ -7422,6 +7423,39 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return $paras ? '<div data-spike-notice="' . htmlspecialchars($title, ENT_QUOTES) . '">' . $body . '</div>' : NULL;
+  }
+
+  /**
+   * A heading that holds prose becomes a paragraph.
+   *
+   * Cycle 7 (OIS homepage): D7 styled h5 as small capitals, so editors typed
+   * whole paragraphs and a "Dear Class of 2030," salutation as h5. An h5 or
+   * h6 over 160 characters, of 6 or more words ending in "." or "!", or
+   * ending in a comma reads as text. Larger headings keep the emphasized-line
+   * rule, and questions stay headings (FAQ accordions).
+   */
+  public static function proseHeadings(\DOMElement $root): int {
+    $changed = 0;
+    foreach (iterator_to_array((new \DOMXPath($root->ownerDocument))->query('.//h5|.//h6', $root)) as $h) {
+      $text = trim(preg_replace('/\s+/u', ' ', $h->textContent));
+      if ($text === '') {
+        continue;
+      }
+      $words = count(explode(' ', $text));
+      $prose = mb_strlen($text) > 160
+        || ($words >= 6 && preg_match('/[.!]["\x{201D}\x{2019}\)]?$/u', $text))
+        || ($words >= 2 && str_ends_with($text, ','));
+      if (!$prose) {
+        continue;
+      }
+      $p = $root->ownerDocument->createElement('p');
+      while ($h->firstChild) {
+        $p->appendChild($h->firstChild);
+      }
+      $h->parentNode->replaceChild($p, $h);
+      $changed++;
+    }
+    return $changed;
   }
 
   /**
