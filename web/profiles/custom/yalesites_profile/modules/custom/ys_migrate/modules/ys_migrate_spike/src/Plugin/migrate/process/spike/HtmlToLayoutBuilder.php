@@ -6689,6 +6689,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $img->parentNode->replaceChild($doc->createTextNode($mail), $img);
       }
     }
+    self::unclosedHeadings($root);
     self::fileLinkHeadings($doc, $root);
     self::shiftH1($doc, $root);
     self::divParagraphs($doc, $root);
@@ -7421,6 +7422,38 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return $paras ? '<div data-spike-notice="' . htmlspecialchars($title, ENT_QUOTES) . '">' . $body . '</div>' : NULL;
+  }
+
+  /**
+   * Ends a heading D7 left unclosed, at its first block-level child.
+   *
+   * Cycle 4 (microprobe homepage): "<h1><img>Title" with no </h1> made the
+   * whole body one heading, and the floated photo in it was lost. The
+   * heading keeps its own inline start; the rest moves out after it.
+   */
+  public static function unclosedHeadings(\DOMElement $root): int {
+    $moved = 0;
+    $block = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'p', 'ul', 'ol', 'table', 'blockquote', 'section', 'article', 'dl', 'pre', 'figure', 'hr'];
+    foreach (iterator_to_array((new \DOMXPath($root->ownerDocument))->query('.//h1|.//h2|.//h3|.//h4|.//h5|.//h6', $root)) as $h) {
+      $first = NULL;
+      foreach ($h->childNodes as $child) {
+        if ($child instanceof \DOMElement && in_array(strtolower($child->nodeName), $block, TRUE)) {
+          $first = $child;
+          break;
+        }
+      }
+      if (!$first || !$h->parentNode) {
+        continue;
+      }
+      $after = $h->nextSibling;
+      while ($first) {
+        $next = $first->nextSibling;
+        $h->parentNode->insertBefore($first, $after);
+        $first = $next;
+      }
+      $moved++;
+    }
+    return $moved;
   }
 
   /**

@@ -352,4 +352,16 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertSame('Embedded content', HtmlToLayoutBuilder::embedTitle('https://example.com/x', ''));
   }
 
+  /**
+   * An unclosed heading ends at its first block child; its photo is kept.
+   */
+  public function testUnclosedHeading(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<h1><img alt="" src="/f/probe.jpg" width="300" height="269">The Facility<h5><a href="/d">The Department</a></h5><div>Body text here.</div>');
+    $json = json_encode($parts, JSON_UNESCAPED_SLASHES);
+    $this->assertStringContainsString('"type":"image"', $json);
+    $this->assertStringContainsString('/f/probe.jpg', $json);
+    $this->assertStringContainsString('Body text here.', $json);
+    $this->assertStringContainsString('<h2>The Facility</h2>', $json);
+  }
+
 }
