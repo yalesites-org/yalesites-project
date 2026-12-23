@@ -52,6 +52,26 @@ final class D7Context {
   }
 
   /**
+   * Whether D7's front page node redirects to node $nid.
+   *
+   * Cycle 1 (changlab): the live front is then $nid at its own path, so
+   * "<front>" visibility rules don't match it.
+   */
+  public static function frontRedirectsTo(int $nid): bool {
+    if (!preg_match('#^node/(\d+)$#', self::frontSystemPath(), $fm) || (int) $fm[1] === $nid) {
+      return FALSE;
+    }
+    $db = self::db();
+    if (!$db->schema()->tableExists('redirect')) {
+      return FALSE;
+    }
+    $alias = static fn(string $src): string => (string) $db->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => $src])->fetchField();
+    $from = array_filter([$fm[0], $alias($fm[0])]);
+    $to = array_filter(["node/$nid", $alias("node/$nid")]);
+    return (bool) $db->query('SELECT 1 FROM {redirect} WHERE status = 1 AND source IN (:f[]) AND TRIM(LEADING \'/\' FROM redirect) IN (:t[])', [':f[]' => $from, ':t[]' => $to])->fetchField();
+  }
+
+  /**
    * D7's site_frontpage as a system path (an alias resolved to node/N).
    */
   public static function frontSystemPath(): string {
@@ -83,7 +103,7 @@ final class D7Context {
       // Cycle 1 (changlab, 2026-12-22): D7's front page is another node that
       // redirects to this one, so the live page sits at its own path and
       // "<front>" never matches it (the contact box D7 hid on <front> shows).
-      if ($is_front && $nid && preg_match('#^node/(\d+)$#', self::frontSystemPath(), $fm) && (int) $fm[1] !== $nid) {
+      if ($is_front && $nid && self::frontRedirectsTo($nid)) {
         $is_front = FALSE;
       }
     }
