@@ -313,4 +313,34 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertFalse(HtmlToLayoutBuilder::isStarterStory('Tree of life of fish almost complete'));
   }
 
+  /**
+   * An envelope icon in an email link becomes the link's words.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::mailIconText
+   */
+  public function testMailIconText(): void {
+    $json = json_encode(HtmlToLayoutBuilder::splitHtml('<div><strong>Steve Chang</strong> <a href="mailto:s@yale.edu"><img alt="Email Steve Chang" src="/sites/default/files/images/mail.png" style="width:20px; height:20px" /></a></div>'), JSON_UNESCAPED_SLASHES);
+    $this->assertStringContainsString('Email Steve Chang</a>', $json);
+    $this->assertStringNotContainsString('"image"', $json);
+    $json = json_encode(HtmlToLayoutBuilder::splitHtml('<p><a href="mailto:s@yale.edu"><img alt="" src="/m.png" width="16" height="16"></a></p>'), JSON_UNESCAPED_SLASHES);
+    $this->assertStringContainsString('>Email</a>', $json);
+    // A real photo linked to email stays an image.
+    $json = json_encode(HtmlToLayoutBuilder::splitHtml('<p><a href="mailto:s@yale.edu"><img alt="Steve" src="/s.jpg" width="150" height="150"></a></p>'), JSON_UNESCAPED_SLASHES);
+    $this->assertStringNotContainsString('>Email</a>', $json);
+  }
+
+  /**
+   * An address under a logo stays text with its lines.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::splitHtml
+   */
+  public function testAddressUnderLogoNotCaption(): void {
+    $json = json_encode(HtmlToLayoutBuilder::splitHtml('<p><img alt="" src="/l.png" style="width:115px; height:115px" /><br /><strong>100 College Street</strong><br />Department of Psychology<br />New Haven, CT 06520</p>'), JSON_UNESCAPED_SLASHES);
+    $this->assertStringNotContainsString('"caption":"100 College', $json);
+    $this->assertStringContainsString('Department of Psychology<br', $json);
+    // A one-line caption is still a caption.
+    $json = json_encode(HtmlToLayoutBuilder::splitHtml('<p><img alt="" src="/l.png" width="300" height="200"><br>Students at the lab, 2024</p>'), JSON_UNESCAPED_SLASHES);
+    $this->assertStringContainsString('"caption":"Students at the lab, 2024"', $json);
+  }
+
 }

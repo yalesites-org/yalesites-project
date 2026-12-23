@@ -6681,6 +6681,14 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (BlockGaps::styledQuotes($doc, $root)) {
       self::$splitNotes[] = 'A quote-styled or italic quoted paragraph became a Quote block (block-gap-quote-classed)';
     }
+    // Cycle 1 (changlab /people): a small envelope icon as an email link
+    // became a full-width image. The link keeps words instead: the icon's
+    // alt text, else "Email".
+    foreach (iterator_to_array($doc->getElementsByTagName('img')) as $img) {
+      if ($img->parentNode && ($mail = self::mailIconText($img)) !== NULL) {
+        $img->parentNode->replaceChild($doc->createTextNode($mail), $img);
+      }
+    }
     self::fileLinkHeadings($doc, $root);
     self::shiftH1($doc, $root);
     self::divParagraphs($doc, $root);
@@ -7413,6 +7421,29 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return $paras ? '<div data-spike-notice="' . htmlspecialchars($title, ENT_QUOTES) . '">' . $body . '</div>' : NULL;
+  }
+
+  /**
+   * The words for an icon-sized image (32 pixels or less) in an email link.
+   *
+   * NULL when the image isn't one: not in a mailto link, or bigger, or with
+   * no size in its tag.
+   */
+  public static function mailIconText(\DOMElement $img): ?string {
+    $a = $img->parentNode;
+    while ($a instanceof \DOMElement && !in_array(strtolower($a->tagName), ['a', 'p', 'div', 'li', 'td'], TRUE)) {
+      $a = $a->parentNode;
+    }
+    if (!$a instanceof \DOMElement || strtolower($a->tagName) !== 'a' || !preg_match('/^\s*mailto:/i', (string) $a->getAttribute('href'))) {
+      return NULL;
+    }
+    $dim = static fn(string $d): int => (int) $img->getAttribute($d) ?: (preg_match('/(?:^|;)\s*' . $d . '\s*:\s*(\d+)px/i', (string) $img->getAttribute('style'), $m) ? (int) $m[1] : 0);
+    [$w, $h] = [$dim('width'), $dim('height')];
+    if (!$w || !$h || $w > 32 || $h > 32) {
+      return NULL;
+    }
+    $alt = self::trimSpace((string) $img->getAttribute('alt'));
+    return $alt !== '' && mb_strlen($alt) <= 60 && !preg_match('/\.(png|gif|jpe?g|svg)$/i', $alt) ? $alt : 'Email';
   }
 
   /**
@@ -8639,6 +8670,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     $text = trim(preg_replace('/\s+/u', ' ', $el->textContent));
     if (trim($before) !== '' || $text === '' || mb_strlen($text) > 220) {
+      return NULL;
+    }
+    // Cycle 1 (changlab sidebar): an address under a logo, three or more
+    // lines split by <br>, is text, not a caption (a caption lost its lines).
+    $lines = preg_split('#<br\s*/?>#i', (string) $el->ownerDocument->saveHTML($el));
+    if (count(array_filter($lines, static fn($l) => trim(html_entity_decode(strip_tags($l), ENT_QUOTES | ENT_HTML5), " \t\n\r\0\x0B\xC2\xA0") !== '')) >= 3) {
       return NULL;
     }
     return self::imagePiece($img) + ['caption' => $text];
