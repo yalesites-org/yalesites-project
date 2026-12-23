@@ -4,6 +4,7 @@ status: true
 dependencies:
   config:
     - block_content.type.grand_hero
+    - field.field.block_content.grand_hero.field_button_style_consistency
     - field.field.block_content.grand_hero.field_heading
     - field.field.block_content.grand_hero.field_heading_level
     - field.field.block_content.grand_hero.field_instructions
@@ -14,6 +15,7 @@ dependencies:
     - field.field.block_content.grand_hero.field_padding_options
     - field.field.block_content.grand_hero.field_replace_heading_with_image
     - field.field.block_content.grand_hero.field_style_color
+    - field.field.block_content.grand_hero.field_style_cta_type
     - field.field.block_content.grand_hero.field_style_position
     - field.field.block_content.grand_hero.field_style_variation
     - field.field.block_content.grand_hero.field_style_video_playback
@@ -28,6 +30,13 @@ targetEntityType: block_content
 bundle: grand_hero
 mode: default
 content:
+  field_button_style_consistency:
+    type: list_key
+    label: hidden
+    settings: {  }
+    third_party_settings: {  }
+    weight: 14
+    region: content
   field_heading:
     type: text_default
     label: hidden
@@ -100,6 +109,13 @@ content:
     settings: {  }
     third_party_settings: {  }
     weight: 3
+    region: content
+  field_style_cta_type:
+    type: list_key
+    label: hidden
+    settings: {  }
+    third_party_settings: {  }
+    weight: 13
     region: content
   field_style_position:
     type: list_key

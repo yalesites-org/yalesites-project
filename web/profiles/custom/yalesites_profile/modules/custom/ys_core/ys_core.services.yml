@@ -63,6 +63,11 @@ services:
     arguments: ['@ys_core.platform_admin_checker']
     tags:
       - { name: access_check, applies_to: _ys_core_platform_admin }
+  # Limits the Add user route (local accounts) to platform admins.
+  ys_core.user_admin_create_route_subscriber:
+    class: Drupal\ys_core\Routing\UserAdminCreateRouteSubscriber
+    tags:
+      - { name: event_subscriber }
   # Manages platform-admin-only settings sections (extensible plugin type).
   ys_core.platform_admin_setting_manager:
     class: Drupal\ys_core\PlatformAdminSettingManager
