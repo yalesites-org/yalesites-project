@@ -426,13 +426,25 @@ class HtmlToLayoutBuilderTest extends UnitTestCase {
   }
 
   /**
-   * An image that isn't floated still becomes its own image block.
+   * A wide image that isn't floated still becomes its own image block.
    *
    * @covers ::splitHtml
    */
   public function testUnfloatedImageStaysAnImage(): void {
-    $parts = HtmlToLayoutBuilder::splitHtml('<p><img src="/sites/default/files/a.jpg" style="width:100px"></p>');
+    $parts = HtmlToLayoutBuilder::splitHtml('<p><img src="/sites/default/files/a.jpg" style="width:241px"></p>');
     $this->assertSame([['type' => 'image', 'src' => '/sites/default/files/a.jpg', 'alt' => '']], $parts);
+  }
+
+  /**
+   * An image D7 draws narrow comes over Small, even when it isn't floated.
+   *
+   * @covers ::splitHtml
+   */
+  public function testNarrowImageComesOverSmall(): void {
+    $parts = HtmlToLayoutBuilder::splitHtml('<p><img src="/sites/default/files/a.jpg" style="width:240px"></p>');
+    $this->assertSame('wrapped', $parts[0]['type']);
+    $this->assertSame('left', $parts[0]['position']);
+    $this->assertTrue($parts[0]['small']);
   }
 
   /**

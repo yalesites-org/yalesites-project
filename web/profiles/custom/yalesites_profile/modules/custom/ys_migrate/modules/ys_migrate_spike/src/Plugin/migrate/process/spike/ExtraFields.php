@@ -33,7 +33,7 @@ class ExtraFields extends ProcessPluginBase {
   /**
    * Field types that read as a line of text.
    */
-  private const TEXT_TYPES = ['text', 'text_long', 'text_with_summary', 'link_field', 'email', 'list_text', 'list_integer', 'number_integer', 'datetime', 'date', 'datestamp'];
+  private const TEXT_TYPES = ['text', 'text_long', 'text_with_summary', 'link_field', 'email', 'list_text', 'list_integer', 'number_integer', 'number_decimal', 'number_float', 'datetime', 'date', 'datestamp'];
 
   /**
    * {@inheritdoc}
@@ -123,15 +123,32 @@ class ExtraFields extends ProcessPluginBase {
       $skip = array_merge($skip, array_values(array_filter(PersonNode::picks((string) $type))));
     }
     $fields = [];
+    // Loop round 7 (wggc papers): a page-like type's own image and file
+    // fields D7 showed (the paper's photo above its text, the PDF link) were
+    // dropped; only galleries came over.
+    $lead_images = [];
+    $file_fields = [];
     foreach ($instances as $i) {
       $data = @unserialize((string) $i->data, ['allowed_classes' => FALSE]) ?: [];
       if (in_array($i->field_name, $skip, TRUE) || !FieldShown::shown($data)) {
         continue;
       }
+      if ($page_mode && !$collections_only && $entity === 'node') {
+        if ($i->type === 'image' && (int) $i->cardinality === 1) {
+          $lead_images[] = (string) $i->field_name;
+        }
+        elseif ($i->type === 'file') {
+          $file_fields[] = ['name' => (string) $i->field_name, 'label' => ($data['display']['default']['label'] ?? 'above') === 'hidden' ? '' : trim((string) ($data['label'] ?? ''))];
+        }
+      }
       // Rule gaps (Michael, 2026-12-03, terms): every migrated node keeps its
       // D7 terms as real terms, pages included.
       $term_field = $i->type === 'taxonomy_term_reference' && !$profile;
-      if (!$term_field && (in_array($i->type, ['field_collection', 'paragraphs'], TRUE) ? !$page_mode : ($collections_only || (!in_array($i->type, ['taxonomy_term_reference', 'entityreference'], TRUE) && !in_array($i->type, self::TEXT_TYPES, TRUE))))) {
+      // Nursing-notes board (Michael, 2026-12-21, hand-picked-cards-placed):
+      // items D7 draws in place (a homepage's picked cards) come over on
+      // pages and homepage nodes alike.
+      $picked = $page_mode && $i->type === 'entityreference' && ($data['display']['default']['type'] ?? '') === 'entityreference_entity_view';
+      if (!$term_field && !$picked && (in_array($i->type, ['field_collection', 'paragraphs'], TRUE) ? !$page_mode : ($collections_only || (!in_array($i->type, ['taxonomy_term_reference', 'entityreference'], TRUE) && !in_array($i->type, self::TEXT_TYPES, TRUE))))) {
         continue;
       }
       $fields[] = [
@@ -144,10 +161,59 @@ class ExtraFields extends ProcessPluginBase {
         'link_pages' => $page_mode,
         'cardinality' => (int) ($i->cardinality ?? -1),
         'widget' => (string) ($data['widget']['type'] ?? ''),
+        'view_mode' => ($data['display']['default']['type'] ?? '') === 'entityreference_entity_view' ? (string) ($data['display']['default']['settings']['view_mode'] ?? 'default') : '',
+        'number' => str_starts_with((string) $i->type, 'number_') ? ['display' => (array) ($data['display']['default']['settings'] ?? []), 'instance' => (array) ($data['settings'] ?? [])] : NULL,
       ];
     }
-    usort($fields, static fn($a, $b) => $a['weight'] <=> $b['weight']);
+    // Loop round 8 (naturewalk trees): D7 drew a page-like type's fields in
+    // its field groups (Basic Information, Location, Bark, Research), in the
+    // groups' order, each fieldset under its label. A field's own weight
+    // counts only inside its group, so sorting by it alone mixed the groups.
+    $grouped = [];
+    if ($page_mode && $entity === 'node' && !$profile) {
+      try {
+        $grouped = self::groupKeys(self::fieldGroups((string) $type), array_column($fields, 'weight', 'name'));
+      }
+      catch (\Exception) {
+      }
+    }
+    foreach ($fields as &$f) {
+      // Keys of one length: PHP compares shorter arrays as smaller first.
+      $f['key'] = array_pad($grouped[$f['name']]['key'] ?? [$f['weight']], 4, 0);
+      $f['heading'] = $grouped[$f['name']]['heading'] ?? '';
+    }
+    unset($f);
+    usort($fields, static fn($a, $b) => $a['key'] <=> $b['key']);
+    // A group's heading goes over the first field of it that shows anything.
+    $mark = 0;
+    $mark_heading = '';
+    $current = '';
+    $flush = static function () use (&$out, &$mark, &$mark_heading, &$current): void {
+      if (strlen($out['bottom']) <= $mark) {
+        return;
+      }
+      if ($mark_heading !== '' && $mark_heading !== $current) {
+        $out['bottom'] = substr($out['bottom'], 0, $mark) . '<h2>' . htmlspecialchars($mark_heading, ENT_NOQUOTES) . '</h2>' . substr($out['bottom'], $mark);
+      }
+      $current = $mark_heading;
+    };
     foreach ($fields as $f) {
+      $flush();
+      $mark = strlen($out['bottom']);
+      $mark_heading = $f['heading'];
+      // Nursing-notes board (Michael, 2026-12-21, page-field-boxes-as-shown):
+      // a field D7 also places as a sidebar box (Related Links, the contact
+      // box) comes over once, in that box (HtmlToLayoutBuilder), not again
+      // as a line under the body.
+      if ($entity === 'node' && $f['type'] !== 'taxonomy_term_reference') {
+        try {
+          if (D7Context::fieldIsFieldblock((string) $type, $f['name'], D7Context::SIDEBAR_REGIONS)) {
+            continue;
+          }
+        }
+        catch (\Exception) {
+        }
+      }
       if ($f['type'] === 'field_collection') {
         // Live check (2026-11-13, andovernewton homepage): a collection D7
         // also places as a field block (the About, Academics, People tiles)
@@ -184,6 +250,25 @@ class ExtraFields extends ProcessPluginBase {
       if ($page_mode && $f['type'] === 'entityreference' && in_array($f['name'], D7Context::SECTION_FIELDS, TRUE) && D7Context::sectionSite()) {
         try {
           $out['bottom'] .= self::sectionMarkers($f['name'], (int) $nid);
+        }
+        catch (\Exception) {
+        }
+        continue;
+      }
+      // Nursing-notes board (Michael, 2026-12-21, hand-picked-cards-placed,
+      // replaces landing-featured-pages-view): items D7 draws in place come
+      // over hand-placed, in D7's order, with D7's words, photo and button.
+      if ($page_mode && $f['type'] === 'entityreference' && $f['view_mode'] !== '') {
+        try {
+          $refs = D7Context::db()->query("SELECT {$f['name']}_target_id FROM {field_data_{$f['name']}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => (int) $nid])->fetchCol();
+          $picked = D7Context::pickedHtml(array_map('intval', $refs), $f['view_mode'], TRUE);
+          // call-home-cards-heading: on the homepage, a title D7's layout
+          // draws right above the cards is their heading.
+          if ($picked !== '' && D7Context::isFrontPath('node/' . (int) $nid) && D7Context::dsTitleBeforeField((string) $type, $f['name'])) {
+            $ntitle = trim(html_entity_decode((string) D7Context::db()->query('SELECT title FROM {node} WHERE nid = :n', [':n' => (int) $nid])->fetchField()));
+            $picked = $ntitle !== '' ? '<h2>' . htmlspecialchars($ntitle, ENT_NOQUOTES) . '</h2>' . $picked : $picked;
+          }
+          $out['bottom'] .= $picked;
         }
         catch (\Exception) {
         }
@@ -228,10 +313,28 @@ class ExtraFields extends ProcessPluginBase {
       $out[$profile || self::isByline($f) ? 'top' : 'bottom'] .= $page_mode && count($values) > 1 && $f['type'] === 'entityreference'
         ? self::listLine($f['label'], $values) : self::line($f['label'], $values);
     }
+    $flush();
+    $gallery = $page_mode && (\Drupal::state()->get('ys_migrate_spike.listed_types', [])[(string) $type] ?? '') === 'gallery';
+    if ($lead_images && !$gallery) {
+      try {
+        $out['top'] = self::galleryHtml($lead_images, (int) $nid) . $out['top'];
+      }
+      catch (\Exception) {
+      }
+    }
+    foreach ($file_fields as $ff) {
+      try {
+        if ($links = self::fileLinks($ff['name'], (int) $nid)) {
+          $out['bottom'] .= self::line($ff['label'], $links);
+        }
+      }
+      catch (\Exception) {
+      }
+    }
     // Batch-3 calls board (Michael, 2026-11-02, menu-linked-views-pages): a
     // listed type with a multi-image field (eall's galleries) shows those
     // images under the body; three or more become a Gallery block.
-    if ($page_mode && (\Drupal::state()->get('ys_migrate_spike.listed_types', [])[(string) $type] ?? '') === 'gallery') {
+    if ($gallery) {
       try {
         $out['bottom'] .= self::galleryHtml(array_values(array_filter(array_map(static fn($i) => $i->type === 'image' ? (string) $i->field_name : '', $instances))), (int) $nid);
       }
@@ -461,6 +564,40 @@ class ExtraFields extends ProcessPluginBase {
   }
 
   /**
+   * Links to a node's files in a D7 file field, as D7's file formatter drew.
+   *
+   * @return string[]
+   *   Each an <a> to the file's /sites/default/files/ URL, named by its
+   *   description or file name.
+   */
+  public static function fileLinks(string $field, int $nid): array {
+    if (!preg_match('/^field_[a-z0-9_]+$/', $field)) {
+      return [];
+    }
+    $db = D7Context::db();
+    if (!$db->schema()->tableExists("field_data_$field")) {
+      return [];
+    }
+    $desc = $db->schema()->fieldExists("field_data_$field", "{$field}_description") ? "a.{$field}_description" : "''";
+    $links = [];
+    foreach ($db->query("SELECT fm.uri, fm.filename, $desc AS description FROM {field_data_$field} a JOIN {file_managed} fm ON fm.fid = a.{$field}_fid
+      WHERE a.entity_type = 'node' AND a.entity_id = :n AND a.deleted = 0 AND fm.uri LIKE 'public://%' ORDER BY a.delta", [':n' => $nid])->fetchAll() as $f) {
+      $links[] = self::fileLink((string) $f->uri, (string) $f->filename, (string) $f->description);
+    }
+    return $links;
+  }
+
+  /**
+   * One file link: its public URL, named by its description or file name.
+   */
+  public static function fileLink(string $uri, string $filename, string $description = ''): string {
+    $rel = substr($uri, strlen('public://'));
+    $url = '/sites/default/files/' . implode('/', array_map('rawurlencode', explode('/', $rel)));
+    $name = trim($description) !== '' ? trim($description) : $filename;
+    return '<a href="' . htmlspecialchars($url, ENT_QUOTES) . '">' . htmlspecialchars($name, ENT_NOQUOTES) . '</a>';
+  }
+
+  /**
    * A node's images in the given image fields, in field and delta order.
    *
    * @return array
@@ -539,6 +676,10 @@ class ExtraFields extends ProcessPluginBase {
       $keys = $db->query("SELECT $col FROM {{$table}} WHERE entity_type = :e AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid, ':e' => $f['entity'] ?? 'node'])->fetchCol();
       return array_values(array_filter(array_map(static fn($k) => htmlspecialchars((string) ($f['allowed'][$k] ?? $k), ENT_NOQUOTES), $keys)));
     }
+    if (!empty($f['number'])) {
+      $nums = $db->query("SELECT $col FROM {{$table}} WHERE entity_type = :e AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid, ':e' => $f['entity'] ?? 'node'])->fetchCol();
+      return array_values(array_filter(array_map(static fn($v) => htmlspecialchars(self::numberText((string) $v, $f['number']['display'], $f['number']['instance']), ENT_NOQUOTES), $nums), static fn($v) => $v !== ''));
+    }
     if (in_array($f['type'], ['datetime', 'date', 'datestamp'], TRUE)) {
       $dates = $db->query("SELECT $col FROM {{$table}} WHERE entity_type = :e AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid, ':e' => $f['entity'] ?? 'node'])->fetchCol();
       return array_values(array_filter(array_map(static function ($d) {
@@ -549,6 +690,94 @@ class ExtraFields extends ProcessPluginBase {
     }
     $vals = $db->query("SELECT $col FROM {{$table}} WHERE entity_type = :e AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid, ':e' => $f['entity'] ?? 'node'])->fetchCol();
     return array_values(array_filter(array_map(static fn($v) => self::inline((string) $v), $vals), static fn($v) => $v !== ''));
+  }
+
+  /**
+   * A D7 number field value as D7's formatter showed it.
+   *
+   * Loop round 8 (naturewalk trees): "Height: 5.85 m", "Tree ID: 195". The
+   * display's scale and separators, then the field's prefix and suffix when
+   * the display shows them.
+   */
+  public static function numberText(string $value, array $display, array $instance): string {
+    if (trim($value) === '' || !is_numeric($value)) {
+      return trim($value);
+    }
+    $scale = isset($display['scale']) ? (int) $display['scale'] : (str_contains($value, '.') ? strlen(substr(strrchr($value, '.'), 1)) : 0);
+    $text = number_format((float) $value, $scale, (string) ($display['decimal_separator'] ?? '.'), (string) ($display['thousand_separator'] ?? ''));
+    if (!empty($display['prefix_suffix'])) {
+      // D7 prefixes and suffixes can hold singular|plural forms.
+      // naturewalk's DBH suffix is " m <p>": D7 printed it as markup.
+      $pick = static fn(string $s): string => preg_replace('/\s+/u', ' ', strip_tags(explode('|', $s)[(float) $value == 1.0 ? 0 : (str_contains($s, '|') ? 1 : 0)]));
+      $text = trim($pick((string) ($instance['prefix'] ?? '')) . $text . $pick((string) ($instance['suffix'] ?? '')));
+    }
+    return $text;
+  }
+
+  /**
+   * A D7 bundle's field groups on its default display, by group name.
+   *
+   * @return array
+   *   name => ['label', 'weight', 'children', 'format'].
+   */
+  public static function fieldGroups(string $bundle, string $entity = 'node'): array {
+    $db = D7Context::db();
+    if (!$db->schema()->tableExists('field_group')) {
+      return [];
+    }
+    $groups = [];
+    foreach ($db->query("SELECT group_name, data FROM {field_group} WHERE entity_type = :e AND bundle = :b AND mode = 'default'", [':e' => $entity, ':b' => $bundle])->fetchAll() as $g) {
+      $d = @unserialize((string) $g->data, ['allowed_classes' => FALSE]) ?: [];
+      $groups[(string) $g->group_name] = [
+        'label' => trim((string) ($d['label'] ?? '')),
+        'weight' => (int) ($d['weight'] ?? 0),
+        'children' => array_map('strval', (array) ($d['children'] ?? [])),
+        'format' => (string) ($d['format_type'] ?? ''),
+      ];
+    }
+    return $groups;
+  }
+
+  /**
+   * Each grouped field's sort key and heading, from D7's field groups.
+   *
+   * The key is the weights from the outermost group in, then the field's
+   * own weight is added by the caller's field list order (stable sort on
+   * equal keys keeps it). A fieldset's label is the heading, except for the
+   * group that holds the body: its fields follow the page text, which
+   * already sits under the page title.
+   *
+   * @return array
+   *   field name => ['key' => int[], 'heading' => string].
+   */
+  public static function groupKeys(array $groups, array $field_weights = []): array {
+    $parent = [];
+    foreach ($groups as $name => $g) {
+      foreach ($g['children'] as $child) {
+        $parent[$child] = $name;
+      }
+    }
+    $out = [];
+    foreach ($parent as $child => $group) {
+      if (isset($groups[$child])) {
+        continue;
+      }
+      $chain = [];
+      for ($g = $group, $seen = []; $g !== NULL && isset($groups[$g]) && !isset($seen[$g]); $g = $parent[$g] ?? NULL) {
+        $seen[$g] = TRUE;
+        array_unshift($chain, $g);
+      }
+      if (!$chain) {
+        continue;
+      }
+      $top = $groups[$chain[0]];
+      $holds_body = in_array('body', $top['children'], TRUE);
+      $out[$child] = [
+        'key' => array_merge(array_map(static fn($g) => $groups[$g]['weight'], $chain), [$field_weights[$child] ?? 0]),
+        'heading' => !$holds_body && $top['format'] === 'fieldset' ? $top['label'] : '',
+      ];
+    }
+    return $out;
   }
 
   /**

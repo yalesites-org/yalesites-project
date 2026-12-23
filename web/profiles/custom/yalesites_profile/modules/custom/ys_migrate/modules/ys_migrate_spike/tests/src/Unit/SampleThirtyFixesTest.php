@@ -184,7 +184,7 @@ class SampleThirtyFixesTest extends UnitTestCase {
    * Dec 7 (review finding 5): year headings stay headings.
    */
   public function testYearHeadingsStayHeadings(): void {
-    foreach (['2024', '2025-2026', '2025-26', 'May 2024', 'Fall 2024'] as $t) {
+    foreach (['2024', '2025-2026', '2025-26', 'May 2024', 'Fall 2024', '2024 (4)', '2020 (12)'] as $t) {
       $this->assertFalse(HtmlToLayoutBuilder::isDateTimeText($t), $t);
     }
     foreach (['7:00 PM - 9:00 PM', 'March 3, 2026', '10am-12pm', 'Noon'] as $t) {

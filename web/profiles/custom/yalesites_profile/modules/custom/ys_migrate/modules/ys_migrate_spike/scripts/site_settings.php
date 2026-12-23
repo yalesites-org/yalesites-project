@@ -38,6 +38,8 @@ use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\D7Context;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\DocumentUsed;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ExternalRedirect;
 use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder;
+use Drupal\ys_migrate_spike\Plugin\migrate\process\spike\ListLabel;
+use Drupal\ys_views_basic\ViewsBasicManager;
 
 $phase = $extra[0] ?? 'pre';
 $host = $extra[1] ?? '';
@@ -276,11 +278,23 @@ if ($phase === 'pre') {
       $multi = array_filter($images, static fn($f) => (int) ($cardinality[$f] ?? 1) !== 1);
       $dated = array_filter($tf, static fn($t) => in_array($t, ['datetime', 'date', 'datestamp'], TRUE));
       $listed[$vtype] = ($vopts['style_plugin'] ?? '') === 'views_accordion' ? 'accordion' : ($multi ? 'galleries' : ($images && $dated ? 'post' : 'page'));
+      // Loop round 7 (naturewalk): the one-page-of-galleries rule is for
+      // photo items. Trees with long write-ups each became a Gallery on one
+      // page (their text lost), and 200 Galleries overflowed the page's
+      // layout so the build stopped. Items with their own text get a page
+      // each with their Gallery, and a list page (call-galleries).
+      if ($listed[$vtype] === 'galleries' && $d7->schema()->tableExists('field_data_body')) {
+        $bodies = $d7->query("SELECT b.body_value FROM {node} n JOIN {field_data_body} b ON b.entity_type = 'node' AND b.entity_id = n.nid AND b.deleted = 0 AND b.delta = 0
+          WHERE n.type = :t AND n.status = 1", [':t' => $vtype])->fetchCol();
+        if (HtmlToLayoutBuilder::itemsCarryText(array_map(static fn($b) => str_word_count(strip_tags((string) $b)), $bodies), (int) ($types[$vtype] ?? 0))) {
+          $listed[$vtype] = 'gallery';
+        }
+      }
       if (!in_array($listed[$vtype], ['accordion', 'galleries'], TRUE)) {
         $map[$vtype] = $listed[$vtype] === 'post' ? 'post' : 'page';
       }
       $out['notes'][] = sprintf('D7 type "%s" (%d published) is listed by the menu-linked Views page /%s: %s (menu-linked-views-pages ruling).', $vtype, $types[$vtype], $vopts['path'],
-        ['accordion' => 'D7 showed it as an accordion, so the list page becomes an Accordion and each item\'s URL redirects there', 'galleries' => 'no item pages; the list page holds a Gallery per item, newest first under its title and date, and each item\'s URL redirects there (eall-galleries-one-page)', 'post' => 'items came over as posts, and the list page is a Post View of their category', 'page' => 'each item came over as a page, and the list page shows them as cards'][$listed[$vtype]]);
+        ['accordion' => 'D7 showed it as an accordion, so the list page becomes an Accordion and each item\'s URL redirects there', 'gallery' => 'its items carry their own text, so each came over as a page with its images as a Gallery, and the list page lists them (call-galleries)', 'galleries' => 'no item pages; the list page holds a Gallery per item, newest first under its title and date, and each item\'s URL redirects there (eall-galleries-one-page)', 'post' => 'items came over as posts, and the list page is a Post View of their category', 'page' => 'each item came over as a page, and the list page shows them as cards'][$listed[$vtype]]);
     }
   }
   // The same for a main menu link straight to one node of such a type
@@ -303,6 +317,29 @@ if ($phase === 'pre') {
     $map[$mtype] = $listed[$mtype] === 'post' ? 'post' : 'page';
     $out['notes'][] = sprintf('D7 type "%s" (%d published) has a main menu link to one of its items (/%s): its items came over as %s (menu-linked-views-pages ruling).', $mtype, $types[$mtype] ?? 0, $mpath,
       ['gallery' => 'pages, each with its images as a Gallery', 'post' => 'posts', 'page' => 'pages'][$listed[$mtype]]);
+  }
+  // Call-galleries (Michael, loop-bucket board 2026-12-21, "a page per
+  // gallery plus a list page"): the Yale template's photo galleries
+  // ("slideshow" posts its code-defined /galleries view lists) come over as
+  // a page per gallery, each with its photos as a Gallery, at its D7 URL;
+  // /galleries lists them as cards (post phase). A site whose homepage is a
+  // slideshow node keeps the front-only rule (changlab).
+  if (!empty($types['slideshow']) && !isset($map['slideshow']) && !isset($listed['slideshow']) && $d7->schema()->tableExists('menu_router')) {
+    $groute = $d7->query("SELECT page_callback, page_arguments FROM {menu_router} WHERE path = 'galleries'")->fetchObject();
+    $front_src = (string) $var('site_frontpage');
+    $landed_src = trim((string) ($probe['landedPath'] ?? ''), '/');
+    $landed_src = $landed_src === '' || preg_match('#^node/\d+$#', $landed_src) ? $landed_src : (string) $d7->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $landed_src])->fetchField();
+    $front_slideshow = FALSE;
+    foreach ([$front_src, $landed_src] as $fsrc) {
+      if (preg_match('#^node/(\d+)$#', $fsrc, $fm) && $d7->query('SELECT type FROM {node} WHERE nid = :n', [':n' => $fm[1]])->fetchField() === 'slideshow') {
+        $front_slideshow = TRUE;
+      }
+    }
+    if ($groute && !$front_slideshow && HtmlToLayoutBuilder::isTemplateGalleriesRoute((string) $groute->page_callback, (string) $groute->page_arguments)) {
+      $listed['slideshow'] = 'gallery';
+      $map['slideshow'] = 'page';
+      $out['notes'][] = sprintf('D7 photo galleries ("slideshow", %d published) came over as a page per gallery at its D7 URL, each with its photos as a Gallery; /galleries lists them as cards (call-galleries).', $types['slideshow']);
+    }
   }
   // Unmigrated-content audit (Michael's rulings, 2026-12-18): types no rule
   // above takes go through the recovery rules (TypeMap::recoveryRule), each
@@ -345,6 +382,12 @@ if ($phase === 'pre') {
     // Catalog records ruling (Michael, 2026-12-18): the courses rule made
     // general. One page per item at its D7 URL, its fields as lines under the
     // description, and its D7 list page a content collection (post phase).
+    elseif ($rule === 'catalog' && D7Context::onlyShownInside((string) $rtype)) {
+      // Loop board (Michael, 2026-12-21, call-contact-info-pages "no pages
+      // for them"): records D7 only showed as boxes inside other pages get
+      // no pages; the boxes still come over on the pages that had them.
+      $left_out[$rtype] = sprintf('D7 type "%s" (%d published) only showed as boxes inside other pages: no pages made for its records; the boxes come over on those pages (call-contact-info-pages).', $rtype, $types[$rtype]);
+    }
     elseif ($rule === 'catalog') {
       $map[$rtype] = 'page';
       $catalog[$rtype] = TypeMap::affiliationName($rtype, (string) ($type_labels[$rtype] ?? ''));
@@ -466,6 +509,17 @@ if ($phase === 'pre') {
     }
   }
   \Drupal::state()->set('ys_migrate_spike.resource_types', $resource_types);
+  // Loop board (Michael, 2026-12-21, call-people-types): when a site has
+  // more than one D7 people type (Nursing's faculty, staff and person), each
+  // gets its own Affiliation, so a list of one type shows only its people.
+  $profile_types = array_keys(array_filter($map, static fn($b) => $b === 'profile'));
+  if (count($profile_types) > 1) {
+    foreach ($profile_types as $pt) {
+      $people_affiliation[$pt] ??= TypeMap::affiliationName((string) $pt, (string) ($type_labels[$pt] ?? ''));
+    }
+    $out['notes'][] = sprintf('People types: %d D7 people types became profiles, each with its own Affiliation (%s) (call-people-types).', count($profile_types),
+      implode(', ', array_map(static fn($t) => "$t: " . $people_affiliation[$t], $profile_types)));
+  }
   \Drupal::state()->set('ys_migrate_spike.people_affiliation', $people_affiliation);
   \Drupal::state()->set('ys_migrate_spike.faq_types', $faq_recovered);
   \Drupal::state()->set('ys_migrate_spike.link_out', $link_out);
@@ -750,6 +804,47 @@ if ($phase === 'post') {
     }
     return NULL;
   };
+  // Loop round 11 (walpole /fellows-bookshelf): a publications list shows
+  // only the Resources made from the D7 list's own types. Adds the
+  // categories only other Resources carry to the View params' excluded
+  // terms (D7Context::otherResourceTerms()); returns the params and a note.
+  $resource_scope = static function (string $params, array $types) use ($d7, $db, $lookup): array {
+    if (!$types || !$db->schema()->tableExists('node__field_category')) {
+      return [$params, ''];
+    }
+    $listed = [];
+    foreach ($d7->query('SELECT nid FROM {node} WHERE type IN (:t[])', [':t[]' => $types])->fetchCol() as $snid) {
+      if ($dn = $lookup('migrate_map_spike_resources', $snid)) {
+        $listed[] = (int) $dn;
+      }
+    }
+    if (!$listed) {
+      return [$params, ''];
+    }
+    $by_node = array_fill_keys(array_map('intval', $db->query("SELECT nid FROM {node_field_data} WHERE type = 'resource'")->fetchCol()), []);
+    foreach ($db->query("SELECT entity_id, field_category_target_id FROM {node__field_category} WHERE bundle = 'resource' AND deleted = 0")->fetchAll() as $r) {
+      $by_node[(int) $r->entity_id][] = (int) $r->field_category_target_id;
+    }
+    // The list block's "hide content tagged" filter also hid every Resource
+    // that carries any category (Post Lab's biblio lists, all tagged by
+    // publication type, dropped to the one untagged item), so it is only
+    // used when none of the list's own Resources has a category.
+    if (array_filter(array_intersect_key($by_node, array_flip($listed)))) {
+      return [$params, ''];
+    }
+    $scope = D7Context::otherResourceTerms($by_node, $listed);
+    if (!$scope['exclude'] && !$scope['leaked']) {
+      return [$params, ''];
+    }
+    $pp = json_decode($params, TRUE) ?: [];
+    if ($scope['exclude']) {
+      $pp['filters']['terms_exclude'] = array_merge(array_map('intval', (array) ($pp['filters']['terms_exclude'] ?? [])), $scope['exclude']);
+      // Empty-filters rule (loop round 4): with those left out, a Category
+      // filter has nothing to offer (no listed Resource has a category).
+      unset($pp['exposed_filter_options']['show_category_filter']);
+    }
+    return [json_encode($pp), sprintf('it leaves out %d categor%s only Resources the D7 list didn\'t show carry%s', count($scope['exclude']), count($scope['exclude']) === 1 ? 'y' : 'ies', $scope['leaked'] ? sprintf('; %d such Resource(s) have no category and still show', count($scope['leaked'])) : '')];
+  };
 
   // --- Yale-only pages (holdout test: 5 came over public). The runner lists
   // the D7 pages anonymous visitors can't see (the CAS module's page list and
@@ -931,6 +1026,69 @@ if ($phase === 'post') {
     }
     if ($cleared) {
       $out['notes'][] = "$cleared publication(s) had no D7 year: no publish date shown.";
+    }
+  }
+
+  // --- Post Lab duplicates (Michael, 2026-12-22, "keep public copy"): a D7
+  // Bibliography entry whose title matches a citation Resource exactly (case
+  // and punctuation ignored) is the same paper twice. The public citation
+  // copy stays; the Bibliography copy goes and its D7 address redirects to
+  // the kept one. Near matches are listed for a person to check, never
+  // merged; entries with no match stay as they are.
+  if ($db->schema()->tableExists('migrate_map_spike_resources') && $d7->schema()->tableExists('biblio')) {
+    $biblio_src = array_flip(array_map('intval', $d7->query("SELECT nid FROM {node} WHERE type = 'biblio'")->fetchCol()));
+    $map = array_filter($db->query('SELECT sourceid1, destid1 FROM {migrate_map_spike_resources} WHERE destid1 IS NOT NULL')->fetchAllKeyed(), static fn($d, $s) => isset($biblio_src[(int) $s]), ARRAY_FILTER_USE_BOTH);
+    $all_mapped = array_flip(array_map('intval', $db->query('SELECT destid1 FROM {migrate_map_spike_resources} WHERE destid1 IS NOT NULL')->fetchCol()));
+    $by_key = [];
+    foreach ($db->query("SELECT nid, title FROM {node_field_data} WHERE type = 'resource' ORDER BY nid")->fetchAllKeyed() as $rnid => $rtitle) {
+      if (!isset($all_mapped[(int) $rnid])) {
+        $by_key[HtmlToLayoutBuilder::titleKey((string) $rtitle)] ??= (int) $rnid;
+      }
+    }
+    $merged = [];
+    $near = [];
+    if ($by_key && $map) {
+      $redirects = \Drupal::entityTypeManager()->getStorage('redirect');
+      foreach ($map as $src => $dest) {
+        $bnode = \Drupal::entityTypeManager()->getStorage('node')->load($dest);
+        if (!$bnode) {
+          continue;
+        }
+        $key = HtmlToLayoutBuilder::titleKey($bnode->label());
+        if (isset($by_key[$key])) {
+          $keep = $by_key[$key];
+          // Only the D7 alias: "node/N" is an old D7 id, and locally that id
+          // is some other page (a redirect there hijacked it).
+          $paths = array_filter([(string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$src"])->fetchField()]);
+          $bnode->delete();
+          foreach ($paths as $from) {
+            foreach ($redirects->loadByProperties(['redirect_source__path' => $from]) as $old) {
+              $old->delete();
+            }
+            $redirects->create(['redirect_source' => ['path' => $from, 'query' => []], 'redirect_redirect' => ['uri' => "internal:/node/$keep"], 'status_code' => 301, 'language' => 'und'])->save();
+          }
+          $merged[] = $bnode->label();
+          continue;
+        }
+        $best = 0;
+        $best_key = '';
+        foreach (array_keys($by_key) as $ckey) {
+          similar_text($key, (string) $ckey, $pct);
+          if ($pct > $best) {
+            $best = $pct;
+            $best_key = (string) $ckey;
+          }
+        }
+        if ($best >= 80) {
+          $near[] = sprintf('"%s" (D7 /%s) and the citation /node/%d (%d%% alike)', $bnode->label(), (string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "node/$src"])->fetchField() ?: "node/$src", $by_key[$best_key], (int) round($best));
+        }
+      }
+    }
+    if ($merged) {
+      $out['notes'][] = sprintf('Duplicate publications (call-duplicate-publications): %d Bibliography entr(ies) had the same title as a citation from a publications list page; the public citation copy stays, and each Bibliography entry\'s D7 address redirects to it.', count($merged));
+    }
+    if ($near) {
+      $out['notes'][] = sprintf('Duplicate publications, check by hand: %d Bibliography entr(ies) may be the same paper as a citation; both copies were kept. %s', count($near), implode('; ', $near));
     }
   }
 
@@ -1161,6 +1319,9 @@ if ($phase === 'post') {
       // <script> printed the code as text; D7 ran it, never showed it.
       $body = preg_replace('#<(script|style|noscript)\b.*?</\1>#is', '', $body);
       $body = $platform_dupes($body);
+      // Loop 2026-12-21 (mbb): screen-reader-only labels and icon-font links
+      // (the Yale mark) aren't footer text; the YaleSites footer has its own.
+      $body = HtmlToLayoutBuilder::dropHiddenText($body);
       // Michael (2026-10-24): a pasted newsletter signup form (environment-
       // review's Mailchimp embed) can't work on YaleSites. Drop the form and
       // the heading that labels it, and say so; a person decides.
@@ -1255,6 +1416,16 @@ if ($phase === 'post') {
     $c = HtmlToLayoutBuilder::contactBlock([$t]);
     if ($c['found']) {
       $contact_src[] = $t;
+      // Michael (chat, 2026-12-21, footer-one-to-one, narrows
+      // footer-no-contact): what D7's footer showed comes over as close to
+      // one to one as the YaleSites footer allows, so a site title and
+      // address in the D7 footer stay in the footer text. Nothing is added
+      // that D7's footer didn't show. The Contact information block is
+      // still made from them as before.
+      if (!$c['roster']) {
+        $kept_texts[] = trim($t);
+        $out['notes'][] = 'Footer: D7\'s footer title and address stay in the footer text (footer-one-to-one): ' . mb_substr(trim(preg_replace('/\s+/', ' ', strip_tags($t))), 0, 160);
+      }
     }
     else {
       if ($c['kept'] !== '') {
@@ -1283,8 +1454,27 @@ if ($phase === 'post') {
   // (EALL's Accessibility at Yale).
   foreach ($columns as $i => $col) {
     $columns[$i]['links'] = array_values(array_filter($col['links'], static fn($l) => !preg_match('/accessibility at yale|privacy policy|copyright/i', $l['link_title'])));
+    // Michael (chat, 2026-12-21, footer-one-to-one): the YaleSites footer
+    // already links the Yale mark to yale.edu, so a D7 footer link to the
+    // yale.edu home page is a duplicate. Each drop is logged.
+    foreach ($columns[$i]['links'] as $k => $l) {
+      if (HtmlToLayoutBuilder::isYaleHomeLink((string) $l['link_url'])) {
+        $out['notes'][] = sprintf('Footer: "%s" (yale.edu) left out: the YaleSites footer already links the Yale mark there (footer-one-to-one).', $l['link_title']);
+        unset($columns[$i]['links'][$k]);
+      }
+    }
+    $columns[$i]['links'] = array_values($columns[$i]['links']);
   }
   $columns = array_values(array_filter($columns, static fn($c) => $c['links'] !== []));
+  // Michael (chat 2026-12-21, footer-one-link-group-flows): one long D7 link
+  // group fills the first column (5 links, D7's heading) and flows into the
+  // second with no heading. Login links go first, so they don't count.
+  $columns = array_map(static fn($c) => ['links' => array_values(array_filter($c['links'], static fn($l) => !preg_match('#(^|/)(user(/login)?|cas)(\?|$)#', (string) $l['link_url'])))] + $c, $columns);
+  $flowed = HtmlToLayoutBuilder::flowFooterColumns($columns);
+  if (count($flowed) !== count($columns)) {
+    $out['notes'][] = sprintf('Footer: D7\'s one link list (%d links) fills both link columns, 5 in the first under its heading and the rest in the second with no heading (footer-one-link-group-flows).', count($columns[0]['links']));
+    $columns = $flowed;
+  }
   // Batch-2 calls board (Michael, 2026-10-29, Yale-Smithsonian): partner or
   // school logos on the homepage (the converter set them aside) join the
   // footer logos.
@@ -1313,17 +1503,43 @@ if ($phase === 'post') {
     return $url;
   };
 
+  // Footer-title-case inputs: D7 styled the footer in caps (probe), and the
+  // site's own initials (MB&B) stay as written.
+  $footer_upper = !empty($probe['footerUpper']);
+  $site_initials = [];
+  foreach ([(string) $var('site_name'), ...array_map(static fn($t) => strip_tags((string) $t), $texts)] as $src) {
+    if (preg_match_all('/\b\p{Lu}{2,}(?:&\p{Lu}+)?\b/u', $src, $am)) {
+      $site_initials = array_merge($site_initials, $am[0]);
+    }
+  }
   if ($texts || $columns || $logos) {
     $set('ys_core.footer_settings', 'footer_variation', 'mega',
       sprintf('D7 footer has content: %d text block(s), %d link list(s), %d logo(s)', count($texts), count($columns), count($logos)));
     if ($texts) {
-      $set('ys_core.footer_settings', 'content.text', ['value' => implode("\n", $texts), 'format' => 'basic_html'], 'D7 footer message and text blocks');
+      // Loop round 5 (wgss): D7's "<br />" plus a line break became two
+      // breaks under basic_html's line-break filter, so every address line
+      // had a blank line after it. The same ruling as body text.
+      $set('ys_core.footer_settings', 'content.text', ['value' => HtmlToLayoutBuilder::footerTextBreaks(implode("\n", $texts)), 'format' => 'basic_html'], 'D7 footer message and text blocks');
     }
     foreach (array_slice($columns, 0, 2) as $i => $col) {
       $n = $i + 1;
       // D7 login links (user/login, CAS) mean nothing on YaleSites: drop them.
       $col['links'] = array_values(array_filter($col['links'], static fn($l) => !preg_match('#(^|/)(user(/login)?|cas)(\?|$)#', $l['link_url'])));
-      $links = array_map(static fn($l) => ['link_url' => $fix_url($l['link_url']), 'link_title' => $l['link_title']], $col['links']);
+      // Michael (chat, 2026-12-21, footer-title-case): no ALL CAPS in the
+      // footer, typed or styled. Each relabel is logged for the owner.
+      $relabel = static function (string $label) use (&$out, $footer_upper, $site_initials): string {
+        $all_caps = (bool) preg_match('/\p{Lu}/u', $label) && !preg_match('/\p{Ll}/u', $label);
+        if (!$all_caps && !$footer_upper) {
+          return $label;
+        }
+        $new = HtmlToLayoutBuilder::footerTitleCase($label, $site_initials);
+        if ($new !== $label) {
+          $out['notes'][] = sprintf('Footer label relabeled to Title Case (footer-title-case): "%s" is now "%s".', $label, $new);
+        }
+        return $new;
+      };
+      $links = array_map(static fn($l) => ['link_url' => $fix_url($l['link_url']), 'link_title' => $relabel((string) $l['link_title'])], $col['links']);
+      $col['heading'] = $relabel((string) $col['heading']);
       $set('ys_core.footer_settings', "links.links_col_{$n}_heading", $col['heading'], 'D7 footer link list title');
       $set('ys_core.footer_settings', "links.links_col_$n", $links, 'D7 footer link list');
     }
@@ -1399,6 +1615,13 @@ if ($phase === 'post') {
     if (isset($school_logo)) {
       $set('ys_core.footer_settings', 'content.school_logo', $school_logo['media'], 'a wide D7 footer wordmark goes in the horizontal School Logo slot (hub note 2026-12-15)');
       $set('ys_core.footer_settings', 'content.school_logo_url', $school_logo['url'], 'the wordmark\'s link');
+    }
+    // Cycle 8 (wrg): the one D7 footer logo was not in the site's files, so
+    // the mega footer had nothing in it and its empty text printed a PHP
+    // notice on every page. A footer with nothing that came over is basic.
+    $landed = array_filter(array_keys($out['set'] ?? []), static fn($k) => preg_match('#^ys_core\.footer_settings:(content\.|links\.)#', $k));
+    if (!$landed) {
+      $set('ys_core.footer_settings', 'footer_variation', 'basic', 'D7 footer content could not be brought over (see the footer notes), so the footer stays basic');
     }
   }
   else {
@@ -1487,14 +1710,83 @@ if ($phase === 'post') {
   // 2026-10-25, environment-review): they leave the menu, the posts tagged
   // with those topics get the same post categories, and the parent's listing
   // page gets a View with a Category filter (below).
+  $topic_pages = [];
+  $topic_page_for = static function (int $d7_tid, string $tname) use ($d7, $nodes, &$topic_pages, &$out): ?int {
+    $row = $d7->query('SELECT description FROM {taxonomy_term_data} WHERE tid = :t', [':t' => $d7_tid])->fetchAssoc();
+    $html = trim((string) ($row['description'] ?? ''));
+    if ($d7->schema()->tableExists('field_data_field_body')) {
+      $html .= (string) $d7->query("SELECT field_body_value FROM {field_data_field_body} WHERE entity_type = 'taxonomy_term' AND entity_id = :t AND deleted = 0", [':t' => $d7_tid])->fetchField();
+    }
+    $text = trim(preg_replace('/[\s\x{00a0}]+/u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+    if ($tname === '' || (mb_strlen($text) < 40 && !preg_match('/<img\b/i', $html))) {
+      return NULL;
+    }
+    // Its list: pages D7 tagged with the topic (WGGC's papers), by a tag.
+    $listed = '';
+    $types = $d7->query('SELECT DISTINCT n.type FROM {node} n JOIN {taxonomy_index} ti ON ti.nid = n.nid WHERE ti.tid = :t AND n.status = 1', [':t' => $d7_tid])->fetchCol();
+    $page_types = TypeMap::pageTypes((array) \Drupal::state()->get('ys_migrate_spike.type_map', []));
+    $ltypes = array_values(array_intersect(array_map('strval', $types), array_map('strval', $page_types)));
+    if ($ltypes) {
+      $terms = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+      $found = $terms->loadByProperties(['vid' => 'tags', 'name' => mb_substr($tname, 0, 255)]);
+      $tag = $found ? reset($found) : $terms->create(['vid' => 'tags', 'name' => mb_substr($tname, 0, 255)]);
+      $tag->isNew() && $tag->save();
+      $pending = (array) \Drupal::state()->get('ys_migrate_spike.term_lists', []);
+      foreach ($ltypes as $lt) {
+        $pending["tags:{$tag->id()}:$lt"] = ['type' => $lt, 'd7' => [$d7_tid], 'field' => 'field_tags', 'tid' => (int) $tag->id()];
+      }
+      \Drupal::state()->set('ys_migrate_spike.term_lists', $pending);
+      $listed = '<p>[[spike:pages:tag.' . $tag->id() . ':list_item|]]</p>';
+    }
+    $exec = new class implements \Drupal\migrate\MigrateExecutableInterface {
+      public array $messages = [];
+      public function import() { return 0; }
+      public function rollback() { return 0; }
+      public function processRow(\Drupal\migrate\Row $row, ?array $process = NULL, $value = NULL) {}
+      public function saveMessage($message, $level = 1) { $this->messages[] = (string) $message; }
+    };
+    try {
+      $builder = HtmlToLayoutBuilder::create(\Drupal::getContainer(), ['file_dest_dir' => 'd7'], 'spike_html_to_layout_builder', []);
+      $sections = $builder->transform($html . $listed, $exec, new \Drupal\migrate\Row(['nid' => '', 'type' => 'page', 'title' => $tname]), 'layout_builder__layout');
+    }
+    catch (\Throwable $t) {
+      $out['notes'][] = sprintf('Topic "%s" has a write-up but its page could not be built (%s) (call-topic-pages-with-text).', $tname, mb_substr($t->getMessage(), 0, 100));
+      return NULL;
+    }
+    $alias = (string) $d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => "taxonomy/term/$d7_tid"])->fetchField();
+    $page = $nodes->create(['type' => 'page', 'title' => mb_substr($tname, 0, 255), 'status' => 1, 'moderation_state' => 'published', 'uid' => 1]);
+    $page->set('layout_builder__layout', $sections);
+    if ($alias !== '') {
+      $page->set('path', ['alias' => '/' . ltrim($alias, '/'), 'pathauto' => 0]);
+    }
+    $page->save();
+    $topic_pages[] = $tname;
+    $out['notes'][] = sprintf('Topic "%s" had its own write-up on D7: it is a page at /%s with the write-up%s (call-topic-pages-with-text).', $tname, $alias ?: 'node/' . $page->id(), $listed !== '' ? ' and a list of the pages tagged with it' : '');
+    return (int) $page->id();
+  };
   $menu_links = \Drupal::entityTypeManager()->getStorage('menu_link_content');
   $topic_parents = [];
   $topics = [];
   foreach ($menu_links->loadByProperties(['menu_name' => 'main']) as $link) {
-    if (!preg_match('#^(?:base|internal):/?taxonomy/term/(\d+)$#', (string) $link->get('link')->uri, $tm)) {
+    if (!preg_match('#^(?:(?:base|internal):/?taxonomy/term/|(entity):taxonomy_term/)(\d+)$#', (string) $link->get('link')->uri, $tm)) {
       continue;
     }
+    $tm = [$tm[0], $tm[2], $tm[1]];
     $name = (string) ($d7->query('SELECT name FROM {taxonomy_term_data} WHERE tid = :t', [':t' => $tm[1]])->fetchField() ?: $link->label());
+    // The menu import turns a D7 term link into an entity link when a local
+    // term happens to have the same id (WGGC: "Changing Climates 2014" went to
+    // the tag "credit"). It is the D7 term only when the names agree.
+    if ($tm[2] === 'entity' && mb_strtolower(trim(html_entity_decode($name))) !== mb_strtolower(trim(html_entity_decode((string) $link->label())))) {
+      continue;
+    }
+    // Loop board (Michael, 2026-12-21, call-topic-pages-with-text "page"):
+    // a topic with its own write-up (WGGC's projects: text, a group photo)
+    // is a page at the term's D7 address with that write-up, then a list of
+    // the pages tagged with it (its papers); the menu link opens it.
+    if (($topic_page = $topic_page_for((int) $tm[1], trim(html_entity_decode($name)))) !== NULL) {
+      $link->set('link', ['uri' => 'entity:node/' . $topic_page] + ($link->get('link')->first()?->getValue() ?? []))->save();
+      continue;
+    }
     $topics[$name] = TRUE;
     $parent = (string) $link->getParentId();
     if ($parent !== '') {
@@ -1719,10 +2011,23 @@ if ($phase === 'post') {
     if (!in_array((string) $link->get('link')->uri, $front_uris, TRUE)) {
       continue;
     }
+    // Loop follow-ups board (Michael, 2026-12-22,
+    // call-home-children-hidden-r2): when the live D7 header shows one
+    // level, Home's sub-links were never on screen (CERSI's Life Course
+    // Workshop, W1YU's License Class). They move up hidden: out of the menu,
+    // and the page keeps its menu breadcrumb, like D7.
+    $hide_children = isset($shown) && $shown === 1;
+    $hidden_names = [];
     foreach ($menu_links->loadByProperties(['menu_name' => 'main', 'parent' => 'menu_link_content:' . $link->uuid()]) as $child) {
-      $child->set('parent', (string) $link->get('parent')->value)->save();
+      $child->set('parent', (string) $link->get('parent')->value);
+      if ($hide_children && $child->isEnabled()) {
+        $child->set('enabled', FALSE);
+        $hidden_names[] = $child->label();
+      }
+      $child->save();
     }
-    $out['notes'][] = "Main menu \"{$link->label()}\" link to the homepage removed (the site title links home); its sub-links moved up a level.";
+    $out['notes'][] = "Main menu \"{$link->label()}\" link to the homepage removed (the site title links home); its sub-links moved up a level."
+      . ($hidden_names ? sprintf(' The live D7 header shows one level, so visitors never saw them: %s now hidden menu link(s) (%s), out of the menu with the breadcrumb kept (call-home-children-hidden).', count($hidden_names), implode(', ', $hidden_names)) : '');
     $link->delete();
   }
   // Media ruling (Michael, 2026-12-18, yalesites-org/d7-migration#44): each
@@ -1779,6 +2084,193 @@ if ($phase === 'post') {
       }
     }
   }
+  // --- Side-menu list pages (loop 2026-12-21, mbb.yale.edu): the People
+  // section's side menu linked eight D7 people lists (Emeritus, Staff,
+  // Graduate Students...) no main menu link pointed at, so none came over.
+  // A list a visitor could open from any menu D7 showed beside the content
+  // comes over like a main menu one: its links go through the Views page
+  // step below as hidden main menu links, and afterwards the ones that lead
+  // somewhere hang under the main menu link of the same section (People),
+  // in D7's order (HtmlToLayoutBuilder::sideMenuLinks()).
+  $side_temp = [];
+  $side_storage = \Drupal::entityTypeManager()->getStorage('menu_link_content');
+  $side_main_source = (string) ($var('menu_main_links_source') ?: 'main-menu');
+  $d7_alias_of = static function (string $path) use ($d7): string {
+    return (string) ($d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => $path])->fetchField() ?: $path);
+  };
+  $side_main_children = array_map($d7_alias_of, $d7->query('SELECT link_path FROM {menu_links} WHERE menu_name = :m AND hidden = 0 AND depth >= 2', [':m' => $side_main_source])->fetchCol());
+  $side_menus = [];
+  foreach ($d7->query("SELECT module, delta, region FROM {block} WHERE theme = :t AND status = 1 AND module IN ('menu', 'menu_block') ORDER BY weight, bid", [':t' => (string) $var('theme_default')])->fetchAll() as $sb) {
+    if (HtmlToLayoutBuilder::isHeaderRegion((string) $sb->region) || preg_match('/footer|bottom/i', (string) $sb->region)) {
+      continue;
+    }
+    $sm = HtmlToLayoutBuilder::headerBlockMenu((string) $sb->module, (string) $sb->delta, $var);
+    if ($sm !== NULL && !in_array($sm, ['main-menu', $side_main_source, 'user-menu', 'menu-social-buttons', 'secondary-menu'], TRUE)) {
+      $side_menus[$sm] = TRUE;
+    }
+  }
+  foreach (array_keys($side_menus) as $sm) {
+    $rows = array_map(static fn($r) => ['title' => (string) $r->link_title, 'path' => $d7_alias_of((string) $r->link_path), 'depth' => (int) $r->depth, 'hidden' => (int) $r->hidden, 'weight' => (int) $r->weight],
+      $d7->query('SELECT link_title, link_path, depth, hidden, weight FROM {menu_links} WHERE menu_name = :m', [':m' => $sm])->fetchAll());
+    foreach (HtmlToLayoutBuilder::sideMenuLinks($rows, $side_main_children) as $i => $sl) {
+      $uri = preg_match('#^node/(\d+)$#', $sl['path'], $snm) ? (($sn = $node_for($snm[1])) ? "entity:node/$sn" : NULL) : 'internal:/' . $sl['path'];
+      if ($uri === NULL) {
+        continue;
+      }
+      $temp = $side_storage->create(['menu_name' => 'main', 'title' => $sl['title'], 'link' => ['uri' => $uri], 'enabled' => FALSE, 'weight' => 900 + count($side_temp), 'expanded' => FALSE]);
+      $temp->save();
+      $side_temp[(int) $temp->id()] = ['menu' => $sm, 'path' => $sl['path'], 'title' => $sl['title']];
+    }
+  }
+  // Loop board (Michael, 2026-12-21, call-unbuilt-form-menu "drop"): a main
+  // menu link to a D7 webform the migration doesn't rebuild came over as a
+  // label that goes nowhere. It is dropped from the menu (when it has no
+  // children); the form is already listed for the owner (Webform not rebuilt).
+  if ($db->schema()->tableExists('migrate_map_spike_menu')) {
+    foreach ($db->query("SELECT sourceid1, destid1 FROM {migrate_map_spike_menu} WHERE destid1 IS NOT NULL")->fetchAllKeyed() as $mlid => $lid) {
+      $flink = \Drupal::entityTypeManager()->getStorage('menu_link_content')->load($lid);
+      if (!$flink || (string) $flink->get('link')->uri !== 'route:<nolink>'
+        || \Drupal::entityTypeManager()->getStorage('menu_link_content')->loadByProperties(['parent' => 'menu_link_content:' . $flink->uuid()])) {
+        continue;
+      }
+      $fpath = (string) $d7->query('SELECT link_path FROM {menu_links} WHERE mlid = :m', [':m' => $mlid])->fetchField();
+      if (preg_match('#^node/(\d+)$#', $fpath, $fm) && $d7->query('SELECT type FROM {node} WHERE nid = :n', [':n' => $fm[1]])->fetchField() === 'webform') {
+        $out['notes'][] = "Menu link \"{$flink->label()}\" dropped (call-unbuilt-form-menu): it opened a D7 form the migration doesn't rebuild; the form is listed under Webform not rebuilt.";
+        $flink->delete();
+      }
+    }
+  }
+  // Loop board (Michael, 2026-12-21, call-redirected-nodes "redirect, and
+  // point menu items at the target"): a D7 page D7's Redirect module always
+  // sent elsewhere (wgss /people to /people/faculty) was never seen. Its
+  // page stays as an unpublished draft without its address, the address
+  // redirects where D7 sent visitors, and menu links go there too (a Views
+  // target then gets its list page in the step below).
+  if ($d7->schema()->tableExists('redirect')) {
+    $etm_r = \Drupal::entityTypeManager();
+    foreach ($d7->query("SELECT source, redirect FROM {redirect} WHERE status = 1 ORDER BY rid")->fetchAll() as $rr) {
+      $rsrc = trim((string) $rr->source, '/');
+      $rdst = trim((string) preg_replace('/[?#].*$/', '', (string) $rr->redirect), '/');
+      if ($rsrc === '' || $rdst === '' || ExternalRedirect::isExternal((string) $rr->redirect) || $rdst === $rsrc) {
+        continue;
+      }
+      $rsys = preg_match('#^node/\d+$#', $rsrc) ? $rsrc : (string) $d7->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $rsrc])->fetchField();
+      if (!preg_match('#^node/(\d+)$#', $rsys, $rn) || !($stub_nid = $node_for($rn[1]))) {
+        continue;
+      }
+      $stub = $etm_r->getStorage('node')->load($stub_nid);
+      if (!$stub || $stub->bundle() !== 'page' || \Drupal::configFactory()->get('system.site')->get('page.front') === "/node/$stub_nid") {
+        continue;
+      }
+      // Where D7 sent visitors: a migrated node, else the D7 path.
+      $dsys = preg_match('#^node/\d+$#', $rdst) ? $rdst : (string) $d7->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $rdst])->fetchField();
+      $dnid = preg_match('#^node/(\d+)$#', $dsys, $dn) ? $node_for($dn[1]) : NULL;
+      if ($dnid === $stub_nid) {
+        continue;
+      }
+      $target_uri = $dnid ? "entity:node/$dnid" : "internal:/$rdst";
+      $old_alias = $alias_manager->getAliasByPath("/node/$stub_nid");
+      foreach ($etm_r->getStorage('path_alias')->loadByProperties(['path' => "/node/$stub_nid"]) as $pa) {
+        $pa->delete();
+      }
+      $stub->setUnpublished()->save();
+      $moved = 0;
+      foreach ($etm_r->getStorage('menu_link_content')->loadByProperties(['link__uri' => "entity:node/$stub_nid"]) as $ml) {
+        $ml->set('link', ['uri' => $target_uri] + ($ml->get('link')->first()?->getValue() ?? []))->save();
+        $moved++;
+      }
+      if ($old_alias !== "/node/$stub_nid") {
+        $src_path = ltrim($old_alias, '/');
+        foreach ($etm_r->getStorage('redirect')->loadByProperties(['redirect_source__path' => $src_path]) as $dup) {
+          $dup->delete();
+        }
+        $etm_r->getStorage('redirect')->create([
+          'redirect_source' => ['path' => $src_path, 'query' => []],
+          'redirect_redirect' => ['uri' => $dnid ? "internal:/node/$dnid" : "internal:/$rdst"],
+          'status_code' => 301,
+          'language' => 'und',
+        ])->save();
+      }
+      $out['notes'][] = sprintf('D7 page "%s" (%s) was always redirected to /%s on D7: its page is an unpublished draft, its address redirects there, and %d menu link(s) point there (call-redirected-nodes).', $stub->label(), $old_alias, $rdst, $moved);
+    }
+  }
+  // --- Header list pages (loop round 5, wgss.yale.edu): News and Calendar
+  // were D7 Views pages linked only from the header (the utility navigation),
+  // not the main menu, so no list page was made and both utility links led
+  // to a page not found. A D7 Views page a header link opens goes through
+  // the Views page step below as a hidden main menu link, removed after.
+  $header_temp = [];
+  $main_uris = [];
+  foreach ($side_storage->loadByProperties(['menu_name' => 'main']) as $ml) {
+    $main_uris[(string) $ml->get('link')->uri] = TRUE;
+  }
+  $header_main_source = (string) ($var('menu_main_links_source') ?: 'main-menu');
+  foreach ($d7->query("SELECT module, delta, region FROM {block} WHERE theme = :t AND status = 1 AND visibility = 0 AND (pages = '' OR pages IS NULL)
+    AND module IN ('menu', 'system', 'menu_block', 'superfish', 'nice_menus', 'block') ORDER BY weight, bid", [':t' => (string) $var('theme_default')])->fetchAll() as $hb) {
+    if (!HtmlToLayoutBuilder::isHeaderRegion((string) $hb->region)) {
+      continue;
+    }
+    $hpaths = [];
+    if ($hb->module === 'block') {
+      foreach (HtmlToLayoutBuilder::headerLinkRow((string) $d7->query('SELECT body FROM {block_custom} WHERE bid = :d', [':d' => $hb->delta])->fetchField()) ?? [] as $l) {
+        $hpaths[] = [(string) $l['href'], (string) $l['title']];
+      }
+    }
+    else {
+      $hmenu = HtmlToLayoutBuilder::headerBlockMenu((string) $hb->module, (string) $hb->delta, $var);
+      $hmenu = $hmenu === 'secondary-menu' ? (string) ($var('menu_secondary_links_source') ?: 'user-menu') : $hmenu;
+      if ($hmenu === NULL || in_array($hmenu, ['main-menu', $header_main_source, 'user-menu', 'menu-social-buttons'], TRUE)) {
+        continue;
+      }
+      foreach ($d7->query('SELECT link_path, link_title FROM {menu_links} WHERE menu_name = :m AND hidden = 0 AND depth = 1', [':m' => $hmenu])->fetchAll() as $l) {
+        $hpaths[] = [(string) $l->link_path, (string) $l->link_title];
+      }
+    }
+    foreach ($hpaths as [$hpath, $htitle]) {
+      $hpath = trim((string) preg_replace('#^https?://(www\.)?' . preg_quote((string) $host, '#') . '#i', '', $hpath), '/');
+      if (!HtmlToLayoutBuilder::headerViewsPathCandidate($hpath) || isset($main_uris["internal:/$hpath"]) || isset($header_temp[$hpath])
+        // D7's router answers the path with a Views page (a "default tab"
+        // display's parent path too: wgss /calendar).
+        || !$d7->query("SELECT 1 FROM {menu_router} WHERE path = :p AND page_callback = 'views_page'", [':p' => $hpath])->fetchField()) {
+        continue;
+      }
+      $htemp = $side_storage->create(['menu_name' => 'main', 'title' => trim(html_entity_decode($htitle)) ?: $hpath, 'link' => ['uri' => "internal:/$hpath"], 'enabled' => FALSE, 'weight' => 950 + count($header_temp), 'expanded' => FALSE]);
+      $htemp->save();
+      $header_temp[$hpath] = (int) $htemp->id();
+    }
+  }
+  // Loop round 6 (psychology.yale.edu): a list's "More news" button pointed
+  // at /news, a D7 Views page D7 linked only from that button (its menu link
+  // was hidden), so it led to page not found. A button that opens a D7 Views
+  // page gets the page the same way.
+  if ($db->schema()->tableExists('block_content__field_button_link')) {
+    foreach ($db->query("SELECT DISTINCT field_button_link_uri AS uri, field_button_link_title AS title FROM {block_content__field_button_link} WHERE field_button_link_uri LIKE 'internal:/%'")->fetchAll() as $bl) {
+      $hpath = trim(substr((string) $bl->uri, strlen('internal:')), '/');
+      if (!HtmlToLayoutBuilder::headerViewsPathCandidate($hpath) || isset($main_uris["internal:/$hpath"]) || isset($header_temp[$hpath])
+        || !$d7->query("SELECT 1 FROM {menu_router} WHERE path = :p AND page_callback = 'views_page'", [':p' => $hpath])->fetchField()) {
+        continue;
+      }
+      $label = (string) ($d7->query("SELECT link_title FROM {menu_links} WHERE link_path = :p ORDER BY hidden, mlid LIMIT 1", [':p' => $hpath])->fetchField() ?: trim((string) preg_replace('/^(more|all|see all|view all)\s+|\.{2,}$|…$/i', '', trim((string) $bl->title))));
+      $htemp = $side_storage->create(['menu_name' => 'main', 'title' => html_entity_decode($label) ?: $hpath, 'link' => ['uri' => "internal:/$hpath"], 'enabled' => FALSE, 'weight' => 950 + count($header_temp), 'expanded' => FALSE]);
+      $htemp->save();
+      $header_temp[$hpath] = (int) $htemp->id();
+    }
+  }
+  // Loop board (Michael, 2026-12-21, call-hidden-list-pages "build, left
+  // out of the menu"): LGBTS's News and Calendar were D7 Views pages whose
+  // main menu links were hidden. They get their list page the same way,
+  // and stay out of the menu.
+  foreach ($d7->query("SELECT DISTINCT l.link_path, l.link_title FROM {menu_links} l JOIN {menu_router} r ON r.path = l.link_path AND r.page_callback = 'views_page'
+    WHERE l.menu_name = :m AND l.hidden = 1 ORDER BY l.link_path", [':m' => $header_main_source])->fetchAll() as $hl) {
+    $hpath = trim((string) $hl->link_path, '/');
+    if (!HtmlToLayoutBuilder::headerViewsPathCandidate($hpath) || isset($main_uris["internal:/$hpath"]) || isset($header_temp[$hpath])) {
+      continue;
+    }
+    $htemp = $side_storage->create(['menu_name' => 'main', 'title' => trim(html_entity_decode((string) $hl->link_title)) ?: $hpath, 'link' => ['uri' => "internal:/$hpath"], 'enabled' => FALSE, 'weight' => 950 + count($header_temp), 'expanded' => FALSE]);
+    $htemp->save();
+    $header_temp[$hpath] = (int) $htemp->id();
+    $out['notes'][] = "Hidden D7 menu link \"{$hl->link_title}\" opened the D7 Views page /$hpath: it gets a list page like a menu link would (see the Menu link note for /$hpath), left out of the menu (call-hidden-list-pages).";
+  }
   foreach (\Drupal::entityTypeManager()->getStorage('menu_link_content')->loadByProperties(['menu_name' => 'main']) as $link) {
     $uri = (string) $link->get('link')->uri;
     if (!preg_match('#^(base|internal):/?([a-z0-9_\-/]+)$#i', $uri, $lm)) {
@@ -1830,6 +2322,12 @@ if ($phase === 'post') {
     if ($biblio_list) {
       $row = (object) ['name' => 'biblio', 'base_table' => 'node', 'id' => 'page', 'display_options' => ''];
     }
+    // Call-galleries (loop-bucket board 2026-12-21): the Yale template's
+    // /galleries view is defined in code; it listed the slideshow posts
+    // newest first, so its page is Custom Cards of their pages.
+    if (!$row && $path === 'galleries' && (((array) \Drupal::state()->get('ys_migrate_spike.listed_types', []))['slideshow'] ?? '') === 'gallery') {
+      $row = (object) ['name' => 'galleries', 'base_table' => 'node', 'id' => 'page', 'display_options' => serialize(['filters' => ['type' => ['value' => ['slideshow' => 'slideshow']]], 'sorts' => ['created' => ['order' => 'DESC']]])];
+    }
     // A view defined in code (a Yale D7 feature module, as instrumentation's
     // news) has no views_display row. When D7 had no node at the path and its
     // last word names a list kind, the path is that view's page (hub feedback
@@ -1851,6 +2349,18 @@ if ($phase === 'post') {
       $out['notes'][] = "Menu link \"{$link->label()}\" points at /$path, the D7 people directory (a view defined in code): it became a profiles list page.";
     }
     if (!$row) {
+      // Dead-menu-links (Michael, loop-bucket board 2026-12-21, call-dead-
+      // menu-links "drop"): a link D7 itself had nothing at (no node, alias,
+      // view or router path: a page not found on D7 too) is dropped and
+      // listed for the owner in the hand-off.
+      $routed = $d7->schema()->tableExists('menu_router')
+        && $d7->query('SELECT 1 FROM {menu_router} WHERE path IN (:p[])', [':p[]' => array_values(array_unique([$path, dirname($path) . '/%', $path . '/%']))])->fetchField();
+      if (HtmlToLayoutBuilder::deadOnD7($path, FALSE, (bool) $routed)) {
+        $out['notes'][] = "Menu link \"{$link->label()}\" dropped (call-dead-menu-links): /$path was already a page not found on D7. Owner to decide whether to rebuild it.";
+        $out['dead_menu_links'][] = ['title' => $link->label(), 'path' => "/$path"];
+        $link->delete();
+        continue;
+      }
       $out['notes'][] = "Menu link \"{$link->label()}\" points at /$path: no D7 node, alias or Views page there, so no page made.";
       continue;
     }
@@ -1858,6 +2368,16 @@ if ($phase === 'post') {
     // (greenchemistry had a menu link with no text). Neither: skip, logged.
     $row_opts = @unserialize((string) $row->display_options, ['allowed_classes' => FALSE]) ?: [];
     $page_title = trim((string) $link->label()) !== '' ? trim((string) $link->label()) : trim(strip_tags((string) ($row_opts['title'] ?? '')));
+    // Loop board (Michael, 2026-12-21, fix-video-thumbs and fix-empty-filters
+    // notes): D7 shows the view's own title as the page heading ("Lecture
+    // Recordings" under the Podcasts menu item, "Senior Essay Library" under
+    // Essay Library), so it is the page title; the menu keeps its words.
+    // Only real D7 view rows (the stand-ins built above have no options).
+    $view_title = (string) $row->display_options !== '' ? HtmlToLayoutBuilder::plainViewTitle(D7Context::viewDisplayTitle("{$row->name}-{$row->id}")) : '';
+    $category_name = $page_title;
+    if ($view_title !== '') {
+      $page_title = $view_title;
+    }
     if ($page_title === '') {
       $out['notes'][] = "Menu link to the D7 Views page /$path has no text and the view no title: no page made.";
       continue;
@@ -1995,8 +2515,10 @@ if ($phase === 'post') {
       }
       if ($mode === 'post' && !$block) {
         $terms = $etm->getStorage('taxonomy_term');
-        $found = $terms->loadByProperties(['vid' => 'post_category', 'name' => $page_title]);
-        $term = $found ? reset($found) : $terms->create(['vid' => 'post_category', 'name' => mb_substr($page_title, 0, 255)]);
+        // The category keeps the menu's words (the page title may be the view's).
+        $category_name = $category_name !== '' ? $category_name : $page_title;
+        $found = $terms->loadByProperties(['vid' => 'post_category', 'name' => $category_name]);
+        $term = $found ? reset($found) : $terms->create(['vid' => 'post_category', 'name' => mb_substr($category_name, 0, 255)]);
         $term->isNew() && $term->save();
         if (!empty($shape['limit'])) {
           $items = array_slice($items, 0, $shape['limit']);
@@ -2096,6 +2618,89 @@ if ($phase === 'post') {
         if ($galleries) {
           [$plugin, , $block] = $galleries[0];
           $count = count($galleries);
+        }
+      }
+      elseif ($mode === 'gallery' && $items) {
+        // Call-galleries (loop round 3, MB&B): the list takes D7's shape
+        // (list-shape ruling): a Pages View of the page Category "Gallery",
+        // a list where D7 stacked the galleries, cards where it showed a
+        // grid. Each gallery page's first photo is its teaser image, as
+        // D7's list showed it.
+        $gterms = $etm->getStorage('taxonomy_term');
+        $gfound = $gterms->loadByProperties(['vid' => 'page_category', 'name' => 'Gallery']);
+        $gterm = $gfound ? reset($gfound) : $gterms->create(['vid' => 'page_category', 'name' => 'Gallery']);
+        $gterm->isNew() && $gterm->save();
+        foreach ($items as $it) {
+          $gpage = ($pid = $lookup('migrate_map_spike_pages', $it->nid)) ? $nodes->load($pid) : NULL;
+          if (!$gpage || !$gpage->hasField('field_category')) {
+            continue;
+          }
+          $have = array_map('intval', array_column($gpage->get('field_category')->getValue(), 'target_id'));
+          if (!in_array((int) $gterm->id(), $have, TRUE)) {
+            $gpage->set('field_category', array_map(static fn($t) => ['target_id' => $t], array_merge($have, [(int) $gterm->id()])));
+          }
+          if ($gpage->hasField('field_teaser_media') && $gpage->get('field_teaser_media')->isEmpty()) {
+            foreach ($gpage->get('layout_builder__layout')->getSections() as $gsection) {
+              foreach ($gsection->getComponents() as $gcomp) {
+                $gconf = $gcomp->get('configuration');
+                $gblock = ($gconf['id'] ?? '') === 'inline_block:gallery' ? $etm->getStorage('block_content')->loadRevision($gconf['block_revision_id']) : NULL;
+                $gitem = $gblock && !$gblock->get('field_gallery_items')->isEmpty() ? $gblock->get('field_gallery_items')->first()->entity : NULL;
+                if ($gitem && !$gitem->get('field_media')->isEmpty()) {
+                  $gpage->set('field_teaser_media', $gitem->get('field_media')->target_id);
+                  break 2;
+                }
+              }
+            }
+          }
+          $gpage->save();
+          $count++;
+        }
+        $gshape = (string) ($probe['viewsLayout']["{$row->name}-{$row->id}"]['layout'] ?? 'stack');
+        if ($count) {
+          $block = $etm->getStorage('block_content')->create([
+            'type' => 'view',
+            'info' => $page_title,
+            'reusable' => FALSE,
+            'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams('pages', (string) $gterm->id(), $gshape === 'grid' ? 'card' : 'list_item')],
+          ]);
+          $plugin = 'inline_block:view';
+          $gallery_shape = $gshape === 'grid' ? 'cards' : 'a list';
+        }
+      }
+      elseif ($mode === 'page' && in_array($ltypes[0], array_column((array) \Drupal::state()->get('ys_migrate_spike.term_lists', []), 'type'), TRUE)) {
+        // Only when the homepage list of the same type already became a
+        // Pages View ("both places"). A menu page alone (Nursing's Past
+        // Issues) keeps the Nov 2 Custom Cards ruling until Michael rules.
+        // Loop board call-highlights-list (Michael, 2026-12-22, "Pages View
+        // in List mode with photos, both places"): a menu-linked list of one
+        // type whose items are their own pages is a Pages View of a tag named
+        // for the type (Meg Urry's Research & Science Highlights), so it
+        // updates when an editor adds one. It replaces the Nov 2 Custom Cards.
+        $type_name = trim((string) $d7->query('SELECT name FROM {node_type} WHERE type = :t', [':t' => $ltypes[0]])->fetchField()) ?: $page_title;
+        $terms = $etm->getStorage('taxonomy_term');
+        $found = $terms->loadByProperties(['vid' => 'tags', 'name' => mb_substr($type_name, 0, 255)]);
+        $tag = $found ? reset($found) : $terms->create(['vid' => 'tags', 'name' => mb_substr($type_name, 0, 255)]);
+        $tag->isNew() && $tag->save();
+        foreach ($items as $it) {
+          $item_page = ($pid = $lookup('migrate_map_spike_pages', $it->nid)) ? $nodes->load($pid) : NULL;
+          if (!$item_page || !$item_page->hasField('field_tags')) {
+            continue;
+          }
+          $count++;
+        }
+        // The post phase's term lists tag each page and give it its D7 photo.
+        $pending = (array) \Drupal::state()->get('ys_migrate_spike.term_lists', []);
+        $pending['tags:' . $tag->id()] = ['type' => $ltypes[0], 'nids' => array_map(static fn($it) => (int) $it->nid, $items), 'field' => 'field_tags', 'tid' => (int) $tag->id()];
+        \Drupal::state()->set('ys_migrate_spike.term_lists', $pending);
+        if ($count) {
+          $live = (array) ($probe['viewsLayout']["{$row->name}-{$row->id}"] ?? []);
+          $pp = json_decode(HtmlToLayoutBuilder::viewParams('pages', (string) $tag->id(), ($live['layout'] ?? '') === 'grid' ? 'card' : 'list_item'), TRUE) ?: [];
+          if (!isset($live['image']) || !empty($live['image'])) {
+            $pp['field_options'] = ['show_thumbnail' => 'show_thumbnail'] + (array) ($pp['field_options'] ?? []);
+          }
+          $block = $etm->getStorage('block_content')->create(['type' => 'view', 'info' => $page_title, 'reusable' => FALSE, 'field_view_params' => ['params' => json_encode($pp)]]);
+          $plugin = 'inline_block:view';
+          $page_view_tag = $tag->label();
         }
       }
       elseif (!in_array($mode, ['accordion', 'post', 'media_view', 'photos'], TRUE)) {
@@ -2204,7 +2809,8 @@ if ($phase === 'post') {
       }
       $view_pages++;
       $out['notes'][] = sprintf('Menu link "%s" pointed at the D7 Views page /%s (%s): a YaleSites page there now holds %s (menu-linked-views-pages ruling).', $link->label(), $path, $row->name,
-        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => $plugin === 'inline_block:text' ? "a list of links to its $count post(s), in D7's order" : "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'media_view' => sprintf('a Pages View of the "%s" page Category (%d page(s)), media ruling', $media_label ?? '', $count), 'photos' => "a Gallery of $count photo(s), and $moved old item URL(s) redirect to it (media ruling)", 'page' => "Custom Cards of $count page(s)" . (!empty($with_text) ? ", $with_text with the text D7 showed under the title (a long text is trimmed to its first paragraph; the full text is on each page)" : '')][$mode]);
+        ['accordion' => "an Accordion of $count item(s), and $moved old item URL(s) redirect to it", 'post' => $plugin === 'inline_block:text' ? "a list of links to its $count post(s), in D7's order" : "a Post View of the \"$page_title\" category ($count post(s))", 'galleries' => "$count Gallery block(s), newest first, and $moved old item URL(s) redirect to it", 'media_view' => sprintf('a Pages View of the "%s" page Category (%d page(s)), media ruling', $media_label ?? '', $count), 'photos' => "a Gallery of $count photo(s), and $moved old item URL(s) redirect to it (media ruling)", 'gallery' => sprintf('a Pages View of the "Gallery" page Category as %s (%d gallery page(s), A to Z; each one\'s first photo is its teaser image), call-galleries', $gallery_shape ?? 'a list', $count), 'page' => isset($page_view_tag) ? sprintf('a Pages View of the tag "%s" (%d page(s)), call-highlights-list', $page_view_tag, $count) : "Custom Cards of $count page(s)" . (!empty($with_text) ? ", $with_text with the text D7 showed under the title (a long text is trimmed to its first paragraph; the full text is on each page)" : '')][$mode] ?? "Custom Cards of $count page(s)");
+      unset($page_view_tag);
       if ($banner || $intro !== '') {
         $out['notes'][] = sprintf('/%s: what D7 showed above the list came too: %s (card-landing-banner-intro).', $path, implode(' and ', array_filter([$banner ? 'its header image as the Image Banner' : '', $intro !== '' ? 'the view\'s header text as a Text block above the list' : ''])));
       }
@@ -2235,6 +2841,38 @@ if ($phase === 'post') {
     if ($filter === '' && $kind === 'profiles' && str_contains($path, '/')
       && preg_match('/people_type|affiliation|position|role/', (string) D7Context::pathArgumentField($opts, $lopts ?? []))) {
       $filter = $word_filter(basename($path));
+    }
+    // Loop board (Michael, 2026-12-21, call-title-filter-lists "one
+    // Affiliation per filtered list"): a people list that also filters on a
+    // text field (job title contains "Lecturer") lists only some people of a
+    // type. Those people get an Affiliation named after the page, and the
+    // page lists that Affiliation.
+    if ($filter === '' && $kind === 'profiles' && $row->base_table === 'users'
+      && array_filter((array) ($opts['filters'] ?? []), static fn($f) => is_array($f) && in_array($f['operator'] ?? '', ['contains', 'starts'], TRUE) && empty($f['exposed']))) {
+      $uids = D7Context::userViewMatches($opts);
+      if ($uids) {
+        $terms_s = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+        $found = $terms_s->loadByProperties(['vid' => 'affiliation', 'name' => $page_title]);
+        $aff = $found ? reset($found) : $terms_s->create(['vid' => 'affiliation', 'name' => mb_substr($page_title, 0, 255)]);
+        $aff->isNew() && $aff->save();
+        $tagged_p = 0;
+        foreach ($uids as $uid) {
+          $pnid = $lookup('migrate_map_spike_profiles', $uid);
+          $profile = $pnid ? \Drupal::entityTypeManager()->getStorage('node')->load($pnid) : NULL;
+          if ($profile && $profile->hasField('field_affiliation')) {
+            $have = array_map('intval', array_column($profile->get('field_affiliation')->getValue(), 'target_id'));
+            if (!in_array((int) $aff->id(), $have, TRUE)) {
+              $profile->get('field_affiliation')->appendItem(['target_id' => (int) $aff->id()]);
+              $profile->save();
+            }
+            $tagged_p++;
+          }
+        }
+        if ($tagged_p) {
+          $filter = (string) $aff->id();
+          $out['notes'][] = "People page /$path: D7 listed people by job title, which a YaleSites list can't filter on; its $tagged_p people got the Affiliation \"{$aff->label()}\" and the page lists it (call-title-filter-lists).";
+        }
+      }
     }
     // English: the D7 view filters by people types ("Adjunct Professors and
     // Senior Lecturers", "Full & Part time Lecturers"); the affiliation terms
@@ -2355,6 +2993,10 @@ if ($phase === 'post') {
       $views = ['' => HtmlToLayoutBuilder::resourceViewParams('', $per_page, 'field_publish_date:DESC', in_array($lopts['pager']['type'] ?? '', ['full', 'mini'], TRUE), $res_mode, $res_fields)];
       if ($pub_list) {
         $views[''] = HtmlToLayoutBuilder::withYearAndCategory($views['']);
+        [$views[''], $scope_note] = $resource_scope($views[''], $pub_view_types);
+        if ($scope_note !== '') {
+          $out['notes'][] = "List page /$path (publications list): $scope_note (loop round 11).";
+        }
       }
     }
     // --- Rule gaps (Michael, 2026-12-03, list-search): a D7 keyword search
@@ -2455,6 +3097,50 @@ if ($phase === 'post') {
       $views = ($own_listed ? ['' => $views[''] ?? $params] : []) + $people_groups;
       $out['notes'][] = sprintf('People page /%s: D7 showed %d department blocks; each is a profile View under its heading (%s), filtered by its affiliation term, as a list with photos, emeritus last.', $path, count($people_groups), implode(', ', array_keys($people_groups)));
     }
+    // Loop 2026-12-21 (Michael, Post Lab /people; mbb /people/faculty): a
+    // D7 people list grouped under headings by a field (Principal
+    // Investigator, Graduate Students; Primary Faculty, Secondary Faculty)
+    // is one profile View per group, under its heading, in D7's order, each
+    // shaped like the D7 list (HtmlToLayoutBuilder::viewGroups()).
+    elseif ($kind === 'profiles') {
+      $grouped = [];
+      $gnames = HtmlToLayoutBuilder::viewGroups((array) ($lopts ?? []));
+      // D7 sorted by hand (Draggable Views): groups come in the order their
+      // first member does (Post Lab: Principal Investigator first).
+      $gfield = (string) ($lopts['style_options']['grouping'][0]['field'] ?? '');
+      $by_hand = (bool) array_filter((array) ($lopts['sorts'] ?? []), static fn($sf) => is_array($sf) && ($sf['table'] ?? '') === 'draggableviews_structure');
+      if ($gnames && $by_hand && preg_match('/^field_[a-z0-9_]+$/', $gfield) && $d7->schema()->tableExists('draggableviews_structure') && $d7->schema()->tableExists("field_data_$gfield")) {
+        $gcol = $d7->schema()->fieldExists("field_data_$gfield", "{$gfield}_value") ? "{$gfield}_value" : "{$gfield}_tid";
+        $seen = $d7->query("SELECT f.$gcol FROM {draggableviews_structure} s JOIN {field_data_$gfield} f ON f.entity_id = s.entity_id AND f.deleted = 0 ORDER BY s.weight, s.dvid")->fetchCol();
+        $gnames = HtmlToLayoutBuilder::orderGroupsBySeen($gnames, array_map('strval', $seen));
+      }
+      // A list field groups by its stored key; D7 headed each group with the
+      // key's label (loop round 4, EPE: "Postdocs" shows "Postdocs and Fellows").
+      $glabels = [];
+      if (preg_match('/^field_[a-z0-9_]+$/', $gfield)) {
+        $gcfg = @unserialize((string) $d7->query('SELECT data FROM {field_config} WHERE field_name = :f AND deleted = 0', [':f' => $gfield])->fetchField(), ['allowed_classes' => FALSE]) ?: [];
+        $glabels = is_array($gcfg['settings']['allowed_values'] ?? NULL) ? $gcfg['settings']['allowed_values'] : [];
+      }
+      foreach ($gnames as $gname) {
+        if (ctype_digit($gname)) {
+          $gname = (string) $d7->query('SELECT name FROM {taxonomy_term_data} WHERE tid = :t', [':t' => (int) $gname])->fetchField();
+        }
+        $glabel = ListLabel::label($gname, $glabels);
+        $gtids = $gname !== '' ? \Drupal::entityQuery('taxonomy_term')->accessCheck(FALSE)->condition('vid', 'affiliation')->condition('name', array_unique([$gname, $glabel]), 'IN')->execute() : [];
+        $glisted = $gtids ? (int) \Drupal::entityQuery('node')->accessCheck(FALSE)->condition('type', 'profile')->condition('status', 1)->condition('field_affiliation', array_values($gtids), 'IN')->count()->execute() : 0;
+        if ($glisted) {
+          $gp = json_decode((string) ($views[''] ?? $params), TRUE) ?: [];
+          $gp['filters']['terms_include'] = array_map('intval', array_values($gtids));
+          $gp['operator'] = '+';
+          $grouped[$glabel] = json_encode($gp);
+        }
+      }
+      if (count($grouped) >= 2) {
+        $views = $grouped;
+        $people_groups = $grouped;
+        $out['notes'][] = sprintf('People page /%s: D7 grouped the list under %d headings; each is a profile View under its heading, in D7\'s order (people-list-groups): %s.', $path, count($grouped), implode(', ', array_keys($grouped)));
+      }
+    }
     $components = [];
     foreach ($views as $heading => $view_params) {
       $block = \Drupal::entityTypeManager()->getStorage('block_content')->create($resources ? [
@@ -2534,6 +3220,71 @@ if ($phase === 'post') {
     $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 Views page /$path: a YaleSites page there now holds a View block ($kind" . ($category_note !== '' ? $category_note : ($filter !== '' ? ", affiliation {$filter}" : '')) . ($with_topics ? ', with a Category filter for its topics' : '') . ').';
     if ($calendar) {
       $out['notes'][] = "Calendar landing page /$path (calendar-landing-pages ruling): upcoming events, soonest first, then \"Past events\", newest first, 5 per page with a pager.";
+    }
+  }
+
+  // Header list pages, second half: the hidden links go; the pages stay at
+  // D7's paths, where the utility navigation links to them.
+  if ($header_temp) {
+    $header_made = [];
+    foreach ($header_temp as $hpath => $tid) {
+      if ($htemp = $side_storage->load($tid)) {
+        $htemp->delete();
+      }
+      if ($alias_manager->getPathByAlias("/$hpath") !== "/$hpath") {
+        $header_made[] = "/$hpath";
+      }
+    }
+    if ($header_made) {
+      $out['notes'][] = 'D7 list pages linked only from the header or a list\'s More button now exist at their D7 paths (header-list-pages): ' . implode(', ', $header_made) . '.';
+    }
+  }
+
+  // Side-menu list pages, second half: the links that now lead to a page hang
+  // under the main menu link of their section, in D7's order; the rest go.
+  if ($side_temp) {
+    $side_parents = [];
+    foreach ($side_storage->loadByProperties(['menu_name' => 'main', 'enabled' => 1]) as $ml) {
+      if ((string) $ml->getParentId() !== '') {
+        continue;
+      }
+      $muri = (string) $ml->get('link')->uri;
+      $mpath = preg_match('#^entity:node/(\d+)$#', $muri, $mm) ? $alias_manager->getAliasByPath('/node/' . $mm[1]) : preg_replace('#^(internal|base):#', '', $muri);
+      $side_parents['menu_link_content:' . $ml->uuid()] = trim((string) $mpath, '/');
+    }
+    $side_kept = [];
+    foreach ($side_temp as $tid => $info) {
+      $temp = $side_storage->load($tid);
+      if (!$temp) {
+        continue;
+      }
+      $turi = (string) $temp->get('link')->uri;
+      if (preg_match('#^(internal|base):/?(.+)$#', $turi, $tm)) {
+        $resolved = $alias_manager->getPathByAlias('/' . trim($tm[2], '/'));
+        $turi = preg_match('#^/node/(\d+)$#', $resolved, $rm) ? 'entity:node/' . $rm[1] : '';
+      }
+      $parent = $turi !== '' ? HtmlToLayoutBuilder::sectionParentKey($info['path'], $side_parents) : NULL;
+      if ($parent === NULL) {
+        $temp->delete();
+        continue;
+      }
+      $side_kept[$parent][] = [$temp, $turi, $info];
+    }
+    foreach ($side_kept as $parent => $kids) {
+      // One link alone isn't a section: it stays a page, linked as D7 linked it.
+      if (count($kids) < 2) {
+        $kids[0][0]->delete();
+        continue;
+      }
+      foreach ($kids as $i => [$temp, $turi, $info]) {
+        $temp->set('link', ['uri' => $turi]);
+        $temp->set('parent', $parent);
+        $temp->set('enabled', TRUE);
+        $temp->set('weight', $i);
+        $temp->save();
+      }
+      $out['notes'][] = sprintf('Side menu "%s": %d link(s) D7 showed beside the content are now under the main menu link for /%s, in D7\'s order (side-menu-list-pages): %s.', $kids[0][2]['menu'], count($kids), $side_parents[$parent],
+        implode(', ', array_map(static fn($k) => '"' . $k[2]['title'] . '"', $kids)));
     }
   }
 
@@ -2647,6 +3398,14 @@ if ($phase === 'post') {
     }
     $oblk = D7Context::offMenuListBlock((string) $olist['kind'], $otitle, $oin);
     $obundle = $oblk['bundle'];
+    if ($olist['kind'] === 'resources' && $oblk['params'] !== '') {
+      [$oparams, $scope_note] = $resource_scope($oblk['params'], $otypes);
+      if ($scope_note !== '') {
+        $oblk['params'] = $oparams;
+        $oblk['values']['field_view_resource_params'] = ['params' => $oparams];
+        $out['notes'][] = "List page /$opath (publications list): $scope_note (loop round 11).";
+      }
+    }
     if (!$count || $oblk['params'] === '') {
       $out['notes'][] = sprintf('List page /%s (not in the main menu): none of its items came over published, so no page was made (approvals board, 2026-12-19).', $opath);
       continue;
@@ -2883,6 +3642,11 @@ if ($phase === 'post') {
       }
     }
     foreach ($clinks as $lpath => $link) {
+      // A hidden D7 link (call-hidden-list-pages) was only a temporary link,
+      // already deleted once its list page was made.
+      if (!$side_storage->load($link->id())) {
+        continue;
+      }
       $link->set('link', ['uri' => 'entity:node/' . $croot->id()] + ($link->get('link')->first()?->getValue() ?? []));
       $link->save();
       $out['notes'][] = "Menu link \"{$link->label()}\" pointed at the D7 list /$lpath: it now opens the \"{$croot->label()}\" collection page (catalog records ruling).";
@@ -2921,6 +3685,33 @@ if ($phase === 'post') {
     $out['set']['posts:field_show_social_media_sharing'] = ['value' => $n, 'why' => 'D7 showed ShareThis buttons'];
   }
 
+  // --- Loop cycle 3 (EPE /videos): D7 lists of video items showed each
+  // video's thumbnail (video_embed_field saved it as a site file). An item
+  // with no teaser image gets that thumbnail, so its list keeps the photo.
+  $vthumbs = 0;
+  $vbuilder = NULL;
+  foreach ($d7->query("SELECT field_name FROM {field_config} WHERE type = 'video_embed_field' AND deleted = 0")->fetchCol() as $vfield) {
+    if (!preg_match('/^field_[a-z0-9_]+$/', (string) $vfield) || !$d7->schema()->tableExists("field_data_$vfield") || !$d7->schema()->fieldExists("field_data_$vfield", "{$vfield}_thumbnail_path")) {
+      continue;
+    }
+    foreach ($d7->query("SELECT entity_id, {$vfield}_thumbnail_path AS thumb FROM {field_data_$vfield} WHERE entity_type = 'node' AND deleted = 0 AND delta = 0")->fetchAll() as $v) {
+      $vsrc = HtmlToLayoutBuilder::publicUriSrc((string) $v->thumb);
+      $vnid = $vsrc ? ($lookup('migrate_map_spike_posts', $v->entity_id) ?: $lookup('migrate_map_spike_pages', $v->entity_id)) : NULL;
+      $vnode = $vnid ? $nodes->load($vnid) : NULL;
+      if (!$vnode || !$vnode->hasField('field_teaser_media') || !$vnode->get('field_teaser_media')->isEmpty()) {
+        continue;
+      }
+      $vbuilder ??= HtmlToLayoutBuilder::create(\Drupal::getContainer(), ['file_dest_dir' => 'd7'], 'spike_html_to_layout_builder', []);
+      if ($vmedia = $vbuilder->imageMediaFor($vsrc)) {
+        $vnode->set('field_teaser_media', $vmedia->id())->save();
+        $vthumbs++;
+      }
+    }
+  }
+  if ($vthumbs) {
+    $out['notes'][] = "Video thumbnails: $vthumbs item(s) with a video and no image got the video's D7 thumbnail as their teaser image, as D7's lists showed it.";
+  }
+
   // --- Events: the poster in the body is the teaser image (board, saga).
   if ($db->schema()->tableExists('migrate_map_spike_events')) {
     foreach ($db->query('SELECT destid1 FROM {migrate_map_spike_events} WHERE destid1 IS NOT NULL')->fetchCol() as $nid) {
@@ -2948,67 +3739,129 @@ if ($phase === 'post') {
     }
   }
 
-  // --- Content collections from D7 section menus (board round 3, hebrew).
-  $book = \Drupal::service('book.manager');
+  // --- D7 section menus (Michael, loop-bucket board 2026-12-21,
+  // call-collections "never" and call-landing-children "build"): a D7 side
+  // menu never becomes a content collection (it repeated the main menu on
+  // every page). Instead its landing page lists its child pages, so the
+  // landing page still leads into its section. The list is a pages View
+  // filtered by a tag named after the landing page (sorted A to Z). A landing
+  // page that already links to most of its children (Nursing's Academics
+  // picks) gets no second list.
+  $child_lists = 0;
   foreach (\Drupal::state()->get('ys_migrate_spike.collections', []) as $root_mlid => $title) {
-    // Flat section menus arrive with their tree already worked out.
     if (is_array($title)) {
       [$tree, $title] = [$title['tree'], $title['title']];
     }
     else {
-      // Night-calls board (Michael, 2026-10-25, english): no collection when
-      // the main menu already shows the whole section (three levels or
-      // fewer); deeper sections keep theirs.
-      $root = $d7->query('SELECT menu_name, depth FROM {menu_links} WHERE mlid = :m', [':m' => $root_mlid])->fetchAssoc();
-      if ($root && $root['menu_name'] === 'main-menu') {
-        $deepest = (int) $d7->query('SELECT MAX(depth) FROM {menu_links} WHERE p' . (int) $root['depth'] . ' = :m AND hidden = 0', [':m' => $root_mlid])->fetchField();
-        if ($deepest <= 3) {
-          $out['notes'][] = "Section menu \"$title\": the main menu shows the whole section ($deepest levels), so no content collection was made (night-calls board).";
-          continue;
-        }
-      }
       $tree = D7Context::sectionTree((int) $root_mlid);
     }
-    // Michael (hub feedback 2026-10-27, music and bell lab): a section menu
-    // that repeats what the main menu already shows is one navigation too
-    // many. D7 showed both (the sidebar block and the header menu), so the
-    // main menu wins: no collection when 80%+ of the section's pages are in
-    // the main menu's first three levels.
-    $in_main ??= array_flip(array_map(static fn($p) => (int) substr($p, 5), $d7->query(
-      "SELECT link_path FROM {menu_links} WHERE menu_name = 'main-menu' AND hidden = 0 AND depth <= 3 AND link_path LIKE 'node/%'")->fetchCol()));
-    $section_nids = array_filter(array_map(static fn($i) => (int) ($i['nid'] ?? 0), $tree ?: []));
-    $repeated = count(array_filter($section_nids, static fn($n) => isset($in_main[$n])));
-    if (count($section_nids) > 1 && $repeated / count($section_nids) >= 0.8) {
-      $out['notes'][] = "Section menu \"$title\": $repeated of " . count($section_nids) . " pages are already in the main menu, so no content collection was made (hub feedback 2026-10-27).";
-      continue;
+    // Loop round 6 (psychology /graduate/admissions): a page in the section
+    // that D7 left empty except for a menu of its own child pages gets the
+    // same child list, so it isn't a blank page.
+    $jobs = [[(int) ($tree[0]['nid'] ?? 0), $title, TRUE]];
+    foreach (array_slice($tree, 1) as $sub) {
+      $sub_nid = (int) ($sub['nid'] ?? 0);
+      $has_kids = $sub_nid && array_filter(array_slice($tree, 1), static fn($i) => (int) ($i['parent'] ?? 0) === $sub_nid);
+      $sub_new = $has_kids ? $lookup('migrate_map_spike_pages', $sub_nid) : NULL;
+      $sub_page = $sub_new ? $nodes->load($sub_new) : NULL;
+      if ($sub_page && $sub_page->bundle() === 'page' && HtmlToLayoutBuilder::layoutIsEmpty($sub_page->get('layout_builder__layout')->getSections())) {
+        $jobs[] = [$sub_nid, $sub_page->label(), FALSE];
+      }
     }
-    $root_new = $tree ? $lookup('migrate_map_spike_pages', $tree[0]['nid']) : NULL;
-    if (!$root_new) {
-      $out['notes'][] = "Section menu \"$title\" has no migrated landing page: no collection made.";
-      continue;
-    }
-    // Round 2 (globalscholars): a landing page two section menus share is
-    // already in a collection; a page is in one collection only. The first
-    // one keeps it, the overlap is reported.
-    if ($existing = $book->loadBookLink((int) $root_new, FALSE)) {
-      if ((int) $existing['bid'] !== (int) $root_new) {
-        $out['notes'][] = sprintf('Section menu "%s": its landing page %s is already in another content collection, so no second collection was made.', $title, $nodes->load($root_new)?->label());
+    foreach ($jobs as [$root_d7, $title, $is_root]) {
+      $root_new = $root_d7 ? $lookup('migrate_map_spike_pages', $root_d7) : NULL;
+      $landing = $root_new ? $nodes->load($root_new) : NULL;
+      if (!$landing) {
+        $is_root && $out['notes'][] = "Section menu \"$title\": no content collection (call-collections), and no migrated landing page to list its pages on.";
         continue;
       }
-    }
-    else {
-      $book->saveBookLink(['nid' => (int) $root_new, 'bid' => (int) $root_new, 'pid' => 0, 'weight' => 0], TRUE);
-    }
-    $members = [];
-    foreach (array_slice($tree, 1) as $item) {
-      $nid = $lookup('migrate_map_spike_pages', $item['nid']);
-      $parent = $lookup('migrate_map_spike_pages', $item['parent']);
-      if ($nid && $parent && !$book->loadBookLink((int) $nid, FALSE)) {
-        $book->saveBookLink(['nid' => (int) $nid, 'bid' => (int) $root_new, 'pid' => (int) $parent, 'weight' => $item['weight']], TRUE);
-        $members[] = $nodes->load($nid)?->label();
+      $children = [];
+      foreach (array_slice($tree, 1) as $item) {
+        if ((int) ($item['parent'] ?? 0) === $root_d7 && ($nid = $lookup('migrate_map_spike_pages', $item['nid'])) && ($child = $nodes->load($nid)) && $child->bundle() === 'page' && $child->hasField('field_tags')) {
+          $children[(int) $item['nid']] = $child;
+        }
       }
+      if (!$children) {
+        $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s has no child pages to list.', $title, $landing->label());
+        continue;
+      }
+      $linked = D7Context::linkedNids($root_d7);
+      $to_list = HtmlToLayoutBuilder::childrenToList(array_keys($children), $linked);
+      if ($to_list === NULL) {
+        $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s already links to its child pages, so no second list.', $title, $landing->label());
+        continue;
+      }
+      $left_out_linked = array_diff_key($children, array_flip($to_list));
+      $children = array_intersect_key($children, array_flip($to_list));
+      $terms = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+      $term = current($terms->loadByProperties(['vid' => 'tags', 'name' => $landing->label()])) ?: $terms->create(['vid' => 'tags', 'name' => $landing->label()]);
+      $term->save();
+      foreach ($children as $child) {
+        $tids = array_map('strval', array_column($child->get('field_tags')->getValue(), 'target_id'));
+        if (!in_array((string) $term->id(), $tids, TRUE)) {
+          $child->get('field_tags')->appendItem(['target_id' => (int) $term->id()]);
+          $child->save();
+        }
+      }
+      // Loop board call-static-items-are-text (Michael, 2026-12-22): when the
+      // live D7 landing page showed a few settled child pages with their
+      // full text (Psychology's research areas), they come over as Text.
+      $static = NULL;
+      if ($is_root && D7Context::liveBlockIds($root_d7) !== NULL) {
+        $items = [];
+        foreach ($children as $cd7 => $child) {
+          $items[] = ['title' => $child->label(), 'href' => $child->toUrl()->toString(), 'created' => (int) $d7->query('SELECT created FROM {node} WHERE nid = :n', [':n' => $cd7])->fetchField()];
+        }
+        $static = HtmlToLayoutBuilder::staticItemsText(D7Context::liveHtml($root_d7), $items, \Drupal::time()->getRequestTime());
+      }
+      if ($static) {
+        $components = [];
+        foreach ($static as $chunk) {
+          $tb = \Drupal::entityTypeManager()->getStorage('block_content')->create(['type' => 'text', 'info' => 'Text', 'reusable' => FALSE, 'field_text' => ['value' => $chunk, 'format' => 'basic_html']]);
+          $tb->save();
+          $components[] = new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+            'id' => 'inline_block:text',
+            'label' => 'Text',
+            'provider' => 'layout_builder',
+            'label_display' => FALSE,
+            'view_mode' => 'full',
+            'block_revision_id' => $tb->getRevisionId(),
+            'context_mapping' => [],
+          ]);
+        }
+        $sections = $landing->get('layout_builder__layout')->getSections();
+        $sections[] = new Section('layout_onecol', ['label' => 'Content Section'], $components, ['layout_builder_lock' => ['lock' => []]]);
+        $landing->set('layout_builder__layout', $sections)->save();
+        $child_lists++;
+        $out['notes'][] = sprintf('Section menu "%s": %s shows its %d child pages as text, each with its heading, the text D7 showed and a link (call-static-items-are-text): %s. Editors update this text by hand.', $title, $landing->label(), count($static), implode(', ', array_map(static fn($c) => $c->label(), $children)));
+        continue;
+      }
+      $block = \Drupal::entityTypeManager()->getStorage('block_content')->create([
+        'type' => 'view',
+        'info' => 'Pages in ' . $landing->label(),
+        'reusable' => FALSE,
+        'field_view_params' => ['params' => HtmlToLayoutBuilder::viewParams('pages', (string) $term->id(), 'list_item')],
+      ]);
+      $block->save();
+      $sections = $landing->get('layout_builder__layout')->getSections();
+      $sections[] = new Section('layout_onecol', ['label' => 'Content Section'], [
+        new SectionComponent(\Drupal::service('uuid')->generate(), 'content', [
+          'id' => 'inline_block:view',
+          'label' => 'Pages in ' . $landing->label(),
+          'provider' => 'layout_builder',
+          'label_display' => FALSE,
+          'view_mode' => 'full',
+          'block_revision_id' => $block->getRevisionId(),
+          'context_mapping' => [],
+        ]),
+      ], ['layout_builder_lock' => ['lock' => []]]);
+      $landing->set('layout_builder__layout', $sections)->save();
+      $child_lists++;
+      $out['notes'][] = sprintf('Section menu "%s": no content collection (call-collections); %s lists its %d child pages at the bottom (landing-children; A to Z, D7 menu order was: %s)%s.', $title, $landing->label(), count($children), implode(', ', array_map(static fn($c) => $c->label(), $children)), $left_out_linked ? '; left out because the page already links to them: ' . implode(', ', array_map(static fn($c) => $c->label(), $left_out_linked)) : '');
     }
-    $out['set']["collection:$root_mlid"] = ['value' => $members, 'why' => sprintf('D7 section menu "%s": %s is the collection, with %d page(s)', $title, $nodes->load($root_new)?->label(), count($members))];
+  }
+  if ($child_lists) {
+    $out['set']['landing:child_lists'] = ['value' => $child_lists, 'why' => 'D7 side menus: landing pages list their child pages instead of a content collection (loop-bucket board 2026-12-21)'];
   }
 
   // --- Redirects into nothing: a D7 redirect whose target isn't a YaleSites
@@ -3101,67 +3954,121 @@ if ($phase === 'post') {
     }
   }
 
-  // --- Demo board round 3 (Michael, Dec 8, Environmental Humanities): the
-  // links D7 showed in its header outside the main menu (a menu block in a
-  // header or topper region, on every page) are the utility navigation,
-  // in D7's order, outside links staying outside. Links already in the main
-  // menu aren't repeated. Up to five (the utility bar is one short row).
+  // --- Site Name Image (Michael, loop-bucket board 2026-12-21,
+  // call-nursing-crest "auto"): a logo image D7 showed where the site name
+  // goes (Nursing's crest plus school name, measured by the probe) becomes
+  // the platform-admin Site Name Image. YaleSites takes SVG files only;
+  // any other file type is noted for the owner instead.
+  $logo = $probe['siteLogo'] ?? NULL;
+  if (is_array($logo) && !empty($logo['src'])) {
+    $logo_name = rawurldecode(basename((string) parse_url((string) $logo['src'], PHP_URL_PATH)));
+    $logo_uri = HtmlToLayoutBuilder::siteNameImageUri((string) $logo['src']);
+    // The runner stages D7 files under d7_source; only files the site uses
+    // are copied to d7, so the logo is copied over here.
+    if ($logo_uri !== NULL && !file_exists($logo_uri) && file_exists($staged = str_replace('public://d7/', 'public://d7_source/', $logo_uri))) {
+      $logo_dir = dirname($logo_uri);
+      \Drupal::service('file_system')->prepareDirectory($logo_dir, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
+      \Drupal::service('file_system')->copy($staged, $logo_uri, FileExists::Replace);
+    }
+    // An SVG with only a viewBox shows at zero width in the header: give it
+    // its own size (call-nursing-crest, loop round 3).
+    if ($logo_uri !== NULL && file_exists($logo_uri) && ($svg_text = (string) file_get_contents($logo_uri)) !== '' && ($sized_svg = HtmlToLayoutBuilder::svgWithSize($svg_text)) !== $svg_text) {
+      file_put_contents($logo_uri, $sized_svg);
+      $out['notes'][] = "Site Name Image: the D7 logo SVG had no width or height of its own, so its size was set from its viewBox (it showed at zero width otherwise).";
+    }
+    if ($logo_uri === NULL) {
+      $out['notes'][] = "D7 showed a logo image as the site name ($logo_name); the YaleSites Site Name Image takes SVG files only, so the site name stays text (call-nursing-crest).";
+    }
+    elseif (!file_exists($logo_uri)) {
+      $out['notes'][] = "D7 showed a logo image as the site name ($logo_name), but the file was not among the staged D7 files: Site Name Image not set.";
+    }
+    else {
+      $files = \Drupal::entityTypeManager()->getStorage('file');
+      $logo_file = current($files->loadByProperties(['uri' => $logo_uri])) ?: $files->create(['uri' => $logo_uri, 'filename' => $logo_name]);
+      $logo_file->setPermanent();
+      $logo_file->save();
+      $set('ys_core.header_settings', 'site_name_image', [(int) $logo_file->id()], "D7 showed a logo image as the site name ($logo_name, {$logo['w']}x{$logo['h']}); platform-admin Site Name Image (call-nursing-crest)");
+      $out['notes'][] = "Site Name Image set from the D7 logo $logo_name: the header shows it instead of the site name text. Platform admins can change it under Site Branding.";
+    }
+  }
+
+  // --- A small logo mark beside the text site name (loop board
+  // call-mark-beside-title, Michael, 2026-12-22, note): the name stays text.
+  // Michael's standing rule: the Site Name Image is only for crests and
+  // university-approved icons, so the mark is listed for the owner.
+  $mark = $probe['siteMark'] ?? NULL;
+  if (is_array($mark) && !empty($mark['src']) && empty($probe['siteLogo'])) {
+    $mark_name = rawurldecode(basename((string) parse_url((string) $mark['src'], PHP_URL_PATH)));
+    $out['notes'][] = "D7 showed a small logo mark ($mark_name, {$mark['w']}x{$mark['h']}) beside the site name. The site name comes over as text, and the mark was not carried over (call-mark-beside-title).";
+  }
+
+  // --- Utility navigation by position (loop 2026-12-21, Michael,
+  // nursing-notes board, utility-nav-by-position; replaces the Dec 8
+  // Environmental Humanities rule and utility-nav-menu-block): any menu D7
+  // showed on every page in its header, outside the main menu, is the
+  // utility navigation, whatever drew it (a core menu block, the secondary
+  // links, menu_block, Superfish, Nice Menus, or a hand-typed row of links).
+  // Every link D7 showed comes over, in D7's order (weight, then title, as
+  // D7's menu tree sorts them); a title already used is not repeated.
   $utility_storage = \Drupal::entityTypeManager()->getStorage('menu_link_content');
   if (!$utility_storage->loadByProperties(['menu_name' => 'utility-navigation'])) {
     $theme_d7 = (string) $var('theme_default');
-    // Michael (chat, Dec 14, yale.edu): a menu_block module block in the
-    // header counts too (yale.edu's Calendars · Give · News · Directories).
-    // Its menu is in menu_block_<delta>_parent ("menu-name:0"); only
-    // top-level blocks of a menu, never the main menu.
-    $header_blocks = $d7->query("SELECT module, delta FROM {block} WHERE theme = :t AND status = 1 AND visibility = 0 AND (pages = '' OR pages IS NULL)
-      AND (region LIKE 'header%' OR region LIKE 'topper%' OR region LIKE '%utility%') AND ((module = 'menu' AND delta <> 'main-menu') OR (module = 'system' AND delta IN ('secondary-menu')) OR module = 'menu_block')
+    $main_source = (string) ($var('menu_main_links_source') ?: 'main-menu');
+    $header_blocks = $d7->query("SELECT module, delta, region FROM {block} WHERE theme = :t AND status = 1 AND visibility = 0 AND (pages = '' OR pages IS NULL)
+      AND module IN ('menu', 'system', 'menu_block', 'superfish', 'nice_menus', 'block')
       ORDER BY weight, bid", [':t' => $theme_d7])->fetchAll();
-    $header_menus = [];
+    $rows = [];
+    $menus_seen = [];
     foreach ($header_blocks as $hb) {
-      $menu = $hb->module === 'menu_block' ? HtmlToLayoutBuilder::menuBlockMenu((string) $var("menu_block_{$hb->delta}_parent"), (string) $var("menu_block_{$hb->delta}_level")) : (string) $hb->delta;
-      if ($menu !== NULL && $menu !== 'main-menu' && !in_array($menu, $header_menus, TRUE)) {
-        $header_menus[] = $menu;
+      if (!HtmlToLayoutBuilder::isHeaderRegion((string) $hb->region)) {
+        continue;
+      }
+      if ($hb->module === 'block') {
+        $body = (string) $d7->query('SELECT body FROM {block_custom} WHERE bid = :d', [':d' => $hb->delta])->fetchField();
+        foreach (HtmlToLayoutBuilder::headerLinkRow($body) ?? [] as $l) {
+          $rows[] = (object) ['link_path' => $l['href'], 'link_title' => $l['title'], 'from' => "block {$hb->delta}"];
+        }
+        continue;
+      }
+      $menu = HtmlToLayoutBuilder::headerBlockMenu((string) $hb->module, (string) $hb->delta, $var);
+      $menu = $menu === 'secondary-menu' ? (string) ($var('menu_secondary_links_source') ?: 'user-menu') : $menu;
+      if ($menu === NULL || in_array($menu, ['main-menu', $main_source, 'user-menu', 'menu-social-buttons'], TRUE) || isset($menus_seen[$menu])) {
+        continue;
+      }
+      $menus_seen[$menu] = TRUE;
+      foreach ($d7->query('SELECT link_path, link_title FROM {menu_links} WHERE menu_name = :m AND hidden = 0 AND depth = 1 ORDER BY weight, link_title, mlid', [':m' => $menu])->fetchAll() as $l) {
+        $rows[] = (object) ['link_path' => $l->link_path, 'link_title' => $l->link_title, 'from' => "menu $menu"];
       }
     }
-    $main_paths = array_flip(array_map('strtolower', $d7->query("SELECT link_path FROM {menu_links} WHERE menu_name = 'main-menu' AND hidden = 0")->fetchCol()));
     $added = [];
     $seen_titles = [];
-    foreach ($header_menus as $menu) {
-      $menu = $menu === 'secondary-menu' ? (string) ($var('menu_secondary_links_source') ?: 'user-menu') : $menu;
-      if ($menu === 'user-menu') {
+    $own = preg_quote((string) $host, '#');
+    foreach ($rows as $l) {
+      $title = trim(preg_replace('/\s+/u', ' ', html_entity_decode((string) $l->link_title)));
+      $key = strtolower($title);
+      if ($title === '' || isset($seen_titles[$key])) {
         continue;
       }
-      $links = $d7->query('SELECT link_path, link_title FROM {menu_links} WHERE menu_name = :m AND hidden = 0 AND depth = 1 ORDER BY weight, mlid', [':m' => $menu])->fetchAll();
-      $links = array_values(array_filter($links, static function ($l) use ($main_paths, &$seen_titles) {
-        $key = strtolower(trim((string) $l->link_title));
-        if (isset($main_paths[strtolower((string) $l->link_path)]) || isset($seen_titles[$key])) {
-          return FALSE;
-        }
-        return $seen_titles[$key] = TRUE;
-      }));
-      // A second header menu comes over whole or not at all: yale.edu's
-      // "Info for..." audience menu would otherwise lose 4 of its 5 links.
-      if ($added && count($added) + count($links) > 5) {
-        if ($links) {
-          $out['notes'][] = sprintf('Header menu "%s" (%d links) didn\'t fit the utility bar next to the first one: left out.', $menu, count($links));
-        }
-        continue;
+      $seen_titles[$key] = TRUE;
+      $path = preg_replace('#^https?://(www\.)?' . $own . '/?#i', '', trim((string) $l->link_path));
+      if (preg_match('#^(https?:|mailto:|tel:)#i', $path)) {
+        $uri = $path;
       }
-      foreach ($links as $i => $l) {
-        if (count($added) >= 5) {
-          continue;
-        }
-        $path = (string) $l->link_path;
-        $uri = preg_match('#^(https?:|mailto:|tel:)#i', $path) ? $path : 'internal:/' . ltrim((string) ($d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => $path])->fetchField() ?: $path), '/');
-        if ($path === '<front>') {
-          $uri = 'internal:/';
-        }
-        $utility_storage->create(['menu_name' => 'utility-navigation', 'title' => trim((string) $l->link_title), 'link' => ['uri' => $uri], 'weight' => $i, 'expanded' => FALSE])->save();
-        $added[] = '"' . trim((string) $l->link_title) . '"';
+      elseif ($path === '<front>' || $path === '' || $path === '/') {
+        $uri = 'internal:/';
       }
+      else {
+        $path = ltrim($path, '/');
+        $uri = 'internal:/' . ltrim((string) ($d7->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => $path])->fetchField() ?: $path), '/');
+      }
+      $utility_storage->create(['menu_name' => 'utility-navigation', 'title' => $title, 'link' => ['uri' => $uri], 'weight' => count($added), 'expanded' => FALSE])->save();
+      $added[] = '"' . $title . '"';
     }
     if ($added) {
-      $out['notes'][] = 'Header links outside the main menu became the utility navigation: ' . implode(', ', $added) . '.';
+      $out['notes'][] = 'Header links outside the main menu became the utility navigation (utility-nav-by-position): ' . implode(', ', $added) . '.';
+      if (count($added) > 5) {
+        $out['notes'][] = sprintf('The utility navigation has %d links (D7 showed them all): check how the YaleSites utility bar fits them.', count($added));
+      }
     }
   }
 
@@ -3437,6 +4344,67 @@ if ($phase === 'post') {
   // by the landing page's own tag; tag each picked page with it here, once
   // every page exists.
   $tagged = 0;
+  // Loop board (Michael, 2026-12-21, call-collection-lists): each record a
+  // D7 term-narrowed list showed gets the category or tag its View lists.
+  foreach ((array) \Drupal::state()->get('ys_migrate_spike.term_lists', []) as $tl) {
+    $tl_n = 0;
+    // A member's list (call-author-pages) names its D7 pages outright.
+    $tl_d7 = isset($tl['nids']) ? array_map('intval', (array) $tl['nids']) : $d7->query('SELECT DISTINCT n.nid FROM {node} n JOIN {taxonomy_index} ti ON ti.nid = n.nid WHERE n.type = :t AND n.status = 1 AND ti.tid IN (:tids[])', [':t' => $tl['type'], ':tids[]' => array_map('intval', $tl['tids'] ?? $tl['d7'])])->fetchCol();
+    foreach ($tl_d7 as $tl_nid) {
+      $tl_new = $node_for((int) $tl_nid);
+      $tl_node = $tl_new ? \Drupal::entityTypeManager()->getStorage('node')->load($tl_new) : NULL;
+      if (!$tl_node || !$tl_node->hasField($tl['field'])) {
+        continue;
+      }
+      $tl_have = array_map('intval', array_column($tl_node->get($tl['field'])->getValue(), 'target_id'));
+      $tl_save = FALSE;
+      if (!in_array((int) $tl['tid'], $tl_have, TRUE)) {
+        $tl_node->get($tl['field'])->appendItem(['target_id' => (int) $tl['tid']]);
+        $tl_save = TRUE;
+      }
+      // D7 showed each record's write-up in the list; the list rows show the
+      // teaser text, so a record without one takes its D7 text (cut at a
+      // sentence near 600 characters).
+      if ($tl_node->hasField('field_teaser_text') && trim(strip_tags((string) $tl_node->get('field_teaser_text')->value)) === '') {
+        $tl_body = (string) $d7->query("SELECT body_value FROM {field_data_body} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => (int) $tl_nid])->fetchField();
+        $tl_text = trim(preg_replace('/[\s\x{00a0}]+/u', ' ', html_entity_decode(strip_tags(str_replace('</p>', '</p> ', $tl_body)), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+        if (mb_strlen($tl_text) > 600) {
+          $tl_cut = mb_strrpos(mb_substr($tl_text, 0, 600), '. ');
+          $tl_text = $tl_cut ? mb_substr($tl_text, 0, $tl_cut + 1) : mb_substr($tl_text, 0, 600) . '...';
+        }
+        if ($tl_text !== '') {
+          $tl_node->set('field_teaser_text', ['value' => '<p>' . htmlspecialchars($tl_text, ENT_NOQUOTES) . '</p>', 'format' => 'basic_html']);
+          $tl_save = TRUE;
+        }
+      }
+      // Loop board call-highlights-list (Michael, 2026-12-22, "List mode
+      // with photos"): D7 showed each record's own photo, so a record with no
+      // teaser image takes the first image its D7 node carried (Meg Urry's
+      // highlights).
+      if ($tl_node->hasField('field_teaser_media') && $tl_node->get('field_teaser_media')->isEmpty()) {
+        static $tl_image_fields;
+        $tl_image_fields ??= $d7->query("SELECT field_name FROM {field_config} WHERE type = 'image' AND deleted = 0 ORDER BY id")->fetchCol();
+        foreach ($tl_image_fields as $tl_if) {
+          if (!preg_match('/^[a-z0-9_]+$/', (string) $tl_if) || !$d7->schema()->tableExists("field_data_$tl_if")) {
+            continue;
+          }
+          $tl_fid = (int) $d7->query("SELECT {$tl_if}_fid FROM {field_data_$tl_if} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => (int) $tl_nid])->fetchField();
+          if ($tl_fid && ($tl_mid = $lookup('migrate_map_spike_media', $tl_fid))) {
+            $tl_node->set('field_teaser_media', ['target_id' => (int) $tl_mid]);
+            $tl_save = TRUE;
+            break;
+          }
+        }
+      }
+      if ($tl_save) {
+        $tl_node->save();
+      }
+      $tl_n++;
+    }
+    $tl_term = \Drupal::entityTypeManager()->getStorage('taxonomy_term')->load((int) $tl['tid']);
+    $out['notes'][] = sprintf('List of D7 %s by term: %d record(s) given the %s "%s" its View lists (call-collection-lists).', $tl['type'], $tl_n, $tl['field'] === 'field_category' ? 'category' : 'tag', $tl_term ? $tl_term->label() : $tl['tid']);
+  }
+  \Drupal::state()->delete('ys_migrate_spike.term_lists');
   foreach ((array) \Drupal::state()->get('ys_migrate_spike.featured_pages', []) as $tid => $ref) {
     $field = (string) ($ref['field'] ?? '');
     if (!preg_match('/^field_[a-z0-9_]+$/', $field)) {
@@ -3619,6 +4587,38 @@ if ($phase === 'post') {
     $out['notes'][] = 'Teaser images turned off on lists whose first page mostly has none: ' . implode('; ', $off) . '.';
   }
 
+  // --- Empty filters (loop round 4, EPE Essay Library): a post, event or
+  // resource list whose items have no category or no date offers no
+  // Category or Year filter (it would read "No options available").
+  $empty_filters = [];
+  $filter_ids = [];
+  foreach (['block_content__field_view_params', 'block_content__field_view_resource_params'] as $t) {
+    if ($db->schema()->tableExists($t)) {
+      $filter_ids = array_merge($filter_ids, $db->query("SELECT DISTINCT entity_id FROM {{$t}}")->fetchCol());
+    }
+  }
+  $type_has = static function (array $types, string $table, string $column) use ($db): bool {
+    return $db->schema()->tableExists($table) && (bool) $db->query("SELECT 1 FROM {{$table}} f JOIN {node_field_data} n ON n.nid = f.entity_id WHERE n.status = 1 AND n.type IN (:t[]) AND f.$column IS NOT NULL LIMIT 1", [':t[]' => $types])->fetchField();
+  };
+  foreach ($block_store->loadMultiple(array_unique($filter_ids)) as $block) {
+    $params = $list_params($block);
+    $types = array_values((array) ($params['filters']['types'] ?? []));
+    $opts = (array) ($params['exposed_filter_options'] ?? []);
+    if (!$params || !$types || array_diff($types, ['post', 'event', 'resource']) || (!isset($opts['show_category_filter']) && !isset($opts['show_year_filter']))) {
+      continue;
+    }
+    $date_table = $types === ['event'] ? ['node__field_event_date', 'field_event_date_value'] : ['node__field_publish_date', 'field_publish_date_value'];
+    [$params, $dropped] = HtmlToLayoutBuilder::withoutEmptyFilters($params, $type_has($types, 'node__field_category', 'field_category_target_id'), $type_has($types, ...$date_table));
+    if ($dropped) {
+      $field = $block->hasField('field_view_params') && !$block->get('field_view_params')->isEmpty() ? 'field_view_params' : 'field_view_resource_params';
+      $block->set($field, ['params' => json_encode($params)])->save();
+      $empty_filters[] = sprintf('%s (%s)', $block->label(), implode(' and ', $dropped));
+    }
+  }
+  if ($empty_filters) {
+    $out['notes'][] = 'Filters with nothing to pick left off: ' . implode('; ', $empty_filters) . '.';
+  }
+
   // --- Rule gaps (Michael, 2026-12-03, list-blocks): every list is the
   // platform's per-type list block (Posts, Events, Pages, Profiles or
   // Resources, in its card, condensed or list display), not the generic View
@@ -3652,6 +4652,13 @@ if ($phase === 'post') {
         if (!$bundle || !isset($bundles[$bundle])) {
           $kept_views[] = sprintf('%s (%s)', $old->label(), $node->toUrl()->toString());
           continue;
+        }
+        // Loop round 11 (walpole Fellows' Bookshelf): the Resources list
+        // block reads authors, publish date and publication name from
+        // resource_field_options (yalesites-org/YaleSites-Internal#1723);
+        // the Resource View kept them in field_options, so they never showed.
+        if ($resource && method_exists(ViewsBasicManager::class, 'normalizeResourceParams')) {
+          $params = ViewsBasicManager::normalizeResourceParams($params);
         }
         $fields = \Drupal::service('entity_field.manager')->getFieldDefinitions('block_content', $bundle);
         $values = ['type' => $bundle, 'info' => $old->label(), 'reusable' => FALSE, 'field_view_params' => ['params' => json_encode($params)]];

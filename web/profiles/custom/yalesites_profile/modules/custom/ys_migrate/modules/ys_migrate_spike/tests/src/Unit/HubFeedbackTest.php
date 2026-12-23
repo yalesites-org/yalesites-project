@@ -56,6 +56,31 @@ class HubFeedbackTest extends UnitTestCase {
   }
 
   /**
+   * Child Lab study steps: (1) (2), a screenshot, then (3) (4) (5).
+   *
+   * Converting only the first run would mix a list with typed numbers.
+   *
+   * @covers ::splitHtml
+   */
+  public function testNumberingThatContinuesAfterABreakStaysTyped(): void {
+    $html = self::text('<p>(1) Click here.</p><p>(2) You will see this:</p><p><strong>Picture</strong></p>'
+      . '<p>(3) Enter the room.</p><p>(4) If not, install it.</p><p>(5) Email us.</p>');
+    $this->assertStringNotContainsString('<ol>', $html);
+    $this->assertStringContainsString('(1) Click', $html);
+    $this->assertStringContainsString('(4) If not', $html);
+    // A series that does not continue still becomes a list.
+    $this->assertStringContainsString('<ol>', self::text('<p>(1) One.</p><p>(2) Two.</p><p>Done.</p><p>(1) Again.</p>'));
+    // Nursing press page: author notes 1 to 3, then references 1 to 5. The
+    // references restart at 1, so both are lists.
+    $refs = self::text('<p>1. Dept A.</p><p>2. Dept B.</p><p>References</p><p>1. Ref one.</p><p>2. Ref two.</p>'
+      . '<p>3. Ref three.</p><p>4. Ref four.</p>');
+    $this->assertSame(2, substr_count($refs, '<ol>'));
+    $this->assertStringNotContainsString('4. Ref', $refs);
+    // A count-down list keeps the old handling.
+    $this->assertStringContainsString('<ol>', self::text('<p>3. C.</p><p>2. B.</p><p>1. A.</p><p>Other</p><p>2. Thesis.</p>'));
+  }
+
+  /**
    * Andover Newton strategic plan: bold inside italics, led by a plain "I.".
    *
    * @covers ::splitHtml
@@ -141,6 +166,11 @@ class HubFeedbackTest extends UnitTestCase {
     $this->assertSame('mini', HtmlToLayoutBuilder::bannerSize(1956, 400));
     $this->assertSame('mini', HtmlToLayoutBuilder::bannerSize(2400, 600));
     // A typical header photo (978x300 up to about 978x620) is Short.
+    // Banner-never-shorter (loop 2026-12-21): Post Lab's 978x325 and MBB's
+    // 1440x444 (shown 978x301) were Mini under "closest" and looked squished.
+    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(978, 325));
+    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(1440, 444));
+    $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(978, 300));
     $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(978, 340));
     $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(978, 535));
     $this->assertSame('short', HtmlToLayoutBuilder::bannerSize(2000, 1000));

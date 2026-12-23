@@ -144,6 +144,32 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
   private const TEMPLATE_SAMPLE = 'This page shows the various text and formatting styles offered through';
 
+  /**
+   * The Yale D7 template's four starter news stories (titles).
+   *
+   * Tool review board (Michael, 2026-12-15, tool-review-p09): skip the
+   * template's sample news. About 30 of 80 cached sites still have them.
+   */
+  public const STARTER_STORIES = [
+    'Tree of life of birds almost complete',
+    'Yale researchers share some of their coldest moments',
+    'Portraits of Lincoln among ‘jewels’ of newly acquired photography collection',
+    '‘Everything is Dada’ in Yale Art Gallery’s new exhibit',
+  ];
+
+  /**
+   * Whether a post title is one of the template's starter stories.
+   */
+  public static function isStarterStory(string $title): bool {
+    $key = self::titleKey($title);
+    foreach (self::STARTER_STORIES as $t) {
+      if ($key === self::titleKey($t)) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
   public function __construct(
     array $configuration,
     $plugin_id,
@@ -176,6 +202,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $this->headingFixes = 0;
     $this->tableFixes = 0;
     $this->vagueLinks = 0;
+    $this->a11yFixed = [];
     $html = (string) $value;
     // Day round 15: a body in the PHP code format showed its code's output.
     if (str_contains($html, '<?php')) {
@@ -200,6 +227,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if ($bundle === 'page' && self::isTemplateSample($html)) {
       throw new MigrateSkipRowException('D7 template sample page (demo content): skipped');
     }
+    if ($bundle === 'post' && self::isStarterStory((string) $row->getSourceProperty('title'))) {
+      throw new MigrateSkipRowException('D7 template starter news story (demo content): skipped (tool-review-p09)');
+    }
     $front = $this->configuration['front_page_nid'] ?? \Drupal::state()->get('ys_migrate_spike.front_nid', '');
     $nid = (string) $row->getSourceProperty('nid');
     $is_front = $nid !== '' && $nid === (string) $front;
@@ -222,6 +252,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $this->headingStack = [];
     if ($is_front && $bundle === 'page') {
       $html = $this->logosToFooter($html);
+      // Loop round 6 (psychology): a front node body the live homepage never
+      // draws (no main content block there) stays off the new homepage.
+      if (trim(strip_tags($html)) !== '' && D7Context::liveFrontShowsBody() === FALSE) {
+        $this->report('Homepage: the D7 front page text is not shown on the live homepage, so it was left off: ' . mb_substr(trim(strip_tags($html)), 0, 80));
+        $html = '';
+      }
     }
     if ($nid !== '') {
       $html = $this->withContentBlocks($html, (int) $nid, $type, $bundle, $is_front);
@@ -311,6 +347,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $html .= self::contactLine($row->getSourceProperty('field_contact_name')[0] ?? [], (string) ($row->getSourceProperty('field_email')[0]['email'] ?? ''), (string) ($row->getSourceProperty('field_phone')[0]['value'] ?? ''));
     }
     $banner = $is_front && $bundle === 'page' ? $this->homepageBanner((int) $nid, $type) : NULL;
+    if (!$is_front && $bundle === 'page' && $nid !== '') {
+      $banner = $this->sectionBanner((int) $nid, $type);
+    }
     $header_reusable = [];
     if ($nid !== '' && $bundle === 'page') {
       foreach (D7Context::headerImageBlocks((int) $nid, $type, $is_front) as $hb) {
@@ -326,6 +365,24 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         if (!$banner) {
           $banner = $this->headerHero($hb);
         }
+      }
+      // Nursing-notes board (Michael, 2026-12-21, page-field-boxes-as-shown):
+      // a page's own image field D7 shows as a block above the text (Nursing's
+      // Banner Images) is the page banner when banner-shaped, else an image
+      // at the top, like a header image block.
+      try {
+        $field_images = D7Context::pageFieldImages((int) $nid, $type, $is_front);
+      }
+      catch (\Exception) {
+        $field_images = [];
+      }
+      foreach ($field_images as $hb) {
+        if ($hb['shape'] === 'banner' && !$banner && ($banner = $this->headerHero($hb))) {
+          $this->report("Page photo field D7 showed above the text became the page banner (page-field-boxes-as-shown): {$hb['field']}");
+          continue;
+        }
+        $html = '<p><img src="' . htmlspecialchars($hb['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($hb['alt'], ENT_QUOTES) . '"></p>' . $html;
+        $this->report("Page photo field D7 showed above the text became an image at the top (page-field-boxes-as-shown): {$hb['field']}");
       }
     }
 
@@ -430,6 +487,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // (dividers), and a D7 colored band is a colored section (colors).
     $sidebar_layout = $this->sidebarSide === 'left' ? 'ys_layout_two_column_30_70' : 'ys_layout_two_column';
     $sidebar_settings = \Drupal::state()->get('ys_migrate_spike.sidebar_rule') ? ['divider' => TRUE] : [];
+    $below_sidebar = [];
+    $pre_sidebar = [];
+    $wrapped_in_order = 0;
+    $pre_text = '';
     $theme = NULL;
     $close = static function () use (&$current, &$content_sections, $sidebar, $sidebar_layout, $sidebar_settings, &$theme): void {
       $has_content = array_filter($content_sections, static fn($cs) => empty($cs['header']));
@@ -438,12 +499,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         : ['layout' => 'layout_onecol', 'regions' => ['content' => $current]] + ($theme ? ['settings' => ['theme' => $theme]] : []);
       $current = [];
     };
+    $parts = self::headingIntoCards($parts);
     // A band's parts follow in its own section, its color on each.
     $flat = [];
     foreach ($parts as $part) {
       if ($part['type'] === 'band') {
         // Michael (chat, 2026-12-15): a band may name its Section Theme.
-        $color = isset($part['theme']) ? (string) $part['theme'] : $this->sectionTheme((string) $part['color']);
+        $color = isset($part['theme']) ? (string) $part['theme'] : $this->sectionTheme((string) $part['color'], $is_front);
         foreach ($part['parts'] as $inner) {
           $flat[] = $inner + ['_theme' => $color, '_band' => TRUE];
         }
@@ -454,7 +516,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     $parts = $flat;
     $in_band = FALSE;
-    foreach ($parts as $part) {
+    $spot_moves = static fn(array $p): bool => (in_array($p['type'], ['wrapped', 'portrait_spotlight'], TRUE) || ($p['type'] === 'image' && !empty($p['small']) && empty($p['link'])))
+      && !(trim((string) ($p['alt'] ?? '')) === '' && !empty($p['small']));
+    $spot_lead = '';
+    foreach ($parts as $pi => $part) {
       if ($part['type'] === '_band_end') {
         if ($current) {
           $close();
@@ -507,10 +572,108 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         continue;
       }
+      // Loop board (Michael, 2026-12-21, call-spotlight-sidebar): a photo D7
+      // floated beside text can't be a spotlight in the main column next to a
+      // sidebar. The sidebar section keeps the main text; those photos and
+      // their text follow in a one-column section of spotlights below it.
+      // Small photos with no alt text stay (call-small-image-beside-sidebar);
+      // wider ones move (MB&B Undergraduate, the call's own example).
+      // A heading right above a photo that moves goes with it (MB&B
+      // Undergraduate: "Combined B.S. & M.S." was left behind on its own).
+      if ($first && $part['type'] === 'text' && preg_match('#^\s*<h([2-6])\b[^>]*>.*?</h\1>\s*$#s', (string) $part['html']) && isset($parts[$pi + 1]) && $spot_moves($parts[$pi + 1])) {
+        $spot_lead = (string) $part['html'];
+        continue;
+      }
+      // Loop board call-small-image-beside-sidebar (Michael, 2026-12-22,
+      // drop-decorative): a small image with no alt text in the sidebar's
+      // section (walpole's 100px pointing hand) can only be a full-width
+      // Image there. It's left out and logged; its text stays.
+      // Walpole's hand beside its paragraph reads as a portrait spotlight; its
+      // fallback is the plain wrapped image the rule looks at.
+      if ($first && $part['type'] === 'portrait_spotlight' && isset($part['fallback']) && self::decorativeBesideSidebar((array) $part['fallback'])) {
+        $part = (array) $part['fallback'];
+      }
+      if ($first && self::decorativeBesideSidebar($part)) {
+        $this->report('Small decorative image (no alt text) in a sidebar section left out: ' . basename((string) parse_url((string) ($part['src'] ?? ''), PHP_URL_PATH)) . (!empty($part['link']) ? ' (it linked to ' . $part['link'] . ')' : ''));
+        if ($part['type'] === 'wrapped' && trim(strip_tags((string) ($part['html'] ?? ''))) !== '') {
+          array_push($current, ...$this->blocksFor(['type' => 'text', 'html' => $part['html']], $first));
+        }
+        continue;
+      }
+      if ($first && $spot_moves($part)) {
+        if ($spot_lead !== '') {
+          // A spotlight names it as its heading; a wrapped photo (and a
+          // spotlight's fallback) takes it as the lead above its text.
+          if ($part['type'] === 'portrait_spotlight' && trim((string) ($part['heading'] ?? '')) === '') {
+            $part['heading'] = self::trimSpace(html_entity_decode(strip_tags($spot_lead), ENT_QUOTES | ENT_HTML5));
+          }
+          elseif ($part['type'] !== 'portrait_spotlight') {
+            $part['html'] = $spot_lead . ($part['html'] ?? '');
+            $part['lead'] = $spot_lead;
+          }
+          if (isset($part['fallback']['type']) && $part['fallback']['type'] === 'wrapped' && empty($part['fallback']['lead'])) {
+            $part['fallback']['html'] = $spot_lead . ($part['fallback']['html'] ?? '');
+            $part['fallback']['lead'] = $spot_lead;
+          }
+          $spot_lead = '';
+        }
+        // Loop follow-ups board (Michael, 2026-12-22, fix-float-order
+        // dropped, "should it be a wrapped image?"): the photo stays a
+        // Wrapped Image in D7's reading order. The 70/30 main column doesn't
+        // allow a Wrapped Image, so it takes a one-column section: before
+        // the sidebar section when nothing comes above it (archsci's
+        // Welcome), else the sidebar section ends there and the page goes
+        // on in one-column sections.
+        $wpart = $part['type'] === 'portrait_spotlight' && isset($part['fallback']) ? (array) $part['fallback'] : $part;
+        // A short run above it (archsci People: a name and an email) goes
+        // with it, so the sidebar doesn't stand beside two lines and a gap.
+        if (!$current || mb_strlen(self::trimSpace(html_entity_decode($pre_text, ENT_QUOTES | ENT_HTML5))) < 400) {
+          array_push($pre_sidebar, ...$current, ...$this->blocksFor($wpart, FALSE));
+          $current = [];
+          $pre_text = '';
+        }
+        else {
+          $close();
+          array_push($current, ...$this->blocksFor($wpart, FALSE));
+        }
+        $wrapped_in_order++;
+        continue;
+      }
+      if ($first) {
+        $pre_text .= ' ' . strip_tags((string) ($part['html'] ?? ''));
+      }
       array_push($current, ...$this->blocksFor($part, $first));
     }
     if ($current || !array_filter($content_sections, static fn($cs) => empty($cs['header']))) {
       $close();
+    }
+    if ($pre_sidebar) {
+      $at = count($content_sections);
+      foreach ($content_sections as $i => $cs) {
+        if (isset($cs['regions']['sidebar'])) {
+          $at = $i;
+          break;
+        }
+      }
+      array_splice($content_sections, $at, 0, [['layout' => 'layout_onecol', 'regions' => ['content' => $pre_sidebar]]]);
+    }
+    if ($wrapped_in_order) {
+      $this->report(sprintf('%d photo(s) D7 floated beside text became Wrapped Images in D7\'s order, each in a one-column section because the sidebar section can\'t hold one (call-float-wrapped)', $wrapped_in_order));
+    }
+    if ($below_sidebar) {
+      $spot_blocks = [];
+      foreach ($below_sidebar as $bp) {
+        array_push($spot_blocks, ...$this->blocksFor($bp, FALSE));
+      }
+      $at = count($content_sections);
+      foreach ($content_sections as $i => $cs) {
+        if (isset($cs['regions']['sidebar'])) {
+          $at = $i + 1;
+          break;
+        }
+      }
+      array_splice($content_sections, $at, 0, [['layout' => 'layout_onecol', 'regions' => ['content' => $spot_blocks]]]);
+      $this->report(sprintf('%d photo(s) D7 floated beside text moved, with their text, to a one-column section below the sidebar section (call-spotlight-sidebar)', count($below_sidebar)));
     }
     // Section rules board (Michael, 2026-12-03, sidebars): sidebar blocks a
     // sidebar can't hold join the bottom of the main column.
@@ -530,7 +693,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // Section rules board (Michael, 2026-12-03, allowed): every block in a
     // region that allows it (DAVE TO REVIEW, see allowedBundles()).
     if ($bundle === 'page') {
-      $content_sections = self::enforceAllowed($content_sections, [self::class, 'allowedBundles'], static fn($b) => $b->bundle(), fn($m) => $this->report($m));
+      $content_sections = self::enforceAllowed($content_sections, [self::class, 'allowedBundles'], [self::class, 'placedBundle'], fn($m) => $this->report($m));
       // Section rules board (Michael, 2026-12-03, colors): two colored
       // sections a page at most, never two in a row in the same color.
       $limited = self::limitSectionColors(array_map(static fn($cs) => $cs['settings']['theme'] ?? NULL, $content_sections));
@@ -583,6 +746,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     if ($this->vagueLinks) {
       $this->report("Vague link text (vague-links): {$this->vagueLinks} on this page");
+    }
+    if ($this->a11yFixed) {
+      $this->report('Accessibility fixes (a11y-converter-fixes): ' . implode(', ', array_map(static fn($k, $n) => "$n $k", array_keys($this->a11yFixed), $this->a11yFixed)));
     }
     return $bundle === 'page' ? $this->pageSections($content_sections, $is_front, $banner) : $this->bundleSections($bundle, $content_sections, $bundle === 'profile' ? self::profileSidebarBlocks($this->profileButtons($row), $profile_side) : []);
   }
@@ -841,6 +1007,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // named after the page and its Resource View shows only that category.
       $name = trim(html_entity_decode(strip_tags($title)));
       $tid = $name !== '' ? $this->term('resource_category', mb_substr($name, 0, 255)) : 0;
+      $dup_citations = 0;
       foreach ($plan['entries'] as $e) {
         $link = $e['doi'] ?? $e['link'] ?? '';
         if ($link !== '' && !preg_match('#^https?://#', $link)) {
@@ -854,7 +1021,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           // venue overflowed the 255-character field and stopped the whole
           // site's migration. The full text is in the citation anyway.
           'field_journal_publication_name' => mb_strlen((string) ($e['venue'] ?? '')) <= 250 ? ($e['venue'] ?? NULL) : NULL,
-          'field_citation' => ['value' => '<p>' . $e['html'] . '</p>', 'format' => 'basic_html'],
+          'field_citation' => ['value' => $this->a11yClean('<p>' . $e['html'] . '</p>'), 'format' => 'basic_html'],
           'status' => 1,
           'moderation_state' => 'published',
           'uid' => 1,
@@ -869,6 +1036,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $authors = ResourceAuthors::forText((string) ($e['authors'] ?? ''));
         $fields['field_authors'] = array_map(static fn($nid) => ['target_id' => $nid], $authors['affiliated']);
         $fields['field_nonaffiliated_authors'] = $authors['nonaffiliated'];
+        // Post Lab duplicates (Michael, 2026-12-22, keep public copy): a
+        // citation an earlier list already made (Post Lab's two publication
+        // pages share 30) is one Resource in both pages' categories.
+        if ($same = $this->citationAlreadyMade((string) $fields['title'])) {
+          if ($tid && $same->hasField('field_category') && !in_array($tid, array_map('intval', array_column($same->get('field_category')->getValue(), 'target_id')), TRUE)) {
+            $same->get('field_category')->appendItem(['target_id' => $tid]);
+            $same->save();
+          }
+          $dup_citations++;
+          continue;
+        }
         // One bad entry is reported, never fatal for the site (round 2).
         try {
           $node = $nodes->create($fields);
@@ -880,13 +1058,48 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
       }
       $markers = '<p>[[spike:resources:' . ($tid ?: '') . '|]]</p>';
-      $this->report(sprintf('Citation list page: %d resources created', count($plan['entries'])));
+      $this->report(sprintf('Citation list page: %d resources created', count($plan['entries']) - $dup_citations));
+      if ($dup_citations) {
+        $this->report(sprintf('Citation list page: %d citation(s) an earlier list already made were not made twice; that Resource is in this page\'s category too (call-duplicate-publications)', $dup_citations));
+      }
     }
     foreach ($plan['misses'] as $miss) {
       $this->report('List line not parsed, kept as text: ' . $miss);
     }
     // Text before the list stays first; lines that didn't parse follow the list.
     return ($plan['intro_html'] ?? '') . $markers . ($plan['rest_html'] ?? '');
+  }
+
+  /**
+   * Titles compared the way the duplicates rule does: case and punctuation
+   * ignored.
+   */
+  public static function titleKey(string $title): string {
+    // Spaces count as punctuation too: "intra-cohort" and "intracohort",
+    // "BIOLOGICAL-CONTROL" and "Biological control" are the same title.
+    return preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower(html_entity_decode(strip_tags($title), ENT_QUOTES | ENT_HTML5)));
+  }
+
+  /**
+   * A Resource a citation list already made with this title, or NULL.
+   *
+   * Only citation Resources count (not ones from D7 publication nodes,
+   * which the post phase compares itself).
+   */
+  private function citationAlreadyMade(string $title): ?NodeInterface {
+    $key = self::titleKey($title);
+    if ($key === '') {
+      return NULL;
+    }
+    $db = \Drupal::database();
+    $mapped = $db->schema()->tableExists('migrate_map_spike_resources') ? array_flip(array_map('intval', $db->query('SELECT destid1 FROM {migrate_map_spike_resources} WHERE destid1 IS NOT NULL')->fetchCol())) : [];
+    $ids = \Drupal::entityQuery('node')->accessCheck(FALSE)->condition('type', 'resource')->condition('title', mb_substr($title, 0, 250))->execute();
+    foreach ($this->entityTypeManager->getStorage('node')->loadMultiple($ids) as $n) {
+      if (!isset($mapped[(int) $n->id()]) && self::titleKey($n->label()) === $key) {
+        return $n;
+      }
+    }
+    return NULL;
   }
 
   /**
@@ -1963,8 +2176,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         continue;
       }
       // Section rules board (Michael, 2026-12-03, sidebars): the side the
-      // live D7 theme draws this region on (poc/d7probe.cjs).
-      $sides[D7Context::sidebarSide((string) ($b->region ?? ''))] = TRUE;
+      // live D7 theme draws this region on (poc/d7probe.cjs). A field block
+      // with nothing to show on this page (Nursing's featured people box on
+      // the right) draws no sidebar there (call-left-sidebar, loop 2026-12-21).
+      if ($b->module !== 'fieldblock' || D7Context::fieldblockHasValue($nid, (string) $b->delta)) {
+        $sides[D7Context::sidebarSide((string) ($b->region ?? ''))] = TRUE;
+      }
       // Ruling 4 (Michael, Dec 6): the monthly news archive is dropped on
       // purpose (YaleSites has no archive by month), with a line for the owner.
       if ($b->module === 'views' && (preg_match('/^archive\b|archive-block|_archive/i', (string) $b->delta) || preg_match('/^(news\s+)?archives?$/i', $label))) {
@@ -2030,6 +2247,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // Section rules board (Michael, 2026-12-03, lists): a D7 news or events
       // list in the sidebar is the condensed list block there.
       if ($b->module === 'views' && in_array($kind = D7Context::listKindFor((string) $b->delta), ['post_list', 'event_list'], TRUE)) {
+        // Board (round 3, reimaginingchurch), now in the sidebar too (loop
+        // round 4, caas): a list placed on the page but empty there (D7
+        // showed nothing: a "Tags" list of events with no tags) doesn't come
+        // over.
+        if (!self::liveShowsBlock($bundle === 'page' ? D7Context::liveBlockIds($nid) : NULL, D7Context::blockCssId('views', (string) $b->delta))) {
+          continue;
+        }
         $filter = $kind === 'event_list' ? '@' . D7Context::eventPeriod((string) $b->delta) : '';
         // Demo board (Michael, Dec 8, Chubb "Fall 2026 Chubb Fellow"): a
         // sidebar list of only some of the post types shows only those.
@@ -2150,9 +2374,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $only_links = $logo_only ? [] : self::linkListLinks((string) $custom->body);
       if ($only_links) {
         $items = array_map(static fn($l) => ['uri' => self::linkUri($l['url']), 'title' => $l['title']], $only_links);
-        $list = $this->paragraph('link_list', ['field_links' => $items, 'field_list_heading' => $label]);
+        // Cycle 7 (ygscf): a box with no block title but its own heading
+        // above the links keeps that heading.
+        $list_heading = $label !== '' ? $label : self::leadHeading((string) $custom->body);
+        $list = $this->paragraph('link_list', ['field_links' => $items, 'field_list_heading' => $list_heading]);
         $blocks[] = $this->block('link_grid', 'Link Grid', ['field_link_lists' => [$list]]);
-        $this->report('Sidebar box of links became a Link Grid in the sidebar (ruling 2): ' . ($label ?: $b->delta));
+        $this->report('Sidebar box of links became a Link Grid in the sidebar (ruling 2): ' . ($list_heading ?: $b->delta));
         $this->shareSidebarBox($share_key, array_slice($blocks, $start), $label, (string) $b->delta, 0);
         continue;
       }
@@ -2423,6 +2650,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    *   'logos' (each src, alt, url), 'yale' (count of Yale's own logos left
    *   out) and 'html' ('' when only rules and empty paragraphs are left).
    */
+
   /**
    * The menu a D7 menu_block block shows, when it starts at the menu's top.
    *
@@ -2445,6 +2673,331 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return NULL;
     }
     return in_array(trim($level), ['', '1'], TRUE) ? $m[1] : NULL;
+  }
+
+  /**
+   * Whether a D7 theme region sits in the page header (above the main nav).
+   *
+   * Loop 2026-12-21 (Michael, nursing-notes board, utility-nav-by-position):
+   * the utility navigation is decided by where D7 drew the links, not by
+   * which module drew them. Yale D7 themes name their header regions
+   * header_*, topper_*, branding, utility, page_top or menu (Nursing's
+   * Superfish utility menu sits in branding).
+   */
+  public static function isHeaderRegion(string $region): bool {
+    return (bool) preg_match('/^(header|topper|branding|utility|page_top|top_|menu|navigation|nav_|secondary)/i', trim($region));
+  }
+
+  /**
+   * The D7 menu a header block shows from its first level, or NULL.
+   *
+   * Loop 2026-12-21 (utility-nav-by-position): a core menu block, the
+   * system secondary or main menu, a menu_block, a Superfish block or a Nice
+   * Menus block all draw a menu; which one doesn't matter to the visitor.
+   *
+   * @param string $module
+   *   The D7 block module.
+   * @param string $delta
+   *   The D7 block delta.
+   * @param callable $var
+   *   Returns an unserialized D7 variable by name ('' when unset).
+   *
+   * @return string|null
+   *   The menu machine name ('secondary-menu' for core's secondary links,
+   *   which the caller resolves), or NULL when the block isn't a menu.
+   */
+  public static function headerBlockMenu(string $module, string $delta, callable $var): ?string {
+    return match ($module) {
+      'menu' => $delta,
+      'system' => in_array($delta, ['main-menu', 'secondary-menu', 'user-menu'], TRUE) ? $delta : NULL,
+      'menu_block' => self::menuBlockMenu((string) $var("menu_block_{$delta}_parent"), (string) $var("menu_block_{$delta}_level")),
+      'superfish' => self::menuBlockMenu((string) $var("superfish_menu_{$delta}")),
+      'nice_menus' => self::menuBlockMenu((string) $var("nice_menus_menu_{$delta}")),
+      default => NULL,
+    };
+  }
+
+  /**
+   * HTML without the text D7 never showed on screen.
+   *
+   * Loop 2026-12-21 (mbb.yale.edu footer): D7 drew the Yale mark in its footer
+   * as an icon-font link whose only words, "Yale", were a screen-reader label
+   * (class element-invisible). Copied as text, it showed as a stray "Yale"
+   * link in the YaleSites footer (5 of 405 run sites). Screen-reader-only
+   * labels go, and then any link left with no words and no image.
+   */
+  public static function dropHiddenText(string $html): string {
+    if (!preg_match('/element-invisible|visually-hidden|sr-only|element-hidden|y-icons/i', $html)) {
+      return $html;
+    }
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-hidden-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    $xp = new \DOMXPath($doc);
+    $hidden = '//*[contains(concat(" ", normalize-space(@class), " "), " element-invisible ") or contains(concat(" ", normalize-space(@class), " "), " visually-hidden ")'
+      . ' or contains(concat(" ", normalize-space(@class), " "), " sr-only ") or contains(concat(" ", normalize-space(@class), " "), " element-hidden ")]';
+    foreach (iterator_to_array($xp->query($hidden)) as $n) {
+      $n->parentNode?->removeChild($n);
+    }
+    // An icon-font link (the Yale mark) shows a glyph, not its words.
+    foreach (iterator_to_array($xp->query('//a[contains(concat(" ", normalize-space(@class), " "), " y-icons ")]')) as $a) {
+      if (!$a->getElementsByTagName('img')->length) {
+        $a->parentNode?->removeChild($a);
+      }
+    }
+    foreach (iterator_to_array($xp->query('//a')) as $a) {
+      if (self::trimSpace(html_entity_decode($a->textContent)) === '' && !$a->getElementsByTagName('img')->length) {
+        $a->parentNode?->removeChild($a);
+      }
+    }
+    $root = $doc->getElementById('spike-hidden-root');
+    $out = '';
+    foreach ($root->childNodes as $c) {
+      $out .= $doc->saveHTML($c);
+    }
+    return $out;
+  }
+
+  /**
+   * Footer link columns with one long D7 link group flowed into two.
+   *
+   * Michael (chat 2026-12-21, footer-one-link-group-flows): when the D7
+   * footer has one link group of more than 5 links, the first YaleSites
+   * column keeps D7's heading and the first 5 links, and the rest flow into
+   * the second column with no heading, so the footer stays short.
+   *
+   * @param array<int, array{heading: string, links: array}> $columns
+   *   The footer link columns.
+   */
+  public static function flowFooterColumns(array $columns, int $per = 5): array {
+    if (count($columns) !== 1 || count($columns[0]['links']) <= $per) {
+      return $columns;
+    }
+    return [
+      ['heading' => $columns[0]['heading'], 'links' => array_slice($columns[0]['links'], 0, $per)],
+      ['heading' => '', 'links' => array_slice($columns[0]['links'], $per)],
+    ];
+  }
+
+  /**
+   * The group headings a D7 list view showed, in D7's order, or [].
+   *
+   * Loop 2026-12-21 (Michael, Post Lab /people; mbb.yale.edu /people/faculty):
+   * the Yale people template groups its list under headings by a field
+   * (Principal Investigator, Graduate Students, Staff; Primary Faculty,
+   * Secondary Faculty), and the migrated page ran everyone together A to Z,
+   * the PI lost in the middle. A display grouped by a field that its filter
+   * also limits to named values shows one group per value, in the filter's
+   * order (how the editor listed them).
+   *
+   * @param array $opts
+   *   The display's options merged over the default display's.
+   *
+   * @return string[]
+   *   Group headings, or [] when the list isn't grouped that way.
+   */
+  public static function viewGroups(array $opts): array {
+    $field = (string) ($opts['style_options']['grouping'][0]['field'] ?? '');
+    if ($field === '') {
+      return [];
+    }
+    foreach ((array) ($opts['filters'] ?? []) as $f) {
+      if (!is_array($f) || !in_array((string) ($f['field'] ?? ''), ["{$field}_value", "{$field}_tid", $field], TRUE) || !empty($f['exposed'])) {
+        continue;
+      }
+      $values = is_array($f['value'] ?? NULL) ? array_values(array_filter(array_map('strval', array_keys($f['value'])), static fn($v) => trim($v) !== '')) : [];
+      return count($values) >= 2 ? $values : [];
+    }
+    return [];
+  }
+
+  /**
+   * TRUE for a link to the yale.edu home page (the footer's own Yale mark).
+   */
+  public static function isYaleHomeLink(string $url): bool {
+    return (bool) preg_match('#^(https?:)?//(www\.)?yale\.edu/?(index\.html?)?$#i', trim($url));
+  }
+
+  /**
+   * A footer heading or link label in Title Case (footer-title-case).
+   *
+   * Michael (chat, 2026-12-21, mbb): no ALL CAPS in footers, whether D7
+   * typed the caps or styled them with CSS. Each main word gets a capital
+   * first letter and, when D7 typed it all in caps, lowercase after it.
+   * Words with marks or digits (MB&B, U.S., 2026), known acronyms (NIH,
+   * YSN) and small words mid-label (of, and, the) are handled as a person
+   * would write them. A label already in mixed case keeps its own letters
+   * (PhD, McDonald) and only gains capitals on main words.
+   *
+   * @param string $label
+   *   The label as D7 had it.
+   * @param string[] $acronyms
+   *   Extra words to keep in caps (the site's own initials).
+   */
+  public static function footerTitleCase(string $label, array $acronyms = []): string {
+    $small = ['a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'with'];
+    $keep = array_map('mb_strtoupper', array_merge(['NIH', 'NSF', 'YSN', 'YSM', 'USA', 'UK', 'LGBTQ', 'DEI', 'FAQ', 'FAQS', 'CV', 'PDF', 'RSS', 'MD', 'PHD', 'II', 'III', 'IV', 'OPAC', 'HR', 'CT'], $acronyms));
+    $all_caps = (bool) preg_match('/\p{Lu}/u', $label) && !preg_match('/\p{Ll}/u', $label);
+    $words = preg_split('/(\s+)/u', trim($label), -1, PREG_SPLIT_DELIM_CAPTURE);
+    $n = 0;
+    foreach ($words as $i => $w) {
+      if ($w === '' || preg_match('/^\s+$/u', $w)) {
+        continue;
+      }
+      $parts = explode('-', $w);
+      foreach ($parts as $k => $p) {
+        $letters = preg_replace('/[^\p{L}]/u', '', $p);
+        if ($letters === '') {
+          continue;
+        }
+        $first = $n === 0 && $k === 0;
+        if ($all_caps) {
+          if (preg_match('/[^\p{L}\'\x{2019}(),:;!?"]/u', $p) || in_array(mb_strtoupper($letters), $keep, TRUE)) {
+            continue;
+          }
+          $lower = mb_strtolower($p);
+          $parts[$k] = !$first && in_array($lower, $small, TRUE) ? $lower : self::upperFirstLetter($lower);
+        }
+        elseif (!($first === FALSE && in_array($p, $small, TRUE))) {
+          $parts[$k] = self::upperFirstLetter($p);
+        }
+      }
+      $words[$i] = implode('-', $parts);
+      $n++;
+    }
+    return implode('', $words);
+  }
+
+  /**
+   * The string with its first letter (after any punctuation) capitalized.
+   */
+  private static function upperFirstLetter(string $s): string {
+    return preg_replace_callback('/\p{L}/u', static fn($m) => mb_strtoupper($m[0]), $s, 1);
+  }
+
+  /**
+   * Group headings in the order D7 showed them: first appearance in its rows.
+   *
+   * Loop 2026-12-21 (Post Lab /people, Michael: "PI first"): a D7 list
+   * sorted by hand (Draggable Views) shows its groups in the order their
+   * first member comes, so the filter's order (Graduate Students first) was
+   * wrong. Groups no row names keep their order, after the others.
+   *
+   * @param string[] $groups
+   *   Group values, as viewGroups() returns them.
+   * @param string[] $row_values
+   *   The group field's value for each D7 row, in D7's sort order.
+   *
+   * @return string[]
+   *   The same groups, reordered.
+   */
+  public static function orderGroupsBySeen(array $groups, array $row_values): array {
+    $first = [];
+    foreach (array_values($row_values) as $i => $v) {
+      $first[(string) $v] ??= $i;
+    }
+    $pos = array_flip(array_values($groups));
+    $sorted = array_values($groups);
+    usort($sorted, static fn($a, $b) => [$first[$a] ?? PHP_INT_MAX, $pos[$a]] <=> [$first[$b] ?? PHP_INT_MAX, $pos[$b]]);
+    return $sorted;
+  }
+
+  /**
+   * Links of a D7 side menu worth a page check, in D7's order.
+   *
+   * Loop 2026-12-21 (mbb.yale.edu): the People section's side menu linked
+   * eight D7 people lists (Emeritus, Staff, Graduate Students...) that no
+   * main menu link pointed at, so none of them came over and their profiles
+   * were reachable from nowhere. Every list a visitor could open from a menu
+   * D7 showed comes over, not only main menu ones. Top-level visible links
+   * to site paths, sorted as D7 sorts a menu (weight, then title), one per
+   * path and per title, minus paths the main menu already links.
+   *
+   * @param array<int, array{title: string, path: string, depth: int, hidden: int, weight: int}> $rows
+   *   The menu's links.
+   * @param string[] $main_paths
+   *   Site paths (no leading slash) the main menu links.
+   *
+   * @return array<int, array{title: string, path: string}>
+   *   The links to check.
+   */
+  public static function sideMenuLinks(array $rows, array $main_paths): array {
+    usort($rows, static fn($a, $b) => [(int) $a['weight'], strtolower(trim($a['title']))] <=> [(int) $b['weight'], strtolower(trim($b['title']))]);
+    $main = array_flip(array_map(static fn($p) => strtolower(trim($p, '/')), $main_paths));
+    $out = [];
+    $paths = [];
+    $titles = [];
+    foreach ($rows as $r) {
+      $path = strtolower(trim((string) $r['path'], '/ '));
+      $title = self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode((string) $r['title'])));
+      if ((int) $r['depth'] !== 1 || (int) $r['hidden'] || $title === '' || $path === '' || $path === '<front>'
+        || preg_match('#^(https?:|mailto:|tel:|\#)#i', $path) || isset($main[$path]) || isset($paths[$path]) || isset($titles[strtolower($title)])) {
+        continue;
+      }
+      $paths[$path] = TRUE;
+      $titles[strtolower($title)] = TRUE;
+      $out[] = ['title' => $title, 'path' => $path];
+    }
+    return $out;
+  }
+
+  /**
+   * The main menu path a side-menu link's section hangs under, or NULL.
+   *
+   * Loop 2026-12-21 (mbb): /people/emeritus belongs under the main menu's
+   * People link (/people/faculty): the same first path word.
+   *
+   * @param string $path
+   *   The side-menu link's site path.
+   * @param string[] $main_paths
+   *   Main menu top-level link paths, keyed by anything (the key is returned).
+   */
+  public static function sectionParentKey(string $path, array $main_paths): int|string|null {
+    $first = explode('/', strtolower(trim($path, '/')))[0];
+    if ($first === '' || !str_contains(trim($path, '/'), '/')) {
+      return NULL;
+    }
+    foreach ($main_paths as $key => $main) {
+      $main = strtolower(trim((string) $main, '/'));
+      if ($main === $first || str_starts_with($main, $first . '/')) {
+        return $key;
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * The links of a hand-written header block that is only a row of links.
+   *
+   * Loop 2026-12-21 (utility-nav-by-position): some D7 themes typed the
+   * utility links into a custom block instead of a menu. Two or more links,
+   * the links' words most of the block's words, no image or form (a logo
+   * block is not a link row).
+   *
+   * @return array<int, array{title: string, href: string}>|null
+   *   The links in order, or NULL.
+   */
+  public static function headerLinkRow(string $html): ?array {
+    if (trim($html) === '' || preg_match('/<(img|form|iframe|svg|video)\b/i', $html)) {
+      return NULL;
+    }
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?><div>' . $html . '</div>');
+    $plain = self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode($doc->textContent)));
+    $links = [];
+    $words = '';
+    foreach ($doc->getElementsByTagName('a') as $a) {
+      $title = self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode($a->textContent)));
+      $href = trim((string) $a->getAttribute('href'));
+      if ($title === '' || $href === '' || str_starts_with($href, '#')) {
+        continue;
+      }
+      $links[] = ['title' => $title, 'href' => $href];
+      $words .= $title;
+    }
+    if (count($links) < 2 || mb_strlen(str_replace(' ', '', $words)) < 0.6 * mb_strlen(str_replace(' ', '', $plain))) {
+      return NULL;
+    }
+    return $links;
   }
 
   /**
@@ -2654,7 +3207,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           'media_id' => $live['mission_media'],
           'src' => '',
           'alt' => '',
-        ]];
+        ],
+        ];
         $report('Homepage mission became a Content Spotlight with the D7 map image on the right');
       }
       elseif (!empty($live['button'])) {
@@ -2698,13 +3252,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $cards = array_slice($cards, 0, (int) $live['cards']);
     }
     if ($cards) {
-      $parts[] = ['type' => 'cards', 'cards' => array_map(static fn($c) => [
-        'heading' => $plain((string) $c['title']),
-        'text' => $plain((string) $c['teaser']),
-        'href' => (string) $c['alias'],
-        'title' => 'Learn more',
-        'fid' => (string) $c['fid'],
-      ] + (!empty($c['src']) ? ['img' => ['src' => (string) $c['src'], 'alt' => '']] : []), $cards)];
+      $parts[] = [
+        'type' => 'cards',
+        'cards' => array_map(static fn($c) => [
+          'heading' => $plain((string) $c['title']),
+          'text' => $plain((string) $c['teaser']),
+          'href' => (string) $c['alias'],
+          'title' => 'Learn more',
+          'fid' => (string) $c['fid'],
+        ] + (!empty($c['src']) ? ['img' => ['src' => (string) $c['src'], 'alt' => '']] : []), $cards),
+      ];
       $report(sprintf('Homepage path boxes became Custom Cards (%d)', count($cards)));
     }
     return $parts;
@@ -2928,7 +3485,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           'html' => $text,
           'items' => array_map(static fn($i) => ['number' => strip_tags($i['number']), 'label' => strip_tags($i['label'])], $facts),
           'media_id' => $media,
-        ]];
+        ],
+        ];
         foreach ($links as $l) {
           $parts[] = ['type' => 'button', 'href' => $l['href'], 'title' => $l['title']];
         }
@@ -2950,7 +3508,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           'type' => 'callout',
           'items' => [['heading' => $item_heading, 'html' => $body, 'href' => $first['href'], 'title' => $first['title']]],
           'media_id' => $s['type'] === 'bold_visual_callout' ? $media : NULL,
-        ]];
+        ],
+        ];
 
       case 'callout_pair':
         $note('Custom Cards (' . count($s['items']) . ')');
@@ -2963,7 +3522,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             'title' => 'Learn more',
             'fid' => (string) $i['fid'],
           ], $s['items']),
-        ]];
+        ],
+        ];
 
       case 'card_pair':
         $note('Tiles (' . count($s['items']) . ')' . (array_filter(array_column($s['items'], 'context')) ? '; the small label over each title was left out' : ''));
@@ -2976,7 +3536,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             'title' => 'Learn more',
             'fid' => (string) $i['fid'],
           ], $s['items']),
-        ]];
+        ],
+        ];
 
       case 'announcement':
         $first = $links[0] ?? ['href' => '', 'title' => ''];
@@ -2986,14 +3547,16 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           'type' => 'callout',
           'items' => [['heading' => $label, 'html' => '<p>' . htmlspecialchars($title, ENT_NOQUOTES) . '</p>' . $body, 'href' => $first['href'], 'title' => $first['title']]],
           'media_id' => NULL,
-        ]];
+        ],
+        ];
 
       case 'accordion':
         $note('an Accordion (' . count($s['items']) . ' panes)');
         return array_merge($body_parts(), [[
           'type' => 'accordion',
           'items' => array_map(static fn($i) => ['heading' => html_entity_decode(strip_tags($i['title']), ENT_QUOTES | ENT_HTML5), 'html' => $i['text']], $s['items']),
-        ]]);
+        ],
+        ]);
 
       case 'text_region':
         return $body_parts();
@@ -3079,17 +3642,25 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $right = $rest > 0 ? [[
       // A 50/50 column takes the card or condensed post block, not the list
       // (first build, Dec 14: the list moved out under the section).
-      'type' => 'list', 'bundle' => 'post_list', 'heading' => '', 'filter' => (string) $tid, 'slot' => 'condensed', 'delta' => '',
-      'limit' => $rest, 'offset' => 1,
+      'type' => 'list',
+      'bundle' => 'post_list',
+      'heading' => '',
+      'filter' => (string) $tid,
+      'slot' => 'condensed',
+      'delta' => '',
+      'limit' => $rest,
+      'offset' => 1,
       'more' => ['href' => 'https://news.yale.edu/', 'text' => 'More from Yale News'],
     ],
     ] : [];
     return [
       ['type' => 'text', 'html' => '<h2>' . htmlspecialchars($heading, ENT_NOQUOTES) . '</h2>'],
-      ['type' => 'columns', 'cells' => [
+      [
+        'type' => 'columns',
+        'cells' => [
         [['type' => 'list', 'bundle' => 'post_list', 'heading' => '', 'filter' => (string) $tid, 'delta' => '', 'limit' => 1, 'more' => NULL]],
-        $right,
-      ],
+          $right,
+        ],
       ],
     ];
   }
@@ -4057,6 +4628,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * its content (images, floats, quotes, columns).
    */
   private function withContentBlocks(string $html, int $nid, string $type, string $bundle, bool $is_front): string {
+    $html = self::dropStrayClosers($html);
     try {
       $around = D7Context::contentBlocksOn($nid, $type, $is_front, $bundle === 'page');
     }
@@ -4095,7 +4667,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         $placed[$key] = TRUE;
         $title = trim((string) $b->title);
         $markers[$b->side ?? ($b->region === 'content' || in_array($b->region, D7Context::BELOW_REGIONS, TRUE) ? 'below' : 'above')][]
-          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:profiles:' . implode('&', $tids) . ':' . ($count <= 3 ? 'list_item' : 'card') . '|'
+          = [$b->pos ?? PHP_INT_MAX, '<p>[[spike:profiles:' . implode('&', $tids) . ':' . (D7Context::liveListMode((string) $b->delta, TRUE) ?? ($count <= 3 ? 'list_item' : 'card')) . '|'
             . ($title === '<none>' ? '' : htmlspecialchars($title, ENT_NOQUOTES)) . ']]</p>',
           ];
         continue;
@@ -4114,7 +4686,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         // Gap board (Michael, 2026-10-30, homepage-list-headings): a homepage
         // news or events list keeps the heading D7 showed over it, which for a
         // blank block title is the view's own title. Never invented.
-        if ($is_front && in_array($kind, ['post_list', 'event_list'], TRUE)) {
+        // Loop board (Michael, 2026-12-21, call-dated-talk-lists: "the D7
+        // heading Departmental Colloquia 2026-2027 comes along"): the same on
+        // any page, since D7 shows the view's title over a blank block title.
+        if (in_array($kind, ['post_list', 'event_list'], TRUE)) {
           $view_title = '';
           try {
             $view_title = $title === '' ? D7Context::viewDisplayTitle((string) $b->delta) : '';
@@ -4150,6 +4725,76 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // Chat board ruling (round 4): a D7 list of a custom type that the live
       // page shows brings its items over as plain video and image blocks.
       if ($b->module === 'views' && $bundle === 'page' && $live !== NULL && in_array($css = D7Context::blockCssId('views', (string) $b->delta), $live, TRUE)) {
+        // Loop board (Michael, 2026-12-21, call-collection-lists "a View"):
+        // a list of one migrated type narrowed to fixed D7 terms (YRIHS's
+        // research guides) is a View of those records by a category named
+        // for the terms, in D7's order. The post phase gives each record its
+        // category (ys_migrate_spike.term_lists state).
+        if (($tl = D7Context::termListFor((string) $b->delta)) !== NULL) {
+          $rtypes = (array) \Drupal::state()->get('ys_migrate_spike.resource_types', []);
+          $ctypes = (array) \Drupal::state()->get('ys_migrate_spike.catalog_types', []);
+          $ltype = $tl['types'][0];
+          $label = D7Context::termListLabel($tl['tids']);
+          if ($label !== '' && (isset($rtypes[$ltype]) || isset($ctypes[$ltype]))) {
+            $is_res = isset($rtypes[$ltype]);
+            $vocab = $is_res ? 'resource_category' : 'tags';
+            $ltid = $this->term($vocab, mb_substr($label, 0, 255));
+            if ($ltid) {
+              $pending = (array) \Drupal::state()->get('ys_migrate_spike.term_lists', []);
+              $pending["$vocab:$ltid"] = ['type' => $ltype, 'd7' => $tl['tids'], 'field' => $is_res ? 'field_category' : 'field_tags', 'tid' => $ltid];
+              \Drupal::state()->set('ys_migrate_spike.term_lists', $pending);
+              $title = trim((string) $b->title);
+              $title = $title === '<none>' ? '' : ($title !== '' ? $title : self::plainViewTitle(D7Context::viewDisplayTitle((string) $b->delta)));
+              $filter = $is_res ? $ltid . '~d7order~list' : 'tag.' . $ltid . ':list_item';
+              $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][] = [$b->pos ?? PHP_INT_MAX,
+                '<p>[[spike:' . ($is_res ? 'resources' : 'pages') . ':' . $filter . '|' . htmlspecialchars(str_replace('|', '', $title), ENT_NOQUOTES) . ']]</p>',
+              ];
+              $this->report(sprintf('D7 list of %s narrowed to "%s" came over as a %s View of that category (call-collection-lists)', $ltype, $label, $is_res ? 'Resource' : 'Pages'));
+              continue;
+            }
+          }
+        }
+        // Loop board call-highlights-list (Michael, 2026-12-22, "Pages View
+        // in List mode with photos, both places"): a list of one D7 type
+        // whose items came over as their own pages (Meg Urry's homepage
+        // Research & Science Highlights) is a Pages View of a tag named for
+        // the type, not loose images. The post phase tags each page.
+        $one = D7Context::viewDisplayTypes((string) $b->delta);
+        $listed_types = (array) \Drupal::state()->get('ys_migrate_spike.listed_types', []);
+        // Only a list D7 drew with photos (the ruling is List with photos);
+        // a text-only list (Psychology's research areas) keeps its own rules.
+        $one_shape = [];
+        try {
+          $one_shape = D7Context::viewDisplayShape((string) $b->delta);
+        }
+        catch (\Exception) {
+        }
+        // A block display that was never measured falls back on its fields,
+        // which can name an image the live page never drew (Psychology's
+        // research areas, page_1 measured with no photos). A measured
+        // display of the same view that shows no photos settles it.
+        $view_name = explode('-', D7Context::viewDelta((string) $b->delta), 2)[0];
+        foreach ((array) \Drupal::state()->get('ys_migrate_spike.views_layout', []) as $lk => $lv) {
+          if (str_starts_with((string) $lk, $view_name . '-') && array_key_exists('image', (array) $lv) && empty($lv['image'])) {
+            $one_shape['image'] = FALSE;
+          }
+        }
+        if (count($one) === 1 && !empty($one_shape['image']) && ($listed_types[$one[0]] ?? '') === 'page' && (D7Context::viewMergedOptions((string) $b->delta)['style_plugin'] ?? '') !== 'views_accordion') {
+          $type_name = trim((string) D7Context::db()->query('SELECT name FROM {node_type} WHERE type = :t', [':t' => $one[0]])->fetchField());
+          $tag = $type_name !== '' ? $this->term('tags', mb_substr($type_name, 0, 255)) : 0;
+          if ($tag) {
+            $pending = (array) \Drupal::state()->get('ys_migrate_spike.term_lists', []);
+            $pending["tags:$tag"] = ['type' => $one[0], 'nids' => array_map('intval', D7Context::db()->query('SELECT nid FROM {node} WHERE type = :t AND status = 1', [':t' => $one[0]])->fetchCol()), 'field' => 'field_tags', 'tid' => $tag];
+            \Drupal::state()->set('ys_migrate_spike.term_lists', $pending);
+            $title = trim((string) $b->title);
+            $title = $title === '<none>' ? '' : $title;
+            $markers[$b->side ?? (in_array($b->region, D7Context::ABOVE_REGIONS, TRUE) ? 'above' : 'below')][] = [$b->pos ?? PHP_INT_MAX,
+              '<p>[[spike:pages:tag.' . $tag . ':list_item|' . htmlspecialchars(str_replace('|', '', $title), ENT_NOQUOTES) . ']]</p>',
+            ];
+            $this->report(sprintf('D7 list of "%s" pages came over as a Pages View of the tag "%s", List with photos (call-highlights-list)', $one[0], $type_name));
+            continue;
+          }
+        }
         // Parity scan (2026-11-03, WGSS /academics): a views accordion of a
         // custom type is an Accordion under the block's heading.
         $acc = D7Context::liveBlockAccordion(D7Context::liveHtml($nid), $css);
@@ -4250,7 +4895,27 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
       $this->report("Block beside the body not carried over ({$b->module}): " . (trim((string) $b->title) ?: $b->delta));
     }
-    $render = function (array $rows, array $extra, bool $above = FALSE) use ($bundle, $is_front): string {
+    // Loop board call-homepage-three-columns (Michael, 2026-12-22,
+    // two-then-one): which D7 region each placed block sat in, by its place
+    // on the live page.
+    $region_at = [];
+    foreach (array_merge($around['above'] ?? [], $around['below'] ?? [], $around['other'] ?? []) as $rb) {
+      if (isset($rb->pos) && $rb->pos !== PHP_INT_MAX) {
+        $region_at[(int) $rb->pos] = (string) $rb->region;
+      }
+    }
+    // Nursing a11y (2026-12-22): D7 pages link to a block on the page by its
+    // wrapper id ("#block-block-353"). The wrapper doesn't come over, so a
+    // block a link jumps to starts with that id as an empty anchor.
+    $jump_text = $html;
+    foreach (array_merge($around['above'] ?? [], $around['below'] ?? []) as $rb) {
+      if ($rb->module === 'block' && ($c = D7Context::customBlock((string) $rb->delta))) {
+        $jump_text .= (string) $c->body;
+      }
+    }
+    preg_match_all('/href\s*=\s*["\'][^"\'#]*#(block-[A-Za-z0-9_-]+)["\']/i', $jump_text, $jm);
+    $jump = array_flip($jm[1]);
+    $render = function (array $rows, array $extra, bool $above = FALSE) use ($bundle, $is_front, $region_at, $jump): string {
       $out = [];
       foreach ($rows as $b) {
         $custom = D7Context::customBlock((string) $b->delta);
@@ -4283,7 +4948,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $out[] = [$b->pos ?? PHP_INT_MAX, $notice, NULL];
           continue;
         }
-        $body = ($title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . $custom->body;
+        $body = ($title !== '' && $title !== '<none>' ? '<h2>' . htmlspecialchars($title, ENT_NOQUOTES) . '</h2>' : '') . self::dropStrayClosers((string) $custom->body);
+        if (isset($jump[$css_id = D7Context::blockCssId('block', (string) $b->delta)])) {
+          $body = '<a id="' . $css_id . '"></a>' . $body;
+        }
         // Hub feedback (2026-12-03, archaeology): a block the D7 theme draws
         // as image beside text keeps that layout (sidePieces).
         if ($side = D7Context::blockImageSide('block', (string) $b->delta)) {
@@ -4304,6 +4972,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         return [$c[0], $i++, $c[1]];
       }, $out);
       usort($keyed, static fn ($a, $b) => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
+      if (!$above && $is_front && $bundle === 'page') {
+        return $this->homepageColumns($keyed, $region_at);
+      }
       return implode('', array_column($keyed, 2));
     };
     return $render($around['above'], $markers['above'], TRUE) . $html . $render($around['below'], $markers['below']);
@@ -4371,7 +5042,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
               $tids[] = reset($ids);
             }
           }
-          $filter = implode('&', $tids) . ':' . ($count <= 3 ? 'list_item' : 'card');
+          $filter = implode('&', $tids) . ':' . (D7Context::liveListMode($t['view'], TRUE) ?? ($count <= 3 ? 'list_item' : 'card'));
           // No published people, or a role with no YaleSites term (the list
           // would show everyone): like an empty D7 list, it doesn't come over.
           if (!$count || (array_filter($groups) && !$tids)) {
@@ -4480,6 +5151,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return ['route' => $text ? 'tabs' : 'lists', 'embeds' => $embeds];
+  }
+
+  /**
+   * Whether the live D7 page draws a block: TRUE unless the page was fetched
+   * and the block is not on it.
+   *
+   * @param string[]|null $live
+   *   D7Context::liveBlockIds() for the page, NULL when unknown.
+   */
+  public static function liveShowsBlock(?array $live, string $css_id): bool {
+    return $live === NULL || in_array($css_id, $live, TRUE);
   }
 
   /**
@@ -4958,6 +5640,38 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $fields['field_text'] = ['value' => $text, 'format' => 'basic_html'];
     }
     return $this->block('image_banner', 'Image Banner', $fields);
+  }
+
+  /**
+   * A top-level section page's banner, from the D7 rotating header.
+   *
+   * Loop board call-inner-page-banners (Michael, 2026-12-22, "top-level
+   * section pages"): D7's rotating header (Psychology's 75 images) drew a
+   * photo across every page. Each main menu landing page gets one Image
+   * Banner, a different image from the rotation each (its menu place picks
+   * it; the homepage keeps the first). Other inner pages get none.
+   */
+  private function sectionBanner(int $nid, string $type): ?BlockContentInterface {
+    try {
+      $k = D7Context::topMenuIndex($nid);
+      $slides = $k !== NULL ? D7Context::homepageSlides($nid, $type) : [];
+    }
+    catch (\Exception) {
+      return NULL;
+    }
+    $slides = array_values(array_filter($slides, static fn($s) => ($s['kind'] ?? '') === 'rotating_header_image'));
+    if (!$slides) {
+      return NULL;
+    }
+    $slide = $slides[$k % count($slides)];
+    $media_id = \Drupal::database()->schema()->tableExists('migrate_map_spike_media')
+      ? \Drupal::database()->query('SELECT destid1 FROM {migrate_map_spike_media} WHERE sourceid1 = :f', [':f' => $slide['fid']])->fetchField() : NULL;
+    if (!$media_id) {
+      return NULL;
+    }
+    $this->bannerFocus((int) $media_id);
+    $this->report(sprintf('Top-level section page banner: one image from the D7 rotating header (%s; image %d of %d), call-inner-page-banners', basename((string) ($slide['uri'] ?? '')), $k % count($slides) + 1, count($slides)));
+    return $this->block('image_banner', 'Image Banner', ['field_media' => ['target_id' => $media_id]]);
   }
 
   /**
@@ -5520,7 +6234,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           ] + (!empty($c['fid']) && ($fid_media = $this->migratedMediaId((string) $c['fid'])) ? ['field_image' => ['target_id' => $fid_media]] : [])
             + (!empty($c['img']) && ($media = $this->mediaForSrc($c['img']['src'], $c['img']['alt'])) ? ['field_image' => ['target_id' => $media->id()]] : []));
         }
-        $blocks[] = $this->block('custom_cards', 'Custom Cards', ['field_cards' => $items]);
+        $blocks[] = $this->block('custom_cards', 'Custom Cards', ['field_cards' => $items]
+          + (trim((string) ($part['heading'] ?? '')) !== '' ? ['field_heading' => ['value' => self::plainHeading((string) $part['heading']), 'format' => 'heading_html']] : []));
         break;
 
       case 'link_grid':
@@ -5560,21 +6275,29 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         if ($part['bundle'] === 'resources') {
           // Round 6: citations are Resources; Resource View, condensed (Michael:
           // Resource View is the exception to "prefer the View block").
-          [$filter, $sort] = self::resourceFilterSort((string) ($part['filter'] ?? ''));
+          $rfilter = (string) ($part['filter'] ?? '');
+          // call-collection-lists: "~list" shows photo, title and text rows.
+          $rmode = str_ends_with($rfilter, '~list') ? 'list_item' : 'condensed';
+          [$filter, $sort] = self::resourceFilterSort($rmode === 'list_item' ? substr($rfilter, 0, -5) : $rfilter);
           // Section rules board (Michael, 2026-12-03, lists): in a column or
           // sidebar, the resource card or condensed list block.
           // Dec 7 second pass (Michael's hub note, yalesite218 /publications):
           // a citation list in a column is the condensed Resource block, as it
           // is in a one-column page (Resource View, condensed), not cards.
           $slot = $this->listSlot !== '' ? $this->listSlot : ($in_columns ? 'condensed' : '');
+          // call-collection-lists: photo, title and text rows keep that shape
+          // in a column too (the Resources list item block fits one).
+          if ($slot !== '' && $rmode === 'list_item') {
+            $slot = 'list_item';
+          }
           if ($slot !== '') {
-            $blocks[] = $this->block("resource_$slot", 'Resource ' . ucfirst($slot), ['field_view_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort, FALSE, $slot === 'card' ? 'card' : 'condensed')]] + $heading);
+            $blocks[] = $this->block("resource_$slot", 'Resource ' . ucfirst(str_replace('_', ' ', $slot)), ['field_view_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort, FALSE, $slot === 'card' || $slot === 'list_item' ? $slot : 'condensed', $slot === 'list_item' ? ['show_thumbnail' => 'show_thumbnail', 'show_teaser_text' => 'show_teaser_text'] : [])]] + $heading);
             if (!empty($part['more'])) {
               $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['more']['href']), 'title' => $part['more']['text']]]]);
             }
             break;
           }
-          $blocks[] = $this->block('resource_view', 'Resource View', ['field_view_resource_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort)]] + $heading);
+          $blocks[] = $this->block('resource_view', 'Resource View', ['field_view_resource_params' => ['params' => self::resourceViewParams($filter, (int) ($part['limit'] ?? 0), $sort, FALSE, $rmode, $rmode === 'list_item' ? ['show_thumbnail' => 'show_thumbnail', 'show_teaser_text' => 'show_teaser_text'] : [])]] + $heading);
           if (!empty($part['more'])) {
             $blocks[] = $this->block('button_link', 'Button Link', ['field_button_link' => [['uri' => self::linkUri($part['more']['href']), 'title' => $part['more']['text']]]]);
           }
@@ -5583,6 +6306,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         // Michael (chat 2026-11-13, andovernewton): a landing page's
         // hand-picked pages are a pages View filtered by the landing page's
         // own tag; the post phase tags the pages (featured_pages state).
+        if ($part['bundle'] === 'pages' && preg_match('/^tag\.(\d+):([a-z_]+)$/', (string) ($part['filter'] ?? ''), $tm)) {
+          // call-collection-lists: catalog pages D7 listed by a term, a pages
+          // View of the tag the post phase gives them, A to Z as in D7.
+          $blocks[] = $this->block('view', 'View', ['field_view_params' => ['params' => self::viewParams('pages', $tm[1], $tm[2])]] + $heading);
+          break;
+        }
         if ($part['bundle'] === 'pages') {
           [$ref, $mode] = array_pad(explode(':', (string) ($part['filter'] ?? '')), 2, 'card');
           [$field, $d7_nid] = array_pad(explode('.', $ref), 2, '');
@@ -5752,6 +6481,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         }
         $items = [];
         foreach ($part['items'] as $item) {
+          // Loop board (call-accordion-images): photos in a pane don't show
+          // (text only), so they are listed for the owner.
+          if (stripos($item['html'], '<img') !== FALSE) {
+            $this->report('Accordion photo not carried over (accordion panes take text only), owner to re-add if it matters: ' . ($item['heading'] ?: 'a pane') . ' (call-accordion-images)');
+          }
           $text = $this->paragraph('text', ['field_text' => ['value' => $item['html'], 'format' => 'basic_html']]);
           $items[] = $this->paragraph('accordion_item', [
             'field_heading' => ['value' => $item['heading'], 'format' => 'heading_html'],
@@ -5806,7 +6540,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
           $blocks[] = $block;
           break;
         }
-        $this->report("Embed didn't match a ys_embed source, flagged for the embed audit: {$part['src']}");
+        // My-maps (Michael, loop-bucket board 2026-12-21): not built; the
+        // platform ticket yalesites-org/YaleSites-Internal#1315 covers it.
+        $this->report(self::isMyMaps((string) $part['src'])
+          ? "Google My Maps map not carried over (yalesites-org/YaleSites-Internal#1315): {$part['src']}"
+          : "Embed didn't match a ys_embed source, flagged for the embed audit: {$part['src']}");
         $blocks[] = $this->placeholder($part['src']);
         break;
 
@@ -5880,6 +6618,67 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Lifts an [accordion] shortcode out of the boxes it sits in.
+   *
+   * Nursing-notes board (Michael, 2026-12-21, accordion-tags-anywhere): the
+   * shortcode becomes an Accordion wherever D7 put it, not only at the top
+   * of the body. Nursing's Master of Nursing page wraps it in a spacing div.
+   * A box sitting next to a column with a picture is a people grid (CCAB),
+   * where the people View wins over the accordion ("views > collapsable
+   * content"), so that one stays as it is.
+   *
+   * @return int
+   *   How many wrappers were lifted.
+   */
+  public static function liftAccordionWrappers(\DOMElement $root): int {
+    $lifted = 0;
+    $wrappers = ['div', 'section', 'article', 'center', 'span', 'font'];
+    do {
+      $changed = FALSE;
+      foreach (iterator_to_array($root->getElementsByTagName('*')) as $el) {
+        if ($el === $root || !$el->parentNode || !in_array(strtolower($el->tagName), $wrappers, TRUE)) {
+          continue;
+        }
+        $opens = FALSE;
+        foreach ($el->childNodes as $c) {
+          if (($c instanceof \DOMElement || $c instanceof \DOMText) && preg_match('/^\[accordion[^\]]*\]$/i', self::trimSpace($c->textContent))) {
+            $opens = TRUE;
+            break;
+          }
+        }
+        if (!$opens) {
+          continue;
+        }
+        // A people grid is a row of a few columns: a picture column beside
+        // the box. A picture elsewhere on the page (a photo above the text)
+        // doesn't count.
+        $beside_picture = FALSE;
+        $row = array_filter(iterator_to_array($el->parentNode->childNodes), static fn($n) => $n instanceof \DOMElement);
+        if ($el->parentNode !== $root && count($row) <= 4) {
+          foreach ($row as $sib) {
+            if ($sib !== $el && in_array(strtolower($sib->tagName), ['div', 'td', 'section'], TRUE) && $sib->getElementsByTagName('img')->length
+              && mb_strlen(self::trimSpace($sib->textContent)) < 200) {
+              $beside_picture = TRUE;
+              break;
+            }
+          }
+        }
+        if ($beside_picture) {
+          continue;
+        }
+        while ($el->firstChild) {
+          $el->parentNode->insertBefore($el->firstChild, $el);
+        }
+        $el->parentNode->removeChild($el);
+        $lifted++;
+        $changed = TRUE;
+        break;
+      }
+    } while ($changed);
+    return $lifted;
+  }
+
+  /**
    * Splits body HTML into ordered parts.
    *
    * @return array<int, array<string, mixed>>
@@ -5890,7 +6689,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (trim($html) === '') {
       return [];
     }
-    $html = self::wordConditionals($html);
+    $html = self::dropStrayClosers(self::wordConditionals($html));
     $doc = new \DOMDocument();
     libxml_use_internal_errors(TRUE);
     $doc->loadHTML('<?xml encoding="utf-8"?><div id="spike-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
@@ -5907,6 +6706,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (BlockGaps::styledQuotes($doc, $root)) {
       self::$splitNotes[] = 'A quote-styled or italic quoted paragraph became a Quote block (block-gap-quote-classed)';
     }
+    // Cycle 1 (changlab /people): a small envelope icon as an email link
+    // became a full-width image. The link keeps words instead: the icon's
+    // alt text, else "Email".
+    foreach (iterator_to_array($doc->getElementsByTagName('img')) as $img) {
+      if ($img->parentNode && ($mail = self::mailIconText($img)) !== NULL) {
+        $img->parentNode->replaceChild($doc->createTextNode($mail), $img);
+      }
+    }
+    self::unclosedHeadings($root);
+    self::proseHeadings($root);
+    self::fileLinkHeadings($doc, $root);
     self::shiftH1($doc, $root);
     self::divParagraphs($doc, $root);
     self::numberedParagraphs($doc, $root);
@@ -5924,11 +6734,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // possible headings become headings (fakeHeadings()); dates, greetings,
     // lead-ins and name lists still stay bold.
     self::emphasisLines($doc, $root);
+    self::joinSplitBoldLines($root);
     self::fakeHeadings($doc, $root);
     self::anchorTargets($doc, $root);
     self::definitionLists($doc, $root);
     if (BlockGaps::markLinkGrids($doc, $root)) {
       self::$splitNotes[] = 'Back-to-back headed link lists became one Link Grid, a column per list (block-gap-link-grid-multi)';
+    }
+    if (self::liftAccordionWrappers($root)) {
+      self::$splitNotes[] = 'An accordion shortcode inside a box was lifted out so it became an Accordion (accordion-tags-anywhere)';
     }
 
     $pieces = [];
@@ -5962,6 +6776,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
             if ($p['type'] === 'text') {
               $items[count($items) - 1]['html'] .= $p['html'];
             }
+            // Loop board (Michael, 2026-12-21, call-accordion-images): an
+            // Accordion pane takes text only; a photo in it is listed for
+            // the owner to re-add.
+            elseif (in_array($p['type'], ['image', 'wrapped', 'portrait_spotlight'], TRUE)) {
+              self::$splitNotes[] = 'Accordion photo not carried over (accordion panes take text only), owner to re-add if it matters: ' . ($items[count($items) - 1]['heading'] ?: 'a pane') . ' (call-accordion-images)';
+            }
           }
         }
         $items = array_map(static fn($it) => [
@@ -5976,7 +6796,49 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     // Block playbook gap rules (overnight Dec 15, #12, proposed): FAQ
     // accordions, quote callouts and media grids. See BlockGaps.
-    return BlockGaps::apply(self::redundantImageLinks(self::mergeText($pieces)), self::$splitNotes, BlockGaps::faqPage($title, $html));
+    return BlockGaps::apply(self::headLinkGrids(self::redundantImageLinks(self::mergeOfficeHours(self::mergeText($pieces)))), self::$splitNotes, BlockGaps::faqPage($title, $html));
+  }
+
+  /**
+   * A D7 view title usable as a page title, or ''.
+   *
+   * Titles with a views argument placeholder (%1, !1) or a token ([...])
+   * change per request, so they aren't one page title.
+   */
+  public static function plainViewTitle(string $title): string {
+    $title = self::trimSpace(html_entity_decode(strip_tags($title), ENT_QUOTES | ENT_HTML5));
+    return preg_match('/[%!]\d|\[[a-z_:-]+\]/i', $title) ? '' : mb_substr($title, 0, 255);
+  }
+
+  /**
+   * Back-to-back Office Hours parts become one.
+   *
+   * Loop round 11 (walpole "Hours" block): D7 put each line in its own
+   * paragraph (MON - TUE, WED, THU - FRI), so each became its own Office
+   * Hours block, each with its own "Closed now" badge. Office Hours parts
+   * with only blank text between them are one block, in D7's order.
+   */
+  public static function mergeOfficeHours(array $parts): array {
+    $out = [];
+    $last = NULL;
+    foreach ($parts as $part) {
+      $type = $part['type'] ?? '';
+      $blank = $type === 'text' && self::trimSpace(html_entity_decode(strip_tags((string) ($part['html'] ?? '')), ENT_QUOTES | ENT_HTML5)) === '';
+      if ($type === 'office_hours' && $last !== NULL && ($out[$last]['type'] ?? '') === 'office_hours') {
+        $out[$last]['hours'] = array_merge($out[$last]['hours'], $part['hours']);
+        // Blank text between two of them goes.
+        $out = array_slice($out, 0, $last + 1);
+        continue;
+      }
+      $out[] = $part;
+      if ($type === 'office_hours') {
+        $last = count($out) - 1;
+      }
+      elseif (!$blank) {
+        $last = NULL;
+      }
+    }
+    return $out;
   }
 
   /**
@@ -6370,7 +7232,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $anchor = '';
     }
     if ($tag === 'a' && $node->hasAttribute('href')) {
-      $attrs = ' href="' . htmlspecialchars(self::documentHref((string) $node->getAttribute('href'), $dest_dir), ENT_QUOTES) . '"';
+      // .=: a link that is also a jump target (Word footnotes) keeps its id.
+      $attrs .= ' href="' . htmlspecialchars(self::documentHref((string) $node->getAttribute('href'), $dest_dir), ENT_QUOTES) . '"';
     }
     if (in_array($tag, ['th', 'td'], TRUE)) {
       foreach (['colspan', 'rowspan'] as $a) {
@@ -6394,6 +7257,8 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         'caption' => $img['caption'] ?? '',
         'position' => $img['float'] ?? 'left',
         'small' => !empty($img['small']),
+        'width' => $img['width'] ?? 0,
+        'floated' => !empty($img['float']),
         'html' => $inner === '' ? '' : "<$tag$attrs>$inner</$tag>",
       ],
       ];
@@ -6442,6 +7307,13 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   const SMALL_IMAGE_PX = 240;
 
   /**
+   * Widest a no-alt image beside a sidebar can be and count as decoration.
+   *
+   * Loop board call-small-image-beside-sidebar: walpole's hand is 100px.
+   */
+  const DECORATIVE_PX = 120;
+
+  /**
    * The width D7 draws an image at, from its style or width attribute.
    */
   public static function drawnWidth(\DOMElement $img): ?int {
@@ -6481,6 +7353,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // narrow (a signature, an icon) stays small.
     if (($w = self::drawnWidth($img)) && $w <= self::SMALL_IMAGE_PX) {
       $piece['small'] = TRUE;
+      $piece['width'] = $w;
     }
     // Board (POC round 2, rotc): the Yale D7 theme shows an image's title as
     // its caption, so it comes over as the caption.
@@ -6575,6 +7448,94 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return $paras ? '<div data-spike-notice="' . htmlspecialchars($title, ENT_QUOTES) . '">' . $body . '</div>' : NULL;
+  }
+
+  /**
+   * A heading that holds prose becomes a paragraph.
+   *
+   * Cycle 7 (OIS homepage): D7 styled h5 as small capitals, so editors typed
+   * whole paragraphs and a "Dear Class of 2030," salutation as h5. An h5 or
+   * h6 over 160 characters, of 6 or more words ending in "." or "!", or
+   * ending in a comma reads as text. Larger headings keep the emphasized-line
+   * rule, and questions stay headings (FAQ accordions).
+   */
+  public static function proseHeadings(\DOMElement $root): int {
+    $changed = 0;
+    foreach (iterator_to_array((new \DOMXPath($root->ownerDocument))->query('.//h5|.//h6', $root)) as $h) {
+      $text = trim(preg_replace('/\s+/u', ' ', $h->textContent));
+      if ($text === '') {
+        continue;
+      }
+      $words = count(explode(' ', $text));
+      $prose = mb_strlen($text) > 160
+        || ($words >= 6 && preg_match('/[.!]["\x{201D}\x{2019}\)]?$/u', $text))
+        || ($words >= 2 && str_ends_with($text, ','));
+      if (!$prose) {
+        continue;
+      }
+      $p = $root->ownerDocument->createElement('p');
+      while ($h->firstChild) {
+        $p->appendChild($h->firstChild);
+      }
+      $h->parentNode->replaceChild($p, $h);
+      $changed++;
+    }
+    return $changed;
+  }
+
+  /**
+   * Ends a heading D7 left unclosed, at its first block-level child.
+   *
+   * Cycle 4 (microprobe homepage): "<h1><img>Title" with no </h1> made the
+   * whole body one heading, and the floated photo in it was lost. The
+   * heading keeps its own inline start; the rest moves out after it.
+   */
+  public static function unclosedHeadings(\DOMElement $root): int {
+    $moved = 0;
+    $block = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'p', 'ul', 'ol', 'table', 'blockquote', 'section', 'article', 'dl', 'pre', 'figure', 'hr'];
+    foreach (iterator_to_array((new \DOMXPath($root->ownerDocument))->query('.//h1|.//h2|.//h3|.//h4|.//h5|.//h6', $root)) as $h) {
+      $first = NULL;
+      foreach ($h->childNodes as $child) {
+        if ($child instanceof \DOMElement && in_array(strtolower($child->nodeName), $block, TRUE)) {
+          $first = $child;
+          break;
+        }
+      }
+      if (!$first || !$h->parentNode) {
+        continue;
+      }
+      $after = $h->nextSibling;
+      while ($first) {
+        $next = $first->nextSibling;
+        $h->parentNode->insertBefore($first, $after);
+        $first = $next;
+      }
+      $moved++;
+    }
+    return $moved;
+  }
+
+  /**
+   * The words for an icon-sized image (32 pixels or less) in an email link.
+   *
+   * NULL when the image isn't one: not in a mailto link, or bigger, or with
+   * no size in its tag.
+   */
+  public static function mailIconText(\DOMElement $img): ?string {
+    $a = $img->parentNode;
+    while ($a instanceof \DOMElement && !in_array(strtolower($a->tagName), ['a', 'p', 'div', 'li', 'td'], TRUE)) {
+      $a = $a->parentNode;
+    }
+    if (!$a instanceof \DOMElement || strtolower($a->tagName) !== 'a' || !preg_match('/^\s*mailto:/i', (string) $a->getAttribute('href'))) {
+      return NULL;
+    }
+    $dim = static fn(string $d): int => (int) $img->getAttribute($d) ?: (preg_match('/(?:^|;)\s*' . $d . '\s*:\s*(\d+)px/i', (string) $img->getAttribute('style'), $m) ? (int) $m[1] : 0);
+    [$w, $h] = [$dim('width'), $dim('height')];
+    if (!$w || !$h || $w > 32 || $h > 32) {
+      return NULL;
+    }
+    $alt = self::trimSpace((string) $img->getAttribute('alt'));
+    return $alt !== '' && mb_strlen($alt) <= 60 && !preg_match('/\.(png|gif|jpe?g|svg)$/i', $alt) ? $alt : 'Email';
   }
 
   /**
@@ -6754,6 +7715,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $day = '(?:sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?)\.?';
     $time = '(?:noon|\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?)';
     $to = '\s*(?:-|\x{2013}|\x{2014}|to|until|through|thru)\s*';
+    // Loop round 11 (walpole): a trailing no-break space ("4:45 PM&nbsp;")
+    // kept the line from reading.
+    $text = str_replace("\u{00A0}", ' ', $text);
     $text = trim(preg_replace('/^\s*(?:office\s+)?hours\s*[:\-]?\s*/iu', '', trim($text)));
     $segments = array_values(array_filter(array_map('trim', preg_split('/\n|;/u', $text)), static fn($l) => $l !== ''));
     if (!$segments) {
@@ -6856,7 +7820,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     // day of the month (the ruling's "March 3, 2026") is demoted.
     $time = preg_match('/\d\s*(?:a\.?m\.?|p\.?m\.?)(?![a-z])|\d:\d\d|\b(?:noon|midnight)\b/u', $t);
     // An academic year ("2025-26") is a year range, not a day.
-    $day = preg_match('/(?<!\d)\d{1,2}(?!\d)/u', preg_replace('/\d{4}\s*[-\x{2013}\x{2014}\/]\s*\d{2}(?!\d)/u', '', $t));
+    // Loop cycle 17 (koleskelab Select Publications): a count in brackets
+    // after a year ("2024 (4)") is not a day of the month.
+    $day = preg_match('/(?<!\d)\d{1,2}(?!\d)/u', preg_replace(['/\d{4}\s*[-\x{2013}\x{2014}\/]\s*\d{2}(?!\d)/u', '/\(\s*\d+\s*\)/u'], '', $t));
     if (!$time && !$day) {
       return FALSE;
     }
@@ -7082,6 +8048,135 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * A short, settled D7 list of pages as Text: one chunk of HTML per item.
+   *
+   * Loop board call-static-items-are-text (Michael, 2026-12-22): a D7 list
+   * of 2 to 10 pages, none added in the last two years, where the live page
+   * shows each with real text (200 or more characters each, 300 on average;
+   * Psychology's Clinical Psychology shows 292) comes over as text: a heading, the text D7 showed, and a
+   * link to the page. Otherwise NULL, and the list stays a View.
+   *
+   * @param string $live
+   *   The live D7 landing page's HTML.
+   * @param array $items
+   *   ['title' => string, 'href' => string, 'created' => int] per page.
+   * @param int $now
+   *   The current time.
+   */
+  public static function staticItemsText(string $live, array $items, int $now): ?array {
+    if ($live === '' || count($items) < 2 || count($items) > 10) {
+      return NULL;
+    }
+    foreach ($items as $it) {
+      if ((int) $it['created'] > $now - 2 * 365 * 86400) {
+        return NULL;
+      }
+    }
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?>' . $live);
+    $xp = new \DOMXPath($doc);
+    $rows = $xp->query('//*[contains(concat(" ", normalize-space(@class), " "), " views-row ")]');
+    $norm = static fn(string $t): string => strtolower(trim(preg_replace('/\s+/u', ' ', html_entity_decode($t, ENT_QUOTES | ENT_HTML5))));
+    $out = [];
+    $total = 0;
+    foreach ($items as $it) {
+      $title = $norm((string) $it['title']);
+      $found = NULL;
+      foreach ($rows as $row) {
+        if (str_starts_with($norm($row->textContent), $title)) {
+          $found = $row;
+          break;
+        }
+      }
+      if (!$found) {
+        return NULL;
+      }
+      $paras = '';
+      $chars = 0;
+      foreach ($found->getElementsByTagName('p') as $para) {
+        $t = trim(preg_replace('/\s+/u', ' ', $para->textContent));
+        if ($t === '' || $norm($t) === $title || preg_match('/^read more$/i', $t)) {
+          continue;
+        }
+        $chars += mb_strlen($t);
+        $paras .= '<p>' . htmlspecialchars($t, ENT_NOQUOTES) . '</p>';
+      }
+      if ($chars < 200) {
+        return NULL;
+      }
+      $total += $chars;
+      $label = htmlspecialchars(trim((string) $it['title']), ENT_NOQUOTES);
+      $out[] = '<h2>' . $label . '</h2>' . $paras . '<p><a href="' . htmlspecialchars((string) $it['href'], ENT_QUOTES) . '">Read more about ' . $label . '</a></p>';
+    }
+    return $total >= 300 * count($items) ? $out : NULL;
+  }
+
+  /**
+   * Homepage blocks below the body, with D7's three columns kept as columns.
+   *
+   * Loop board call-homepage-three-columns (Michael, 2026-12-22, "two
+   * columns, then one"): the yalenew theme draws postscript_first, second
+   * and third side by side (Psychology's Upcoming Events, News and Contact
+   * Information). When all three hold blocks, the first two become a 50/50
+   * section and the third follows below, so nothing reads as missing.
+   *
+   * @param array $keyed
+   *   [position, order, html] rows, sorted.
+   * @param array $region_at
+   *   D7 region by live page position.
+   */
+  public function homepageColumns(array $keyed, array $region_at): string {
+    $cols = ['postscript_first' => '', 'postscript_second' => '', 'postscript_third' => ''];
+    $before = '';
+    $after = '';
+    $seen = FALSE;
+    foreach ($keyed as [$pos, , $html]) {
+      $region = $region_at[(int) $pos] ?? '';
+      if (isset($cols[$region])) {
+        $cols[$region] .= $html;
+        $seen = TRUE;
+      }
+      elseif ($seen) {
+        $after .= $html;
+      }
+      else {
+        $before .= $html;
+      }
+    }
+    if (in_array('', array_map(static fn($c) => trim(strip_tags($c, '<img><iframe><script>')), $cols), TRUE)) {
+      return implode('', array_column($keyed, 2));
+    }
+    // A list (View) can't sit inside a text column; Psychology's News box
+    // split into a lone More news button beside Events with the list below.
+    // Keep the boxes stacked when either of the first two holds a list.
+    if (str_contains($cols['postscript_first'] . $cols['postscript_second'], '[[spike:')) {
+      $this->report('Homepage: D7\'s three side-by-side boxes stay stacked, because one of the first two is a list that can\'t sit in a text column (call-homepage-three-columns)');
+      return implode('', array_column($keyed, 2));
+    }
+    $this->report('Homepage: D7\'s three side-by-side boxes became two columns (the first two), then the third below (call-homepage-three-columns)');
+    return $before . '<div class="row"><div>' . $cols['postscript_first'] . '</div><div>' . $cols['postscript_second'] . '</div></div>' . $cols['postscript_third'] . $after;
+  }
+
+  /**
+   * The bundle a block will have once the page is finished.
+   *
+   * Loop board built-collection-lists (Michael, 2026-12-22, change: "move
+   * view into this section"): a View block becomes its per-type list block
+   * last (site_settings.php), and the 70/30 main column allows those (YRIHS's
+   * Pages lists), so it is judged as that block, not as a View.
+   */
+  public static function placedBundle(object $block): string {
+    $bundle = (string) $block->bundle();
+    if (!in_array($bundle, ['view', 'resource_view'], TRUE)) {
+      return $bundle;
+    }
+    $field = $bundle === 'resource_view' ? 'field_view_resource_params' : 'field_view_params';
+    $raw = $block->hasField($field) && !$block->get($field)->isEmpty() ? (string) ($block->get($field)->first()->getValue()['params'] ?? '') : '';
+    $params = json_decode($raw, TRUE);
+    return (is_array($params) ? self::listBlockType($params, $bundle === 'resource_view') : NULL) ?? $bundle;
+  }
+
+  /**
    * Content sections with every block in a region that allows it.
    *
    * Section rules board (Michael, 2026-12-03, allowed): a block a section
@@ -7243,7 +8338,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * @param array $option_hex
    *   Section Theme option => the hex it paints.
    */
-  public static function nearestSectionTheme(string $rgb, array $option_hex): ?string {
+  public static function nearestSectionTheme(string $rgb, array $option_hex, bool $light = FALSE): ?string {
     $hsl = static function (string $c): ?array {
       if (preg_match('/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i', trim($c), $m)) {
         [$r, $g, $b] = [hexdec($m[1]), hexdec($m[2]), hexdec($m[3])];
@@ -7275,7 +8370,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     [$h, $s, $l] = $from;
     // White and near-white is the default section, not a color.
-    if ($l > 0.97 || ($l > 0.93 && $s < 0.25)) {
+    // Loop board call-section-background-colors (Michael, 2026-12-22,
+    // homepage only): on the homepage a light gray box D7's theme painted
+    // (WGSS's rgb(240, 240, 240)) counts, so it becomes the nearest light
+    // Section Theme; pure white never does.
+    if ($l > 0.97 || ($l > 0.93 && $s < 0.25 && !$light)) {
       return NULL;
     }
     $best = INF;
@@ -7322,7 +8421,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * The Section Theme option for a D7 band color on this site, or NULL.
    */
-  private function sectionTheme(string $rgb): ?string {
+  private function sectionTheme(string $rgb, bool $light = FALSE): ?string {
     try {
       $theme = (string) \Drupal::config('ys_themes.theme_settings')->get('global_theme');
       $palettes = \Drupal::service('ys_themes.color_token_resolver')->getGlobalThemeColors();
@@ -7334,7 +8433,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     foreach (self::SECTION_THEME_SLOTS as $option => $slot) {
       $hex[$option] = $palettes[$theme]['colors']["slot-$slot"]['hex'] ?? NULL;
     }
-    $pick = self::nearestSectionTheme($rgb, array_filter($hex));
+    $pick = self::nearestSectionTheme($rgb, array_filter($hex), $light);
     if ($pick) {
       $this->report("D7 colored band ($rgb) became a section in Section Theme \"$pick\"");
     }
@@ -7380,13 +8479,17 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // Without an image, only a real heading makes a card (not a stray link).
       return NULL;
     }
-    $rest = $el->textContent;
-    // The link first: its words can contain the heading's (archaeology,
-    // "Apply to the Doctoral Program" under "Doctoral Program").
-    foreach (array_filter([$a, $heading ?? $strong]) as $n) {
-      $rest = str_replace($n->textContent, '', $rest);
+    // The card text is the box's words without the heading's and the
+    // link's own nodes. Taking them out by node, not by first match (Nursing
+    // tonight-list, 2026-12-22): "Master of Science in Nursing" also starts
+    // its description, which lost the words while the link's copy stayed.
+    // A link that holds the whole box (heading and text) stays in.
+    $skip = array_filter([$heading ?? $strong]);
+    $wraps = $heading ? ($a === $heading || self::isInside($heading, $a)) : FALSE;
+    if (!$wraps && !($strong && self::isInside($strong, $a))) {
+      $skip[] = $a;
     }
-    $text = $clean($rest);
+    $text = $clean(self::textSkipping($el, $skip));
     if ($heading_text === '' || mb_strlen($text) > $max) {
       return NULL;
     }
@@ -7443,9 +8546,25 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   public static function isLayoutTable(\DOMElement $table): bool {
     $rows = $table->getElementsByTagName('tr')->length;
     $cells = $table->getElementsByTagName('td')->length;
-    return $table->getElementsByTagName('table')->length > 0
-      || $table->getElementsByTagName('img')->length > 0
-      || ($rows <= 2 && $cells >= 2 && $table->getElementsByTagName('th')->length === 0);
+    if ($table->getElementsByTagName('table')->length > 0 || $table->getElementsByTagName('img')->length > 0) {
+      return TRUE;
+    }
+    if (!($rows <= 2 && $cells >= 2 && $table->getElementsByTagName('th')->length === 0)) {
+      return FALSE;
+    }
+    // Loop cycle 16 (caccone /publications): a one-column table of two rows
+    // (one year's papers) in a series of one-column tables with more rows is
+    // data like the rest of the series, not layout.
+    if ($cells === $rows && $table->ownerDocument) {
+      foreach ($table->ownerDocument->getElementsByTagName('table') as $other) {
+        $o_rows = $other->getElementsByTagName('tr')->length;
+        if ($other !== $table && $o_rows >= 3 && $other->getElementsByTagName('td')->length === $o_rows
+          && !$other->getElementsByTagName('img')->length && !$other->getElementsByTagName('table')->length) {
+          return FALSE;
+        }
+      }
+    }
+    return TRUE;
   }
 
   /**
@@ -7474,6 +8593,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * One columns piece per layout-table row (single cells are flattened later).
    */
   private static function tableColumns(\DOMElement $table, string $dest_dir): array {
+    if ($cards = self::rowCards($table)) {
+      return [$cards];
+    }
     $out = [];
     foreach (iterator_to_array($table->getElementsByTagName('tr')) as $tr) {
       // Only direct rows of this table, not of nested tables.
@@ -7509,6 +8631,81 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       }
     }
     return $out;
+  }
+
+  /**
+   * A layout table whose rows are each a picture and a link, as Custom Cards.
+   *
+   * Loop 2026-12-21 (mbb.yale.edu /wellness): seven rows of "photo | link to
+   * a Wellness page" came over as seven pairs of columns, a big photo with a
+   * "Learn more" under it and the page's name off to the side. A row of
+   * same-shape boxes was already Custom Cards (repeatingCards()); the same
+   * boxes stacked down a table's rows are too. Each text link in a row is a
+   * card: its words are the heading, the photo linking to the same page (or
+   * the row's only photo) is the image. Three or more cards from three or
+   * more rows, every non-empty row a card row, no other words in a row.
+   */
+  public static function rowCards(\DOMElement $table): ?array {
+    $norm = static fn(string $h): string => strtolower(rtrim(preg_replace('#^(https?:)?//[^/]+#i', '', preg_replace('/#.*$/', '', trim($h))), '/'));
+    $clean = static fn(string $t): string => self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode($t)));
+    $cards = [];
+    $rows = 0;
+    foreach (iterator_to_array($table->getElementsByTagName('tr')) as $tr) {
+      $owner = $tr->parentNode;
+      while ($owner && strtolower($owner->nodeName) !== 'table') {
+        $owner = $owner->parentNode;
+      }
+      if ($owner !== $table) {
+        continue;
+      }
+      $imgs = iterator_to_array($tr->getElementsByTagName('img'));
+      if ($clean($tr->textContent) === '' && !$imgs) {
+        continue;
+      }
+      if (!$imgs || $tr->getElementsByTagName('table')->length) {
+        return NULL;
+      }
+      $row_cards = [];
+      $link_words = '';
+      foreach (iterator_to_array($tr->getElementsByTagName('a')) as $a) {
+        $label = $clean($a->textContent);
+        $href = trim((string) $a->getAttribute('href'));
+        if ($label === '' || $href === '' || $a->getElementsByTagName('img')->length) {
+          continue;
+        }
+        $link_words .= $label;
+        $img = NULL;
+        foreach ($imgs as $i) {
+          for ($up = $i->parentNode; $up instanceof \DOMElement && $up !== $tr; $up = $up->parentNode) {
+            if (strtolower($up->tagName) === 'a' && $norm((string) $up->getAttribute('href')) === $norm($href)) {
+              $img = $i;
+              break 2;
+            }
+          }
+        }
+        $img ??= count($imgs) === 1 ? $imgs[0] : NULL;
+        if (!$img) {
+          return NULL;
+        }
+        $alt = $clean((string) $img->getAttribute('alt'));
+        $row_cards[] = [
+          'heading' => $label,
+          'text' => '',
+          'href' => $href,
+          'title' => $label,
+          'img' => ['src' => (string) $img->getAttribute('src'), 'alt' => preg_match('/\.(jpe?g|png|gif|webp)$/i', $alt) ? '' : $alt],
+        ];
+      }
+      $rest = mb_strlen(str_replace(' ', '', $clean($tr->textContent))) - mb_strlen(str_replace(' ', '', $link_words));
+      // Only a picture and its link: a row with more words (a person's title
+      // and email) keeps its columns, so nothing is lost.
+      if (!$row_cards || $rest > 20) {
+        return NULL;
+      }
+      array_push($cards, ...$row_cards);
+      $rows++;
+    }
+    return $rows >= 3 && count($cards) >= 3 ? ['type' => 'cards', 'cards' => $cards] : NULL;
   }
 
   /**
@@ -7567,7 +8764,54 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     if (trim($before) !== '' || $text === '' || mb_strlen($text) > 220) {
       return NULL;
     }
+    // Cycle 1 (changlab sidebar): an address under a logo, three or more
+    // lines split by <br>, is text, not a caption (a caption lost its lines).
+    $lines = preg_split('#<br\s*/?>#i', (string) $el->ownerDocument->saveHTML($el));
+    if (count(array_filter($lines, static fn($l) => trim(html_entity_decode(strip_tags($l), ENT_QUOTES | ENT_HTML5), " \t\n\r\0\x0B\xC2\xA0") !== '')) >= 3) {
+      return NULL;
+    }
     return self::imagePiece($img) + ['caption' => $text];
+  }
+
+  /**
+   * The text of a heading that opens an HTML body, else ''.
+   */
+  public static function leadHeading(string $html): string {
+    if (!preg_match('#^\s*(?:<p>\s*(?:&nbsp;|\xC2\xA0)?\s*</p>\s*)*<h([2-6])\b[^>]*>(.*?)</h\1>#is', $html, $m)) {
+      return '';
+    }
+    $text = self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($m[2]), ENT_QUOTES | ENT_HTML5)));
+    return mb_strlen($text) <= 120 ? $text : '';
+  }
+
+  /**
+   * A heading right above a one-list Link Grid becomes the list's heading.
+   *
+   * Cycle 7 (ygscf sidebar): "Other Christian Organizations at Yale" sat
+   * above a list of 6+ links and was lost when the list became a Link Grid.
+   * The Link Grid's own list heading keeps it.
+   */
+  public static function headLinkGrids(array $pieces): array {
+    $out = [];
+    foreach ($pieces as $piece) {
+      $prev = $out ? count($out) - 1 : NULL;
+      if (($piece['type'] ?? '') === 'link_grid' && empty($piece['lists']) && ($piece['heading'] ?? '') === ''
+        && $prev !== NULL && ($out[$prev]['type'] ?? '') === 'text'
+        && preg_match('#^(.*?)<h([2-6])\b[^>]*>((?:(?!</?h[2-6]\b).)*)</h\2>\s*$#s', (string) $out[$prev]['html'], $m)) {
+        $heading = self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($m[3]), ENT_QUOTES | ENT_HTML5)));
+        if ($heading !== '' && mb_strlen($heading) <= 120) {
+          $piece['heading'] = $heading;
+          if (trim(strip_tags($m[1], '<img><iframe>')) === '') {
+            array_pop($out);
+          }
+          else {
+            $out[$prev]['html'] = rtrim($m[1]);
+          }
+        }
+      }
+      $out[] = $piece;
+    }
+    return $out;
   }
 
   /**
@@ -7639,6 +8883,112 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * The View card size that shows D7's cards per row, or NULL if unknown.
+   *
+   * List-cards-per-row (Michael, loop-bucket board 2026-12-21): Small cards
+   * are 4 to a row in a full-width section, Large 3.
+   */
+  public static function cardSizeFor(int $per_row): ?string {
+    if ($per_row <= 1) {
+      return NULL;
+    }
+    return $per_row >= 4 ? 'small' : 'large';
+  }
+
+  /**
+   * Staged URI of a D7 logo for the Site Name Image, or NULL if not SVG.
+   *
+   * Call-nursing-crest (Michael, loop-bucket board 2026-12-21): the
+   * platform-admin Site Name Image accepts SVG files only.
+   */
+  public static function siteNameImageUri(string $src): ?string {
+    $path = (string) parse_url($src, PHP_URL_PATH);
+    return preg_match('/\.svg$/i', $path) ? self::srcToUri($src, 'd7') : NULL;
+  }
+
+  /**
+   * Whether a D7 router entry is the Yale template's photo galleries list.
+   *
+   * Call-galleries (Michael, loop-bucket board 2026-12-21, "a page per
+   * gallery plus a list page"): the Yale D7 template lists its "slideshow"
+   * posts on /galleries, a view defined in code (no views_display row), so
+   * only D7's router shows it: views_page with the "galleries" view.
+   */
+  public static function isTemplateGalleriesRoute(string $page_callback, string $page_arguments): bool {
+    $args = @unserialize($page_arguments, ['allowed_classes' => FALSE]);
+    return $page_callback === 'views_page' && is_array($args) && ($args[0] ?? NULL) === 'galleries';
+  }
+
+  /**
+   * An SVG with its own width and height, taken from its viewBox.
+   *
+   * Call-nursing-crest (loop round 3, Nursing): the YaleSites header inlines
+   * the Site Name Image, and an SVG with only a viewBox (Nursing's logo)
+   * collapses to zero width there, so the header showed no site name. Width
+   * and height from the viewBox let the theme's max-width scale it. An SVG
+   * that already has both, or has no usable viewBox, is unchanged.
+   */
+  public static function svgWithSize(string $svg): string {
+    if (!preg_match('/<svg\b[^>]*>/i', $svg, $m)) {
+      return $svg;
+    }
+    $tag = $m[0];
+    if (preg_match('/\swidth\s*=/i', $tag) && preg_match('/\sheight\s*=/i', $tag)) {
+      return $svg;
+    }
+    if (!preg_match('/\sviewBox\s*=\s*["\']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*["\']/i', $tag, $vb) || (float) $vb[1] <= 0 || (float) $vb[2] <= 0) {
+      return $svg;
+    }
+    $clean = preg_replace('/\s(width|height)\s*=\s*("[^"]*"|\'[^\']*\')/i', '', $tag);
+    $sized = preg_replace('/^<svg\b/i', sprintf('<svg width="%s" height="%s"', $vb[1], $vb[2]), $clean);
+    return substr_replace($svg, $sized, strpos($svg, $tag), strlen($tag));
+  }
+
+  /**
+   * The child pages a landing page's list shows, or NULL for no list.
+   *
+   * Call-landing-children (loop-bucket board 2026-12-21): a landing page that
+   * already links to half or more of its children gets no list. Loop round 3
+   * (Nursing's Giving, decided overnight, low): children the page already
+   * links to are left out of the list, so no page shows twice.
+   *
+   * @param int[] $children
+   *   D7 nids of the child pages, in D7 menu order.
+   * @param int[] $linked
+   *   D7 nids the landing page links to (D7Context::linkedNids()).
+   */
+  public static function childrenToList(array $children, array $linked): ?array {
+    $children = array_map('intval', $children);
+    $already = array_intersect($children, array_map('intval', $linked));
+    if (!$children || count($already) * 2 >= count($children)) {
+      return NULL;
+    }
+    return array_values(array_diff($children, $already));
+  }
+
+  /**
+   * Whether a D7 menu path led nowhere on D7 itself.
+   *
+   * Dead-menu-links (Michael, loop-bucket board 2026-12-21): an internal
+   * path with no node, alias, view or router entry was a page not found on
+   * D7. External links and the front page never count as dead.
+   */
+  public static function deadOnD7(string $path, bool $has_target, bool $routed): bool {
+    $path = trim($path, '/');
+    if ($path === '' || $path === '<front>' || preg_match('#^(https?:|mailto:|tel:|//)#i', $path)) {
+      return FALSE;
+    }
+    return !$has_target && !$routed;
+  }
+
+  /**
+   * Whether an embed is a Google My Maps map (google.com/maps/d/...).
+   */
+  public static function isMyMaps(string $src): bool {
+    return (bool) preg_match('#^(https?:)?//(www\.)?google\.[a-z.]+/maps/d/#i', trim($src));
+  }
+
+  /**
    * View block params set the way the D7 view showed its list.
    *
    * Demo board round 3 (Michael, Dec 8, findings 6 and 10): every View uses
@@ -7661,12 +9011,32 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
   public static function applyD7Shape(array $p, array $shape, bool $fixed_mode = FALSE): array {
     $type = (string) (($p['filters']['types'] ?? ['post'])[0] ?? 'post');
+    // Loop board call-small-headshots (Michael, 2026-12-22): a small headshot
+    // counts as a photo in a list of people.
+    if ($type === 'profile' && !empty($shape['headshot'])) {
+      $shape['image'] = TRUE;
+    }
     if (!$fixed_mode) {
       $grid = $shape['layout'] === 'grid' || ($shape['layout'] === '' && D7Context::isGridStyle((string) $shape['style']));
-      $p['view_mode'] = $grid ? 'card' : ($shape['image'] ? 'list_item' : 'condensed');
+      // Loop board call-list-text-rows (Michael, 2026-12-22): D7 rows with a
+      // summary and no photo are the List display without photos, so the
+      // summary stays (W1YU News); Condensed shows only title and date.
+      $p['view_mode'] = $grid ? 'card' : ($shape['image'] || !empty($shape['summary']) ? 'list_item' : 'condensed');
     }
     if (in_array($p['view_mode'] ?? '', ['card', 'list_item'], TRUE)) {
-      $p['field_options'] = $shape['image'] || ($p['view_mode'] ?? '') === 'card' ? ['show_thumbnail' => 'show_thumbnail'] + (array) ($p['field_options'] ?? []) : array_diff_key((array) ($p['field_options'] ?? []), ['show_thumbnail' => 1]);
+      // List rule order, level 2 (Michael, 2026-12-21): images or none is
+      // part of the shape D7 showed. A grid measured on the live D7 page
+      // without images stays a grid without them (and so is never turned
+      // into a list later by the sparse-teaser rule, a level 3 detail).
+      $measured_bare_grid = ($p['view_mode'] ?? '') === 'card' && $shape['layout'] === 'grid' && !$shape['image'];
+      $p['field_options'] = !$measured_bare_grid && ($shape['image'] || ($p['view_mode'] ?? '') === 'card') ? ['show_thumbnail' => 'show_thumbnail'] + (array) ($p['field_options'] ?? []) : array_diff_key((array) ($p['field_options'] ?? []), ['show_thumbnail' => 1]);
+    }
+    // List-cards-per-row (Michael, loop-bucket board 2026-12-21, change to
+    // the list shape fix): the card size that gives D7's cards per row. Small
+    // cards sit 4 to a row in a full-width section, Large 3 (ys_views_basic
+    // CARD_SIZE_OPTIONS). mbb Faculty showed 4 per row: Small.
+    if (($p['view_mode'] ?? '') === 'card' && ($size = self::cardSizeFor((int) ($shape['per_row'] ?? 0))) !== NULL) {
+      $p['card_size'] = $size;
     }
     $per = (int) $shape['per_page'];
     if (in_array($shape['pager'], ['full', 'mini'], TRUE) && $per > 0) {
@@ -7682,6 +9052,12 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $p['limit'] = $per;
     }
     elseif ($shape['pager'] === 'none' || ($shape['pager'] === 'some' && $per === 0)) {
+      $p['display'] = 'all';
+    }
+    // Loop cycle 17 (koleskelab homepage News, 3 items and More news): a
+    // view defined in code keeps the count the page showed; it showed all
+    // 39 posts.
+    elseif ($shape['pager'] === 'unknown' && ($p['display'] ?? '') !== 'limit') {
       $p['display'] = 'all';
     }
     // A card or condensed block in a column or sidebar has no room for
@@ -7853,10 +9229,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * $field_options carry what D7 showed per item (D7Context::resourceListShows()).
    */
   public static function resourceViewParams(string $filter = '', int $limit = 0, string $sort = 'field_publish_date:DESC', bool $pager = FALSE, string $mode = 'condensed', array $field_options = []): string {
+    // call-collection-lists: the teaser text switch is a resource option
+    // (resource_field_options, yalesites-org/YaleSites-Internal#1723).
+    $resource_options = isset($field_options['show_teaser_text']) ? ['show_teaser_text' => 'show_teaser_text'] : [];
+    unset($field_options['show_teaser_text']);
     return json_encode([
       'view_mode' => $mode,
       'filters' => ['types' => ['resource'], 'terms_include' => $filter !== '' ? [(int) $filter] : NULL, 'terms_exclude' => NULL],
       'field_options' => $field_options,
+    ] + ($resource_options ? ['resource_field_options' => $resource_options] : []) + [
       'exposed_filter_options' => [],
       'search_fields' => [],
       'category_filter_label' => NULL,
@@ -7874,6 +9255,33 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * A list's filters with the ones that would offer no choices taken off.
+   *
+   * Loop round 4 (EPE, 2026-12-21): the Essay Library list showed a Category
+   * filter reading "No options available" and a Published Year filter, but
+   * none of its 41 publications had a category or a year. A filter with
+   * nothing to pick is dropped; the search box stays.
+   *
+   * @return array
+   *   [the params, the labels of the filters dropped].
+   */
+  public static function withoutEmptyFilters(array $params, bool $has_category, bool $has_year): array {
+    $opts = (array) ($params['exposed_filter_options'] ?? []);
+    $dropped = [];
+    if (!$has_category && isset($opts['show_category_filter'])) {
+      unset($opts['show_category_filter']);
+      $params['category_filter_label'] = NULL;
+      $dropped[] = 'Category';
+    }
+    if (!$has_year && isset($opts['show_year_filter'])) {
+      unset($opts['show_year_filter']);
+      $dropped[] = 'Year';
+    }
+    $params['exposed_filter_options'] = $opts;
+    return [$params, $dropped];
+  }
+
+  /**
    * Resource View params with the Year and Category filters turned on.
    *
    * Publications ruling (Michael, 2026-12-18, yalesites-org/d7-migration#42):
@@ -7887,6 +9295,23 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       'show_category_filter' => 'show_category_filter',
     ]);
     return json_encode($p);
+  }
+
+  /**
+   * Whether a listed type's items carry their own text, not just photos.
+   *
+   * Loop round 7 (naturewalk): tree items with long write-ups were read as
+   * photo galleries (a multi-image field) and put on one page as Galleries.
+   *
+   * @param int[] $word_counts
+   *   Body word counts of the published items that have a body.
+   */
+  public static function itemsCarryText(array $word_counts, int $published): bool {
+    if (!$word_counts || $published <= 0) {
+      return FALSE;
+    }
+    // At least half the published items have a real write-up (40+ words).
+    return count(array_filter($word_counts, static fn($n) => (int) $n >= 40)) * 2 >= $published;
   }
 
   /**
@@ -7996,6 +9421,50 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   private static function soleImage(\DOMElement $a): ?\DOMElement {
     $imgs = $a->getElementsByTagName('img');
     return $imgs->length === 1 ? $imgs->item(0) : NULL;
+  }
+
+  /**
+   * A heading that is only a link to a file becomes bold link text.
+   *
+   * Loop board call-link-only-headings (Michael, 2026-12-22, bold): Caccone
+   * Lab's "Download a complete CV" is an h4 holding one PDF link. No section
+   * follows it, so the heading order rule made it the biggest text on the
+   * page. It stays a bold link in a paragraph.
+   */
+  private static function fileLinkHeadings(\DOMDocument $doc, \DOMElement $root): void {
+    $xpath = new \DOMXPath($doc);
+    foreach (iterator_to_array($xpath->query('.//h1 | .//h2 | .//h3 | .//h4 | .//h5 | .//h6', $root)) as $h) {
+      $links = $h->getElementsByTagName('a');
+      if ($links->length !== 1 || $h->getElementsByTagName('img')->length) {
+        continue;
+      }
+      $a = $links->item(0);
+      $path = rawurldecode((string) parse_url(trim($a->getAttribute('href')), PHP_URL_PATH));
+      if (!preg_match('/\.(?:' . self::DOC_EXT . ')$/i', $path) || self::trimSpace($a->textContent) === '' || self::trimSpace($a->textContent) !== self::trimSpace($h->textContent)) {
+        continue;
+      }
+      // A file link heading over its own write-up ("Sexual Consent", then a
+      // paragraph about it) heads a section and stays. Only one followed by
+      // nothing, another heading or a short line (an email, a phone) changes.
+      $next = self::elementSibling($h, 1);
+      if ($next && !preg_match('/^h[1-6]$/', strtolower($next->tagName)) && mb_strlen(self::trimSpace($next->textContent)) >= 60) {
+        continue;
+      }
+      $p = $doc->createElement('p');
+      $strong = $p->appendChild($doc->createElement('strong'));
+      $link = $a->cloneNode(TRUE);
+      foreach (['strong', 'b'] as $tag) {
+        foreach (iterator_to_array($link->getElementsByTagName($tag)) as $b) {
+          while ($b->firstChild) {
+            $b->parentNode->insertBefore($b->firstChild, $b);
+          }
+          $b->parentNode->removeChild($b);
+        }
+      }
+      $strong->appendChild($link);
+      $h->parentNode->replaceChild($p, $h);
+      self::$splitNotes[] = "A heading that was only a file link became bold link text: '" . self::trimSpace($a->textContent) . "'";
+    }
   }
 
   /**
@@ -8139,7 +9608,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       elseif ($first && preg_match('/^h[2-6]$/', $tag) && self::isSentence($text) && !preg_match('/\?["\x{201D}\')]?$/u', $text)) {
         $hit = TRUE;
       }
-      $first = FALSE;
+      // Loop cycle 16 (caccone /publications): two sentence headings in a
+      // row at the top ("To visit ..., click here." then "To download ...,
+      // click here.") are both lead lines; only the first was, so the second
+      // became a large H2. The top run of sentence headings counts.
+      $first = $hit && preg_match('/^h[2-6]$/', $tag);
       if (!$hit) {
         continue;
       }
@@ -8296,6 +9769,32 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * HTML without </div> tags that close nothing.
+   *
+   * Nursing a11y (2026-12-22, /about/year-review-2024-2025): a D7 block
+   * ended with more </div> than it opened. Joined with the blocks after it,
+   * the extra closer ended the converter's wrapper and every later block
+   * was lost. Unmatched closers are dropped; nothing else changes.
+   */
+  public static function dropStrayClosers(string $html): string {
+    if (stripos($html, '</div') === FALSE || preg_match_all('#<div\b#i', $html) >= preg_match_all('#</div\s*>#i', $html)) {
+      return $html;
+    }
+    $depth = 0;
+    return preg_replace_callback('#<(/?)div\b[^>]*>#i', static function ($m) use (&$depth) {
+      if ($m[1] === '') {
+        $depth++;
+        return $m[0];
+      }
+      if ($depth === 0) {
+        return '';
+      }
+      $depth--;
+      return $m[0];
+    }, $html);
+  }
+
+  /**
    * A jump-link target id the platform keeps and browsers jump to.
    *
    * Demo board round 3 (Michael, Dec 8, CBB /students-alumni): D7 targets
@@ -8315,7 +9814,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * D7 jump-link targets as ids the text format keeps, links to match.
    *
-   * basic_html keeps id on h2-h6 and on <a>, never name. A named anchor
+   * Basic_html keeps id on h2-h6 and on <a>, never name. A named anchor
    * (<a name="2025">) inside or right before a heading gives the heading its
    * id and goes; elsewhere it becomes <a id="...">. Ids and the fragments of
    * links on this site (#2025, /page#2025, same-domain URLs) go through
@@ -8354,6 +9853,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $a->removeAttribute('name');
       $a->setAttribute('id', $id);
     }
+    // Word footnotes are links that are targets too: <a href="#_ftn1"
+    // name="_ftnref1">. basic_html drops name, so it becomes the id.
+    foreach (iterator_to_array($xpath->query('.//a[@name and @href and not(@id)]', $root)) as $a) {
+      $id = self::safeAnchorId((string) $a->getAttribute('name'));
+      $a->removeAttribute('name');
+      if ($id !== '') {
+        $a->setAttribute('id', $id);
+      }
+    }
     foreach (iterator_to_array($xpath->query('.//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6][@id]', $root)) as $h) {
       $h->setAttribute('id', self::safeAnchorId((string) $h->getAttribute('id')));
     }
@@ -8379,6 +9887,58 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $own = $h === $host;
     }
     return $own ? $base . '#' . self::safeAnchorId(substr($href, $hash + 1)) : $href;
+  }
+
+  /**
+   * A bold heading D7 split over two lines becomes one line.
+   *
+   * Loop board call-split-heading-lines (Michael, 2026-12-22, yes): caas
+   * shows "The Connecticut Academy" / "of Arts and Sciences" in bold on two
+   * lines. Exactly two bold-only lines join when the second starts lowercase
+   * or the first ends on a joining word (of, and, the). Three or more bold
+   * lines stay a list of names.
+   */
+  private static function joinSplitBoldLines(\DOMElement $root): void {
+    $xpath = new \DOMXPath($root->ownerDocument);
+    $bold = static fn($n): bool => $n instanceof \DOMElement && strtolower($n->tagName) === 'p' && self::isBoldOnly($n) && mb_strlen(self::trimSpace($n->textContent)) <= 80;
+    foreach (iterator_to_array($xpath->query('.//p', $root)) as $p) {
+      if (!$p->parentNode || !$bold($p) || $bold(self::elementSibling($p, -1)) || !$bold($next = self::elementSibling($p, 1)) || $bold(self::elementSibling($next, 1))) {
+        continue;
+      }
+      $a = self::trimSpace(str_replace("\u{a0}", ' ', $p->textContent));
+      $b = self::trimSpace(str_replace("\u{a0}", ' ', $next->textContent));
+      if (!preg_match('/^\p{Ll}/u', $b) && !preg_match('/\b(of|and|the|for|in|to|at|on|with|a|an|&)$/iu', $a)) {
+        continue;
+      }
+      // Regressions: phone and fax lines (Nursing), a lettered item under a
+      // label (yalesite585) and a byline (yalesite389) are separate lines.
+      if (preg_match('/[\d:]/u', $a . $b) || preg_match('/^(\(?[a-z]{1,4}[.)]\s|by\s)/iu', $b)) {
+        continue;
+      }
+      // Bold-only lines hold no links or images, so the joined text is all
+      // that needs keeping.
+      while ($p->firstChild) {
+        $p->removeChild($p->firstChild);
+      }
+      $p->appendChild($p->ownerDocument->createElement('strong'))->appendChild($p->ownerDocument->createTextNode("$a $b"));
+      $next->parentNode->removeChild($next);
+      self::$splitNotes[] = "A bold line D7 split over two lines was joined: '$a $b'";
+    }
+  }
+
+  /**
+   * Whether a part is a small decorative image (no alt text, unlinked).
+   *
+   * Loop board call-small-image-beside-sidebar (Michael, 2026-12-22).
+   */
+  public static function decorativeBesideSidebar(array $part): bool {
+    // Icon or ornament size, set in the line of text (walpole's hand is
+    // inline, and linked). A floated photo beside text is content: caas's
+    // 100px speaker headshots float beside each bio (regression).
+    return in_array($part['type'] ?? '', ['image', 'wrapped'], TRUE) && !empty($part['small'])
+      && ($part['width'] ?? 0) > 0 && $part['width'] <= self::DECORATIVE_PX
+      && empty($part['float']) && empty($part['floated'])
+      && trim((string) ($part['alt'] ?? '')) === '' && empty($part['caption']);
   }
 
   /**
@@ -8478,6 +10038,234 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   }
 
   /**
+   * Whether a D7 page draws its main content block.
+   *
+   * Only a page that is clearly a D7 block layout counts as not drawing it:
+   * blocks present, main content block absent.
+   */
+  public static function pageDrawsMain(string $html, string $nid = ''): bool {
+    if (!str_contains($html, 'id="block-') || str_contains($html, 'id="block-system-main"')) {
+      return TRUE;
+    }
+    // Loop cycle 22 (nursing): the theme draws the front node in full with no
+    // block-system-main wrapper around it. Only that node counts: reflections
+    // draws a different "home hero" node in full and hides the front text.
+    if ($nid === '') {
+      return FALSE;
+    }
+    $own = '(?:id="node-[\w-]*-' . $nid . '"|about="/node/' . $nid . '"|data-history-node-id="' . $nid . '")';
+    return (bool) preg_match('#<[^>]*' . $own . '[^>]*\bview-mode-full\b|<[^>]*\bview-mode-full\b[^>]*' . $own . '#', $html);
+  }
+
+  /**
+   * Whether a layout has no blocks in its content sections.
+   *
+   * The page's own title and banner sections (page meta, moderation control)
+   * don't count.
+   *
+   * @param array $sections
+   *   Layout Builder sections (getLayoutId() and getComponents()).
+   */
+  public static function layoutIsEmpty(array $sections): bool {
+    foreach ($sections as $section) {
+      if (in_array($section->getLayoutId(), ['ys_layout_banner', 'ys_layout_page_meta'], TRUE)) {
+        continue;
+      }
+      if ($section->getComponents()) {
+        return FALSE;
+      }
+    }
+    return TRUE;
+  }
+
+  /**
+   * Text HTML without the accessibility errors the converter can fix.
+   *
+   * Nursing a11y check (tonight list, 2026-12-22): headings with no text,
+   * links with no words (only spaces or punctuation, no image) and tables
+   * with no header cells. A table whose rows each start with a short label
+   * (a date, a footnote number) gets those as row headers; other tables are
+   * left for the owner. Reported once per kind.
+   */
+  public function a11yClean(string $html): string {
+    [$out, $fixed] = self::a11yFix($html);
+    foreach ($fixed as $kind => $n) {
+      $this->a11yFixed[$kind] = ($this->a11yFixed[$kind] ?? 0) + $n;
+    }
+    return $out;
+  }
+
+  /**
+   * Counts of a11yFix() changes on the page being built, by kind.
+   */
+  private array $a11yFixed = [];
+
+  /**
+   * See a11yClean(): [html, [kind => count]].
+   */
+  public static function a11yFix(string $html): array {
+    $fixed = [];
+    if ($html === '' || !preg_match('/<(h[1-6]|a|table)\b/i', $html)) {
+      return [$html, $fixed];
+    }
+    $doc = new \DOMDocument();
+    @$doc->loadHTML('<?xml encoding="utf-8"?><div id="a11y-root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    $root = $doc->getElementById('a11y-root') ?? $doc->documentElement;
+    $xp = new \DOMXPath($doc);
+    $blank = static fn(string $t): bool => trim(preg_replace('/[\s\x{00a0}\x{200b}]+/u', '', $t)) === '';
+    foreach (iterator_to_array($xp->query('.//h1|.//h2|.//h3|.//h4|.//h5|.//h6', $root)) as $h) {
+      if ($blank($h->textContent) && !$xp->query('.//img|.//iframe', $h)->length) {
+        // A jump-link target keeps its id on an empty <a>, which isn't a link.
+        if (($hid = $h->getAttribute('id')) !== '') {
+          $t = $doc->createElement('a');
+          $t->setAttribute('id', $hid);
+          $h->parentNode->insertBefore($t, $h);
+        }
+        $h->parentNode->removeChild($h);
+        $fixed['empty heading'] = ($fixed['empty heading'] ?? 0) + 1;
+      }
+    }
+    // Only real links: an <a id> with no href is a jump-link target.
+    foreach (iterator_to_array($xp->query('.//a[@href]', $root)) as $a) {
+      if ($xp->query('.//img', $a)->length || trim((string) $a->getAttribute('aria-label')) !== '') {
+        continue;
+      }
+      $words = preg_match('/[\p{L}\p{N}]/u', $a->textContent);
+      if ($blank($a->textContent)) {
+        $a->parentNode->removeChild($a);
+        $fixed['link with no words'] = ($fixed['link with no words'] ?? 0) + 1;
+      }
+      elseif (!$words) {
+        while ($a->firstChild) {
+          $a->parentNode->insertBefore($a->firstChild, $a);
+        }
+        $a->parentNode->removeChild($a);
+        $fixed['link with no words'] = ($fixed['link with no words'] ?? 0) + 1;
+      }
+    }
+    foreach (iterator_to_array($xp->query('.//table', $root)) as $table) {
+      if ($xp->query('.//th', $table)->length) {
+        continue;
+      }
+      $rows = iterator_to_array($xp->query('.//tr', $table));
+      $firsts = [];
+      foreach ($rows as $tr) {
+        $cells = $xp->query('./td', $tr);
+        if ($cells->length < 2) {
+          $firsts = [];
+          break;
+        }
+        $firsts[] = $cells->item(0);
+      }
+      if (count($firsts) < 2 || array_filter($firsts, static fn($td) => mb_strlen(trim(preg_replace('/\s+/u', ' ', $td->textContent))) > 40)) {
+        continue;
+      }
+      foreach ($firsts as $td) {
+        $th = $doc->createElement('th');
+        foreach (['colspan', 'rowspan'] as $attr) {
+          if ($td->hasAttribute($attr)) {
+            $th->setAttribute($attr, $td->getAttribute($attr));
+          }
+        }
+        while ($td->firstChild) {
+          $th->appendChild($td->firstChild);
+        }
+        $td->parentNode->replaceChild($th, $td);
+      }
+      $fixed['table with no header cells'] = ($fixed['table with no header cells'] ?? 0) + 1;
+    }
+    if (!$fixed) {
+      return [$html, $fixed];
+    }
+    $out = '';
+    foreach ($root->childNodes as $child) {
+      $out .= $doc->saveHTML($child);
+    }
+    return [$out, $fixed];
+  }
+
+  /**
+   * A heading alone right above cards becomes the Custom Cards title.
+   *
+   * Nursing tonight-list (Michael, 2026-12-22): the homepage's "Academic
+   * Programs" stayed in the sidebar section while its cards moved to their
+   * own section below the news. As the block's own title it goes with them.
+   */
+  public static function headingIntoCards(array $parts): array {
+    foreach ($parts as $i => $p) {
+      if (($p['type'] ?? '') === 'text' && isset($parts[$i + 1]) && ($parts[$i + 1]['type'] ?? '') === 'cards' && empty($parts[$i + 1]['heading'])
+        && preg_match('#^\s*<h([2-6])\b[^>]*>(.*?)</h\1>\s*$#s', (string) $p['html'], $m)) {
+        $parts[$i + 1]['heading'] = self::trimSpace(html_entity_decode(strip_tags($m[2]), ENT_QUOTES | ENT_HTML5));
+        unset($parts[$i]);
+      }
+    }
+    return array_values($parts);
+  }
+
+  /**
+   * Whether a node sits inside another.
+   */
+  public static function isInside(\DOMNode $node, \DOMNode $ancestor): bool {
+    for ($n = $node->parentNode; $n; $n = $n->parentNode) {
+      if ($n === $ancestor) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * A node's text without the given nodes, block elements kept apart.
+   *
+   * @param \DOMNode[] $skip
+   *   Nodes whose text is left out.
+   */
+  public static function textSkipping(\DOMNode $node, array $skip): string {
+    if (in_array($node, $skip, TRUE)) {
+      return ' ';
+    }
+    if ($node instanceof \DOMText) {
+      return $node->data;
+    }
+    $out = '';
+    foreach ($node->childNodes ?? [] as $child) {
+      $out .= self::textSkipping($child, $skip);
+    }
+    return $node instanceof \DOMElement && preg_match('/^(p|div|h[1-6]|li|br|ul|ol)$/', $node->tagName) ? " $out " : $out;
+  }
+
+  /**
+   * The text with only the first occurrence of a part removed.
+   *
+   * Loop round 6 (psychology): removing every occurrence of a card's
+   * heading also cut it out of its text ("The Clinical Psychology area").
+   */
+  public static function withoutFirst(string $text, string $part): string {
+    if ($part === '' || ($at = strpos($text, $part)) === FALSE) {
+      return $text;
+    }
+    return substr($text, 0, $at) . substr($text, $at + strlen($part));
+  }
+
+  /**
+   * Footer text with no line break left after a <br>.
+   *
+   * Basic HTML's line-break filter adds a second break for the newline D7
+   * kept after each "<br />", so address lines got a blank line between them.
+   */
+  public static function footerTextBreaks(string $html): string {
+    return (string) preg_replace('#(<br\s*/?>)[ \t]*\r?\n\s*#i', '$1', $html);
+  }
+
+  /**
+   * Whether a header link's path could be a D7 Views page: a site path, not
+   * a node, a file, the front page or an external, mail or phone link.
+   */
+  public static function headerViewsPathCandidate(string $path): bool {
+    return $path !== '' && $path !== '<front>' && !preg_match('#^(node/\d+|https?:|mailto:|tel:|sites/|user)#i', $path) && (bool) preg_match('#^[a-z0-9_\-/]+$#i', $path);
+  }
+
+  /**
    * Lines the fake-heading rule never touches: in a list, quote, heading,
    * data table or link context.
    */
@@ -8526,7 +10314,9 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       // numbered line ("1. Elective Coursework", "2. Workshop: \u{201C}Topics\u{201D}")
       // is a heading too; past its number only a sentence ending rules it out.
       $numbered = preg_match('/^\(?([IVXLC]+|\d{1,2}|[A-H])[.)]\s*(.+)$/u', $text, $nm);
-      $bad = $numbered ? preg_match('/[.;?!]$|[.;?!]\s/u', $nm[2]) : preg_match('/[.:;?!"\'\x{201C}\x{201D}\x{2018}\x{2019}]/u', $text);
+      // Loop round 4 (EPE Lectures): a middle initial is not sentence
+      // punctuation ("The Robert H. Litowitz Lecture Series").
+      $bad = $numbered ? preg_match('/[.;?!]$|[.;?!]\s/u', $nm[2]) : preg_match('/[.:;?!"\'\x{201C}\x{201D}\x{2018}\x{2019}]/u', preg_replace('/(?<=\s)\p{Lu}\.(?=\s\p{Lu})/u', '', $text));
       // In a repeated run of bold titles (fakeHeadings()), the punctuation
       // and length limits give way: a course title may hold a colon.
       if (!$ends || mb_strlen($text) < 3 || mb_strlen($text) > ($relaxed ? 200 : 120) || ($bad && !$relaxed)) {
@@ -9016,6 +10806,29 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       if (count(array_filter($run, static fn($r) => $r[1][0] === 0)) < 2) {
         continue;
       }
+      // The numbering carries on after an image or other break, e.g. (1) (2)
+      // [image] (3): turning only the first steps into a list would mix two
+      // styles, so the whole series stays as typed.
+      $tops = array_values(array_filter($run, static fn($r) => $r[1][0] === 0));
+      $next = (int) preg_replace('/\D/', '', end($tops)[1][1]) + 1;
+      // Only the next numbered paragraphs count: a series that restarts at 1
+      // (author notes, then references) is a new list, not a continuation.
+      $last = NULL;
+      // Counting down (a newest-first publication list) is left as before.
+      $first_n = (int) preg_replace('/\D/', '', $tops[0][1][1]);
+      for ($k = $first_n < $next - 1 ? $j : count($kids); $k < count($kids); $k++) {
+        if (!($kids[$k] instanceof \DOMElement && $kids[$k]->tagName === 'p' && ($mk = $marker($kids[$k])) && $mk[0] === 0)) {
+          continue;
+        }
+        if ((int) preg_replace('/\D/', '', $mk[1]) !== $next) {
+          break;
+        }
+        [$last, $next] = [$k, $next + 1];
+      }
+      if ($last !== NULL) {
+        $i = $last;
+        continue;
+      }
       $ol = $doc->createElement('ol');
       $kids[$i]->parentNode->insertBefore($ol, $kids[$i]);
       $li = NULL;
@@ -9351,6 +11164,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       $fields['field_style_variation'] = $this->bannerSizeFor((int) ($fields['field_media']['target_id'] ?? 0));
     }
     $fields = $this->fitLinks($fields);
+    foreach ($fields as $fname => $fval) {
+      if (is_array($fval) && isset($fval['value']) && is_string($fval['value']) && ($fval['format'] ?? '') === 'basic_html') {
+        $fields[$fname]['value'] = $this->a11yClean($fval['value']);
+      }
+    }
     $block = $this->entityTypeManager->getStorage('block_content')->create([
       'type' => $type,
       'info' => $info,
@@ -9556,29 +11374,30 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Image Banner Media Size for a D7 banner image.
    *
-   * The size whose height is closest to the height D7 showed the banner at
-   * (banner-height-closest). Unknown sizes stay Short.
+   * The shortest size at least as tall as D7 showed the banner (a little
+   * under is fine); Tall only for a banner D7 showed about 625px or more.
+   * Unknown sizes stay Short.
    */
   public static function bannerSize(int $width, int $height): string {
     // Closest height (Michael, 2026-12-15, replaces "Always Short" from
-    // 2026-12-02): pick the Image Banner size nearest the height D7 showed
-    // the banner at, now that Mini exists. D7 drew header images at most
-    // D7_PAGE_WIDTH wide, so a wider file is scaled down to that first.
-    // YaleSites heights (component-library-twig yds-image-banner.scss):
+    // 2026-12-02), narrowed by banner-never-shorter (loop 2026-12-21, Michael's
+    // Post Lab note: the homepage banner looked squished). "Closest" picked
+    // Mini for any banner D7 showed under 336px, so a typical 978x325 header
+    // photo was cut to a thin strip. A banner is never set shorter than D7
+    // showed it, with about 10% slack for thin strips. D7 drew header images
+    // at most D7_PAGE_WIDTH wide, so a wider file is scaled down to that
+    // first. YaleSites heights (component-library-twig yds-image-banner.scss):
     // Mini 14rem (224px), Short 28rem (448px), Tall 95vh minus the header
     // (about 800px on a laptop).
     if ($width <= 0 || $height <= 0) {
       return 'short';
     }
     $shown = $height * min(1, self::D7_PAGE_WIDTH / $width);
-    $sizes = ['mini' => 224, 'short' => 448, 'tall' => 800];
-    $best = 'short';
-    foreach ($sizes as $size => $px) {
-      if (abs($shown - $px) < abs($shown - $sizes[$best])) {
-        $best = $size;
-      }
+    if ($shown <= 224 * 1.1) {
+      return 'mini';
     }
-    return $best;
+    // Tall stays where "closest" put it: nearer 800px than 448px.
+    return $shown >= (448 + 800) / 2 ? 'tall' : 'short';
   }
 
   /**
@@ -9887,6 +11706,11 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    */
   public static function embedCandidates(string $code): array {
     $code = self::modernCalendarEmbed(self::modernMapEmbed($code));
+    // Loop round 6 (psychology /events): the iframe comes back from the DOM
+    // with "&amp;" between its address parameters, and the embed source kept
+    // them, so Google Calendar got broken parameters and asked visitors to
+    // sign in. The address keeps plain "&", as Google's own embed code has.
+    $code = (string) preg_replace_callback('/(<iframe\b[^>]*\bsrc\s*=\s*")(https:\/\/calendar\.google\.com\/[^"]*)(")/i', static fn($m) => $m[1] . str_replace('&amp;', '&', $m[2]) . $m[3], $code);
     $out = [$code];
     if (preg_match('/<iframe\b[^>]*\bsrc\s*=\s*(["\'])(.*?)\1/is', $code, $m) || preg_match('/<iframe\b[^>]*\bsrc\s*=\s*([^\s>]+)/is', $code, $m)) {
       $src = html_entity_decode(trim(end($m)), ENT_QUOTES | ENT_HTML5);
@@ -9917,6 +11741,19 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * Creates an Embed block, or NULL when no ys_embed source matches the code.
    */
+  /**
+   * The accessible title for an Embed: the D7 iframe title, else a label.
+   */
+  public static function embedTitle(string $code, string $label): string {
+    if (preg_match('/<iframe\b[^>]*\btitle\s*=\s*("([^"]*)"|\'([^\']*)\')/i', $code, $m)) {
+      $title = trim(html_entity_decode(($m[2] ?? '') !== '' ? $m[2] : ($m[3] ?? ''), ENT_QUOTES | ENT_HTML5));
+      if ($title !== '') {
+        return mb_substr(preg_replace('/\s+/u', ' ', $title), 0, 120);
+      }
+    }
+    return $label !== '' ? $label : 'Embedded content';
+  }
+
   private function embedBlock(string $code): ?BlockContentInterface {
     $manager = \Drupal::service('plugin.manager.embed_source');
     $source = NULL;
@@ -9942,7 +11779,10 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
         'input' => $code,
         'embed_source' => $source->getPluginId(),
         'params' => $source->getParams($code),
-        'title' => '',
+        // Loop cycle 2 (getc map): the platform prints this as the iframe
+        // title, which screen readers need. D7's own title, else the
+        // source's name ("Google Maps").
+        'title' => self::embedTitle($code, (string) $source->getPluginDefinition()['label']),
       ],
     ]);
     $media->save();
@@ -9952,6 +11792,28 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
   /**
    * The image media for an <img src>, migrated or made from an upload.
    */
+
+  /**
+   * The D7 site-relative src of a public:// file (D7 staged files).
+   *
+   * Loop cycle 3 (EPE): video_embed_field stores each video's thumbnail as
+   * public://video_embed_field_thumbnails/<provider>/<id>.jpg. NULL for
+   * anything that isn't a public file.
+   */
+  public static function publicUriSrc(string $uri): ?string {
+    if (!preg_match('#^public://(.+)$#', $uri, $m) || str_contains($m[1], '..')) {
+      return NULL;
+    }
+    return '/sites/default/files/' . implode('/', array_map('rawurlencode', explode('/', $m[1])));
+  }
+
+  /**
+   * A Media image for a D7 image src, made the way body images are.
+   */
+  public function imageMediaFor(string $src, string $alt = ''): ?object {
+    return $this->mediaForSrc($src, $alt);
+  }
+
   private function mediaForSrc(string $src, string $alt): ?object {
     // POC round 2 (saga): editors pasted images inline as data: URIs. Save
     // each one as a file so it comes over like any other image. When D7's
@@ -10166,9 +12028,15 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
    * book citation made a URI over 255 characters, and saving its file entity
    * stopped the posts migration. The file name is cut (extension kept) and
    * a short hash of the full name keeps it unique.
+   *
+   * Loop round 7 (wggc): a PDF's preview image is saved next to it as
+   * "<name>.pdf.jpg", so a PDF fitted to exactly 255 still overflowed when
+   * its preview was saved, and the posts migration stopped again. A PDF
+   * leaves room for that suffix.
    */
   public static function fitFileUri(string $uri): string {
-    if (mb_strlen($uri) <= self::FILE_URI_MAX) {
+    $max = preg_match('/\.pdf$/i', $uri) ? self::FILE_URI_MAX - 4 : self::FILE_URI_MAX;
+    if (mb_strlen($uri) <= $max) {
       return $uri;
     }
     $dir = dirname($uri);
@@ -10177,7 +12045,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     $ext = $dot !== FALSE && strlen($base) - $dot <= 6 ? substr($base, $dot) : '';
     $name = $ext !== '' ? substr($base, 0, $dot) : $base;
     $hash = '-' . substr(md5($base), 0, 8);
-    $room = self::FILE_URI_MAX - mb_strlen($dir . '/') - mb_strlen($hash . $ext);
+    $room = $max - mb_strlen($dir . '/') - mb_strlen($hash . $ext);
     return $dir . '/' . rtrim(mb_substr($name, 0, max(1, $room)), ' ._-') . $hash . $ext;
   }
 

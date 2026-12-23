@@ -173,6 +173,44 @@ class DemoRoundThreeTest extends UnitTestCase {
   }
 
   /**
+   * Loop cycle 17: a view defined in code keeps the count the page showed.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::applyD7Shape
+   */
+  public function testCodeViewKeepsPageCount(): void {
+    $shape = D7Context::shapeFromOptions([], ['layout' => 'stack', 'image' => TRUE, 'rows' => 3]);
+    $this->assertSame('unknown', $shape['pager']);
+    $p = HtmlToLayoutBuilder::applyD7Shape(['filters' => ['types' => ['post']], 'display' => 'limit', 'limit' => 3], $shape);
+    $this->assertSame(['limit', 3], [$p['display'], $p['limit']]);
+    $p = HtmlToLayoutBuilder::applyD7Shape(['filters' => ['types' => ['post']], 'display' => 'pager', 'limit' => 10], $shape);
+    $this->assertSame('all', $p['display']);
+  }
+
+  /**
+   * Loop cycle 16: a run of sentence headings at the top are all lead lines.
+   *
+   * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::isLayoutTable
+   */
+  public function testTopSentenceRunAndOneColumnTables(): void {
+    $t = self::text('<h3><strong>To visit the Google Scholar page for this lab, click <a href="https://x.org">here.</a></strong></h3><h3><strong>To download a complete Publication List, click <a href="/a.pdf">here.</a></strong></h3><h2>2022</h2><p>x</p>');
+    $this->assertSame(2, substr_count($t, '[EM]'));
+    $this->assertStringContainsString('<h2>2022</h2>', $t);
+    // A sentence heading after a real heading stays a heading.
+    $t = self::text('<h2>Funding</h2><h3>Yale offers its students many options when it comes to funding.</h3><p>x</p>');
+    $this->assertStringNotContainsString('[EM]', $t);
+    $doc = new \DOMDocument();
+    $doc->loadHTML('<h2>2022</h2><table><tr><td>Paper one</td></tr><tr><td>Paper two</td></tr></table><h2>2021</h2><table><tr><td>Paper 3</td></tr><tr><td>Paper 4</td></tr><tr><td>Paper 5</td></tr></table>');
+    $this->assertFalse(HtmlToLayoutBuilder::isLayoutTable($doc->getElementsByTagName('table')->item(0)));
+    // On its own (caas: a title row over a bio row) it stays layout.
+    $doc->loadHTML('<table><tr><td>Title: A talk</td></tr><tr><td>The speaker is ...</td></tr></table>');
+    $this->assertTrue(HtmlToLayoutBuilder::isLayoutTable($doc->getElementsByTagName('table')->item(0)));
+    $doc->loadHTML('<table><tr><td>Left</td><td>Right</td></tr></table>');
+    $this->assertTrue(HtmlToLayoutBuilder::isLayoutTable($doc->getElementsByTagName('table')->item(0)));
+    $doc->loadHTML('<table><tr><td colspan="2">Top</td></tr><tr><td>A</td><td>B</td></tr></table>');
+    $this->assertTrue(HtmlToLayoutBuilder::isLayoutTable($doc->getElementsByTagName('table')->item(0)));
+  }
+
+  /**
    * Finding 5: a D7 button is a Button Link; a real form isn't.
    *
    * @covers \Drupal\ys_migrate_spike\Plugin\migrate\process\spike\HtmlToLayoutBuilder::buttonPiece

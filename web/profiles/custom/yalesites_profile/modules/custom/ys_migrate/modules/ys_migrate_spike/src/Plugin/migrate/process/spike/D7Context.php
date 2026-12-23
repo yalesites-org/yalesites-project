@@ -52,6 +52,37 @@ final class D7Context {
   }
 
   /**
+   * Whether D7's front page node redirects to node $nid.
+   *
+   * Cycle 1 (changlab): the live front is then $nid at its own path, so
+   * "<front>" visibility rules don't match it.
+   */
+  public static function frontRedirectsTo(int $nid): bool {
+    if (!preg_match('#^node/(\d+)$#', self::frontSystemPath(), $fm) || (int) $fm[1] === $nid) {
+      return FALSE;
+    }
+    $db = self::db();
+    if (!$db->schema()->tableExists('redirect')) {
+      return FALSE;
+    }
+    $alias = static fn(string $src): string => (string) $db->query('SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC', [':s' => $src])->fetchField();
+    $from = array_filter([$fm[0], $alias($fm[0])]);
+    $to = array_filter(["node/$nid", $alias("node/$nid")]);
+    return (bool) $db->query('SELECT 1 FROM {redirect} WHERE status = 1 AND source IN (:f[]) AND TRIM(LEADING \'/\' FROM redirect) IN (:t[])', [':f[]' => $from, ':t[]' => $to])->fetchField();
+  }
+
+  /**
+   * D7's site_frontpage as a system path (an alias resolved to node/N).
+   */
+  public static function frontSystemPath(): string {
+    $front = trim((string) self::variable('site_frontpage'), '/');
+    if ($front !== '' && !preg_match('#^node/\d+$#', $front)) {
+      $front = (string) (self::db()->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $front])->fetchField() ?: $front);
+    }
+    return $front;
+  }
+
+  /**
    * Blocks the public sees on node $nid, in the given regions, in order.
    *
    * Follows D7 block visibility: listed pages (0 = all except, 1 = only),
@@ -69,6 +100,12 @@ final class D7Context {
     if ($paths === NULL) {
       $alias = (string) $db->query("SELECT alias FROM {url_alias} WHERE source = :s ORDER BY pid DESC", [':s' => "node/$nid"])->fetchField();
       $paths = array_filter(["node/$nid", $alias]);
+      // Cycle 1 (changlab, 2026-12-22): D7's front page is another node that
+      // redirects to this one, so the live page sits at its own path and
+      // "<front>" never matches it (the contact box D7 hid on <front> shows).
+      if ($is_front && $nid && self::frontRedirectsTo($nid)) {
+        $is_front = FALSE;
+      }
     }
     $out = [];
     $rows = $db->query('SELECT module, delta, title, region, weight, visibility, pages FROM {block} WHERE theme = :t AND status = 1 AND region IN (:r[]) ORDER BY region, weight',
@@ -189,8 +226,12 @@ final class D7Context {
     $panes = $db->query('SELECT panel, type, subtype, configuration FROM {panels_pane} WHERE did = :d AND shown = 1 ORDER BY position', [':d' => $did])->fetchAll();
     $rows = [];
     foreach ($panes as $p) {
-      $rows[] = ['panel' => (string) $p->panel, 'type' => (string) $p->type, 'subtype' => (string) $p->subtype,
-        'conf' => @unserialize((string) $p->configuration, ['allowed_classes' => FALSE]) ?: []];
+      $rows[] = [
+        'panel' => (string) $p->panel,
+        'type' => (string) $p->type,
+        'subtype' => (string) $p->subtype,
+        'conf' => @unserialize((string) $p->configuration, ['allowed_classes' => FALSE]) ?: [],
+      ];
     }
     $html = '';
     $skipped = [];
@@ -474,9 +515,11 @@ final class D7Context {
   /**
    * Whether D7 places this node field as an enabled field block.
    */
-  public static function fieldIsFieldblock(string $bundle, string $field): bool {
+  public static function fieldIsFieldblock(string $bundle, string $field, array $regions = []): bool {
     $theme = (string) (@unserialize((string) self::db()->query("SELECT value FROM {variable} WHERE name = 'theme_default'")->fetchField(), ['allowed_classes' => FALSE]) ?: '');
-    $deltas = array_flip(self::db()->query("SELECT delta FROM {block} WHERE module = 'fieldblock' AND status = 1 AND theme = :t", [':t' => $theme])->fetchCol());
+    $deltas = array_flip($regions
+      ? self::db()->query("SELECT delta FROM {block} WHERE module = 'fieldblock' AND status = 1 AND theme = :t AND region IN (:r[])", [':t' => $theme, ':r[]' => $regions])->fetchCol()
+      : self::db()->query("SELECT delta FROM {block} WHERE module = 'fieldblock' AND status = 1 AND theme = :t", [':t' => $theme])->fetchCol());
     foreach (self::db()->query("SELECT name, value FROM {variable} WHERE name LIKE :n", [':n' => 'fieldblock-node-' . $bundle . '-%'])->fetchAll() as $v) {
       if (array_key_exists($field, (array) (@unserialize((string) $v->value, ['allowed_classes' => FALSE]) ?: [])) && isset($deltas[md5($v->name . '-' . $field)])) {
         return TRUE;
@@ -606,7 +649,16 @@ final class D7Context {
     $items = [];
     if ($type === 'entityreference' || $type === 'node_reference') {
       $col = $type === 'entityreference' ? "{$field}_target_id" : "{$field}_nid";
-      foreach ($db->query("SELECT $col FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol() as $ref) {
+      $refs = $db->query("SELECT $col FROM {{$table}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta", [':n' => $nid])->fetchCol();
+      // Nursing-notes board (Michael, 2026-12-21, page-field-boxes-as-shown):
+      // a reference D7 draws as the item itself (Nursing's contact box) comes
+      // over in full, in that view mode, with no link D7 didn't show.
+      $data = @unserialize((string) $db->query("SELECT data FROM {field_config_instance} WHERE entity_type = 'node' AND bundle = :b AND field_name = :f AND deleted = 0", [':b' => $f[1], ':f' => $field])->fetchField(), ['allowed_classes' => FALSE]) ?: [];
+      $shown = $data['display'][$f[2]] ?? $data['display']['default'] ?? [];
+      if ($type === 'entityreference' && ($shown['type'] ?? '') === 'entityreference_entity_view') {
+        return $heading . self::pickedHtml(array_map('intval', $refs), (string) ($shown['settings']['view_mode'] ?? 'default'), FALSE);
+      }
+      foreach ($refs as $ref) {
         $items[] = self::nodeCardHtml((int) $ref);
       }
     }
@@ -638,6 +690,227 @@ final class D7Context {
     }
     $body = implode('', array_map(static fn($h) => "<div>$h</div>", $items));
     return $heading . ($cards ? '<div data-spike-cards="long">' . $body . '</div>' : $body);
+  }
+
+  /**
+   * How a field shows in a view mode: [formatter, settings], or NULL if hidden.
+   *
+   * Nursing-notes board (Michael, 2026-12-21): a view mode with its own
+   * settings on the bundle (any field has an entry for it) shows only the
+   * fields set for it; any other view mode falls back to the default display,
+   * as D7 does.
+   */
+  public static function fieldDisplay(array $data, string $view_mode, bool $customized): ?array {
+    $d = $customized ? ($data['display'][$view_mode] ?? NULL) : ($data['display']['default'] ?? NULL);
+    if (!is_array($d) || ($d['type'] ?? 'hidden') === 'hidden') {
+      return NULL;
+    }
+    return [(string) $d['type'], (array) ($d['settings'] ?? []), (int) ($d['weight'] ?? 0)];
+  }
+
+  /**
+   * A referenced D7 node the way D7 draws it in a view mode.
+   *
+   * Nursing-notes board (Michael, 2026-12-21, hand-picked-cards-placed and
+   * page-field-boxes-as-shown): a picked item keeps D7's own words, photo
+   * and link, from the fields that view mode shows, in their order.
+   *
+   * @return array|null
+   *   ['title', 'html' (its shown text and boxes), 'img' => ['src', 'alt'] or
+   *   NULL, 'href' (its link field, else the node)], or NULL when unpublished.
+   */
+  public static function viewModeItem(int $nid, string $view_mode): ?array {
+    $db = self::db();
+    $node = $db->query('SELECT nid, title, type, status FROM {node} WHERE nid = :n', [':n' => $nid])->fetchObject();
+    if (!$node || !(int) $node->status) {
+      return NULL;
+    }
+    $instances = $db->query("SELECT i.field_name, i.data, c.type FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name
+      WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0", [':b' => $node->type])->fetchAll();
+    $datas = [];
+    $customized = FALSE;
+    foreach ($instances as $i) {
+      $datas[$i->field_name] = @unserialize((string) $i->data, ['allowed_classes' => FALSE]) ?: [];
+      $customized = $customized || ($view_mode !== 'default' && isset($datas[$i->field_name]['display'][$view_mode]));
+    }
+    $shown = [];
+    $href = '';
+    foreach ($instances as $i) {
+      $f = (string) $i->field_name;
+      if (!preg_match('/^[a-z0-9_]+$/', $f) || !$db->schema()->tableExists("field_data_$f")) {
+        continue;
+      }
+      // The item's link: its own link or page-reference field, shown or not
+      // (D7's templates link the card there; Nursing's redirect and card types).
+      if ($href === '' && preg_match('/link|url|redirect/', $f)) {
+        if ($i->type === 'link_field') {
+          $href = trim((string) $db->query("SELECT {$f}_url FROM {field_data_$f} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $nid])->fetchField());
+          $href = $href !== '' ? LinkUri::uri($href) : '';
+        }
+        elseif ($i->type === 'entityreference') {
+          $ref = (int) $db->query("SELECT {$f}_target_id FROM {field_data_$f} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $nid])->fetchField();
+          $href = $ref ? "/node/$ref" : '';
+        }
+        if ($href !== '') {
+          continue;
+        }
+      }
+      if ($display = self::fieldDisplay($datas[$f], $view_mode, $customized)) {
+        $shown[] = [$display[2], $f, (string) $i->type, $display[0]];
+      }
+    }
+    sort($shown);
+    $img = NULL;
+    $html = '';
+    $where = "WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta";
+    foreach ($shown as [, $f, $type, $formatter]) {
+      if ($type === 'image') {
+        $row = $img ? NULL : $db->query("SELECT {$f}_fid fid, {$f}_alt alt FROM {field_data_$f} $where", [':n' => $nid])->fetchObject();
+        if ($row && ($uri = self::fileUri((int) $row->fid)) !== '') {
+          $img = ['src' => preg_replace('#^public://#', '/sites/default/files/', $uri), 'alt' => (string) $row->alt];
+        }
+      }
+      elseif (in_array($type, ['text', 'text_long', 'text_with_summary'], TRUE)) {
+        foreach ($db->query("SELECT {$f}_value FROM {field_data_$f} $where", [':n' => $nid])->fetchCol() as $v) {
+          $v = trim((string) $v);
+          if ($v === '') {
+            continue;
+          }
+          $html .= $formatter === 'text_plain' || !preg_match('/^\s*</', $v) ? '<p>' . htmlspecialchars(html_entity_decode(strip_tags($v), ENT_QUOTES | ENT_HTML5), ENT_NOQUOTES) . '</p>' : $v;
+        }
+      }
+      elseif ($type === 'field_collection') {
+        foreach ($db->query("SELECT {$f}_value FROM {field_data_$f} $where", [':n' => $nid])->fetchCol() as $item) {
+          $html .= self::collectionItemHtml($f, (int) $item);
+        }
+      }
+    }
+    return [
+      'title' => HtmlToLayoutBuilder::trimSpace(html_entity_decode((string) $node->title, ENT_QUOTES | ENT_HTML5)),
+      'html' => $html,
+      'img' => $img,
+      'href' => $href !== '' ? $href : "/node/$nid",
+    ];
+  }
+
+  /**
+   * Hand-picked D7 items as HTML the converter places as D7 showed them.
+   *
+   * Nursing-notes board (Michael, 2026-12-21, hand-picked-cards-placed;
+   * replaces landing-featured-pages-view, 2026-11-13): each pick keeps its
+   * own words, photo and link, in D7's order. Picks with photos (most of
+   * them) are Custom Cards. Without photos each is its heading, its text and,
+   * when D7 showed one, a button to it (a Content Spotlight needs a photo).
+   *
+   * @param int[] $refs
+   *   Referenced node ids, in D7's order.
+   */
+  public static function pickedHtml(array $refs, string $view_mode, bool $buttons): string {
+    return self::pickedItemsHtml(array_values(array_filter(array_map(static fn($r) => self::viewModeItem((int) $r, $view_mode), $refs))), $buttons);
+  }
+
+  /**
+   * Picked items (viewModeItem() shape) as cards or a stack; see pickedHtml().
+   */
+  public static function pickedItemsHtml(array $items, bool $buttons): string {
+    if (!$items) {
+      return '';
+    }
+    $esc = static fn(string $s): string => htmlspecialchars($s, ENT_NOQUOTES);
+    $with_img = count(array_filter($items, static fn($i) => $i['img'] !== NULL));
+    if (count($items) >= 2 && $with_img * 2 >= count($items)) {
+      $cards = '';
+      foreach ($items as $i) {
+        $text = HtmlToLayoutBuilder::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($i['html']), ENT_QUOTES | ENT_HTML5)));
+        $cards .= '<div>' . ($i['img'] ? '<p><img src="' . htmlspecialchars($i['img']['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($i['img']['alt'], ENT_QUOTES) . '"></p>' : '')
+          . '<h3>' . $esc($i['title']) . '</h3>' . ($text !== '' ? '<p>' . $esc($text) . '</p>' : '')
+          . '<p><a href="' . htmlspecialchars($i['href'], ENT_QUOTES) . '">' . $esc($i['title']) . '</a></p></div>';
+      }
+      return '<div data-spike-cards="long">' . $cards . '</div>';
+    }
+    $out = [];
+    foreach ($items as $i) {
+      // A box (no button: Nursing's contact box) takes a small heading, as
+      // D7 drew it; a stack of picks on the page takes section headings.
+      $h = $buttons ? 'h2' : 'h3';
+      $out[] = "<$h>" . $esc($i['title']) . "</$h>"
+        . ($i['img'] ? '<p><img src="' . htmlspecialchars($i['img']['src'], ENT_QUOTES) . '" alt="' . htmlspecialchars($i['img']['alt'], ENT_QUOTES) . '"></p>' : '')
+        . $i['html']
+        . ($buttons ? '<p><a class="btn" href="' . htmlspecialchars($i['href'], ENT_QUOTES) . '">' . $esc($i['title']) . '</a></p>' : '');
+    }
+    return implode($buttons ? '<hr>' : '', $out);
+  }
+
+  /**
+   * Image fields D7 shows as a block above a page's text: [['src', 'alt', 'shape']].
+   *
+   * Nursing-notes board (Michael, 2026-12-21, page-field-boxes-as-shown):
+   * Nursing shows each page's Banner Images field as a field block at the
+   * top of the content (56 pages). A banner-shaped one is the page banner, a
+   * smaller one an image at the top, like a D7 header image block.
+   */
+  public static function pageFieldImages(int $nid, string $type, bool $is_front): array {
+    $db = self::db();
+    $theme = (string) self::variable('theme_default');
+    $main = $db->query("SELECT weight FROM {block} WHERE theme = :t AND module = 'system' AND delta = 'main' AND status = 1", [':t' => $theme])->fetchField();
+    $out = [];
+    foreach (self::blocksOn($nid, $type, array_merge(['content'], self::HEADER_REGIONS, self::ABOVE_REGIONS), $is_front) as $b) {
+      if ($b->module !== 'fieldblock' || ($b->region === 'content' && $main !== FALSE && (int) $b->weight >= (int) $main)) {
+        continue;
+      }
+      $f = self::fieldblockField((string) $b->delta);
+      if (!$f || $f[0] !== 'node' || !preg_match('/^[a-z0-9_]+$/', (string) $f[3])
+        || (string) $db->query('SELECT type FROM {field_config} WHERE field_name = :f AND deleted = 0', [':f' => $f[3]])->fetchField() !== 'image'
+        || (string) $db->query('SELECT type FROM {node} WHERE nid = :n', [':n' => $nid])->fetchField() !== $f[1]) {
+        continue;
+      }
+      $row = $db->query("SELECT {$f[3]}_fid fid, {$f[3]}_alt alt FROM {field_data_{$f[3]}} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0 ORDER BY delta LIMIT 1", [':n' => $nid])->fetchObject();
+      if (!$row || ($uri = self::fileUri((int) $row->fid)) === '') {
+        continue;
+      }
+      $src = preg_replace('#^public://#', '/sites/default/files/', $uri);
+      $out[] = ['src' => $src, 'alt' => (string) $row->alt, 'shape' => self::stagedImageShape($src) ?? 'photo', 'field' => (string) $f[3]];
+    }
+    return $out;
+  }
+
+  /**
+   * D7 nodes a node already links to: its references and body links.
+   *
+   * Landing-children (loop-bucket board 2026-12-21): a landing page that
+   * already leads to its child pages gets no second list of them.
+   *
+   * @return int[]
+   */
+  public static function linkedNids(int $nid): array {
+    $db = self::db();
+    $type = (string) $db->query('SELECT type FROM {node} WHERE nid = :n', [':n' => $nid])->fetchField();
+    $out = [];
+    foreach ($db->query("SELECT i.field_name FROM {field_config_instance} i JOIN {field_config} c ON c.field_name = i.field_name WHERE i.entity_type = 'node' AND i.bundle = :b AND i.deleted = 0 AND c.type = 'entityreference'", [':b' => $type])->fetchCol() as $f) {
+      if (preg_match('/^[a-z0-9_]+$/', $f)) {
+        array_push($out, ...array_map('intval', $db->query("SELECT {$f}_target_id FROM {field_data_$f} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => $nid])->fetchCol()));
+      }
+    }
+    $body = $db->schema()->tableExists('field_data_body') ? (string) $db->query("SELECT body_value FROM {field_data_body} WHERE entity_type = 'node' AND entity_id = :n AND deleted = 0", [':n' => $nid])->fetchField() : '';
+    preg_match_all('/href="([^"]+)"/i', $body, $m);
+    $hrefs = $m[1];
+    // A picked stand-in item (Nursing's redirect type) leads to its target.
+    foreach ($out as $ref) {
+      $item = self::viewModeItem($ref, 'default');
+      if ($item && !str_starts_with($item['href'], '/node/')) {
+        $hrefs[] = $item['href'];
+      }
+    }
+    foreach ($hrefs as $href) {
+      $path = trim((string) parse_url(html_entity_decode($href), PHP_URL_PATH), '/');
+      if (preg_match('#^node/(\d+)$#', $path, $n)) {
+        $out[] = (int) $n[1];
+      }
+      elseif ($path !== '' && ($src = (string) $db->query('SELECT source FROM {url_alias} WHERE alias = :a ORDER BY pid DESC', [':a' => $path])->fetchField()) && preg_match('#^node/(\d+)$#', $src, $n)) {
+        $out[] = (int) $n[1];
+      }
+    }
+    return array_values(array_unique($out));
   }
 
   /**
@@ -1125,8 +1398,11 @@ final class D7Context {
   public static function sidebarSide(string $region, ?array $sides = NULL): string {
     $sides ??= (array) \Drupal::state()->get('ys_migrate_spike.sidebar_sides', []);
     // A region named for its side (sidebar_left) is on that side when the
-    // probe didn't see it.
-    return ($sides[$region] ?? ($region === 'sidebar_left' ? 'left' : 'right')) === 'left' ? 'left' : 'right';
+    // probe didn't see it. Loop-bucket board (Michael, 2026-12-21,
+    // call-left-sidebar): so is D7's first sidebar, which Drupal themes draw
+    // on the left (mbb's undergraduate page). The probe only measures the
+    // homepage and list pages, so an interior page's left sidebar went right.
+    return ($sides[$region] ?? (in_array($region, ['sidebar_left', 'sidebar_first'], TRUE) ? 'left' : 'right')) === 'left' ? 'left' : 'right';
   }
 
   /**
@@ -1178,7 +1454,25 @@ final class D7Context {
       $block->php = TRUE;
       $block->body = static::withoutPhp((string) $block->body);
     }
+    // Loop round 7 (wggc): a block that is only a D7 login link (a "Login"
+    // button image linking to /user) came over as a homepage image link to
+    // the YaleSites login. Same ruling as footer login links: dropped.
+    if ($block && self::loginOnly((string) $block->body)) {
+      return NULL;
+    }
     return $block;
+  }
+
+  /**
+   * Whether HTML is nothing but links to the D7 login (user, user/login, cas).
+   */
+  public static function loginOnly(string $html): bool {
+    $login = '#<a\b[^>]*\bhref\s*=\s*["\'](?:https?://[^/"\']+)?/?(?:user(?:/login)?|cas)/?(?:\?[^"\']*)?["\'][^>]*>.*?</a>#is';
+    if (!preg_match($login, $html)) {
+      return FALSE;
+    }
+    $rest = preg_replace($login, '', $html);
+    return trim(html_entity_decode(strip_tags((string) $rest), ENT_QUOTES | ENT_HTML5), " \t\n\r\0\x0B\xC2\xA0") === '' && !preg_match('/<(img|iframe|video)\b/i', (string) $rest);
   }
 
   /**
@@ -1258,7 +1552,7 @@ final class D7Context {
    * only a site with this content type and these fields reaches it.
    */
   /**
-   * yale.edu inside pages: the fields a page picks its sections with.
+   * Yale.edu inside pages: the fields a page picks its sections with.
    *
    * Michael (chat, 2026-12-14, yale.edu): custom-site rule. Only on a site
    * with yale.edu's field_page_callouts (sectionSite()); five other sites
@@ -1692,7 +1986,7 @@ final class D7Context {
   }
 
   /**
-   * yale.edu's "A closer look for the curious" grid: which tiles come over.
+   * Yale.edu's "A closer look for the curious" grid: which tiles come over.
    *
    * Michael (chat, 2026-12-14, yale.edu): live D7 draws 9 explore_yale_item
    * tiles at random from about 126 (with a topic filter and a shuffle). A
@@ -1765,6 +2059,69 @@ final class D7Context {
   ];
 
   /**
+   * A D7 view display's options, with the default display's filling gaps.
+   *
+   * Views keeps a section (sorts, relationships, pager) on the display only
+   * when the display overrides it; otherwise the default display's applies.
+   */
+  public static function viewMergedOptions(string $view_delta): array {
+    $view_delta = self::viewDelta($view_delta);
+    [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
+    $db = self::db();
+    if (!$db->schema()->tableExists('views_display')) {
+      return [];
+    }
+    $rows = $db->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
+      [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    $own = isset($rows[$display]) ? (@unserialize((string) $rows[$display], ['allowed_classes' => FALSE]) ?: []) : [];
+    $default = isset($rows['default']) ? (@unserialize((string) $rows['default'], ['allowed_classes' => FALSE]) ?: []) : [];
+    return $own + $default;
+  }
+
+  /**
+   * The hand-sorted queue a D7 view orders by, or NULL.
+   *
+   * Loop round 3 (Nursing): the homepage carousel lists only the slides in
+   * its "feature_carousel" queue, in the queue's order (a nodequeue sort on a
+   * required queue relationship), six at a time. Read oldest first, the
+   * banner led with a 2016 slide that was no longer in the queue.
+   *
+   * @return array|null
+   *   ['names' => queue machine names, 'qids' => queue ids, 'order' =>
+   *   'ASC'|'DESC', 'limit' => int|null].
+   */
+  public static function queueOrder(array $options): ?array {
+    $sort = NULL;
+    foreach ((array) ($options['sorts'] ?? []) as $s) {
+      if (($s['table'] ?? '') === 'nodequeue_nodes' && ($s['field'] ?? '') === 'position') {
+        $sort = $s;
+        break;
+      }
+    }
+    if (!$sort) {
+      return NULL;
+    }
+    $names = $qids = [];
+    foreach ((array) ($options['relationships'] ?? []) as $rel) {
+      if (($rel['field'] ?? '') === 'nodequeue_rel') {
+        $names = array_merge($names, array_values(array_filter(array_map('strval', (array) ($rel['names'] ?? [])))));
+        $qids = array_merge($qids, array_values(array_filter(array_map('intval', (array) ($rel['qids'] ?? [])))));
+      }
+    }
+    if (!$names && !$qids) {
+      return NULL;
+    }
+    $pager = (array) ($options['pager'] ?? []);
+    $per = (int) ($pager['options']['items_per_page'] ?? 0);
+    return [
+      'names' => $names,
+      'qids' => $qids,
+      'order' => strtoupper((string) ($sort['order'] ?? 'ASC')) === 'DESC' ? 'DESC' : 'ASC',
+      'limit' => in_array($pager['type'] ?? '', ['some', 'full', 'mini'], TRUE) && $per > 0 ? $per : NULL,
+    ];
+  }
+
+  /**
    * Puts the slide whose file is $file (a basename) first; order otherwise kept.
    */
   public static function slideFirst(array $slides, ?string $file): array {
@@ -1823,6 +2180,21 @@ final class D7Context {
   }
 
   /**
+   * A node's place (1, 2, ...) among the D7 main menu's top-level pages.
+   *
+   * Loop board call-inner-page-banners (Michael, 2026-12-22, top-level
+   * section pages): NULL when the node isn't a visible top-level main menu
+   * link.
+   */
+  public static function topMenuIndex(int $nid): ?int {
+    $db = self::db();
+    $menu = (string) (self::variable('menu_main_links_source') ?: 'main-menu');
+    $paths = $db->query("SELECT link_path FROM {menu_links} WHERE menu_name = :m AND plid = 0 AND hidden = 0 AND link_path LIKE 'node/%' ORDER BY weight, link_title, mlid", [':m' => $menu])->fetchCol();
+    $at = array_search("node/$nid", $paths, TRUE);
+    return $at === FALSE ? NULL : $at + 1;
+  }
+
+  /**
    * The published slides of the first slideshow the D7 front page shows.
    *
    * In the D7 view's order (rotating_header_image: newest first, the others
@@ -1875,6 +2247,11 @@ final class D7Context {
       if ($b->module !== 'views' || !($show = self::slideshowFor((string) $b->delta)) || !($image = $first($show['image']))) {
         continue;
       }
+      // Loop round 5 (wgss): a slideshow placed on the homepage that live D7
+      // doesn't draw there (its view shows nothing) is no banner.
+      if ($nid && !HtmlToLayoutBuilder::liveShowsBlock(self::liveBlockIds($nid), self::blockCssId('views', (string) $b->delta))) {
+        continue;
+      }
       $join = $cols = '';
       foreach (['caption' => '_value', 'link' => '_url'] as $key => $suffix) {
         if ($f = $first($show[$key])) {
@@ -1888,11 +2265,25 @@ final class D7Context {
         }
       }
       $cols .= ", '" . $show['type'] . "' AS kind";
-      $slides = $db->query("SELECT n.title, f.{$image}_fid AS fid, fm.uri$cols FROM {node} n
-        JOIN {field_data_$image} f ON f.entity_id = n.nid AND f.entity_type = 'node' AND f.delta = 0
-        LEFT JOIN {file_managed} fm ON fm.fid = f.{$image}_fid
-        $join WHERE n.type = :type AND n.status = 1 ORDER BY n.created {$show['order']}, n.nid {$show['order']}",
-        [':type' => $show['type']])->fetchAll(\PDO::FETCH_ASSOC);
+      // Loop round 3 (Nursing): a carousel sorted by a hand-sorted queue
+      // shows only the queue's slides, in its order (queueOrder()).
+      $queue = $db->schema()->tableExists('nodequeue_nodes') ? self::queueOrder(self::viewMergedOptions((string) $b->delta)) : NULL;
+      if ($queue) {
+        $qids = array_merge($queue['qids'], $queue['names'] ? array_map('intval', $db->query('SELECT qid FROM {nodequeue_queue} WHERE name IN (:n[])', [':n[]' => $queue['names']])->fetchCol()) : []);
+        $slides = $qids ? $db->query("SELECT n.title, f.{$image}_fid AS fid, fm.uri$cols FROM {node} n
+          JOIN {nodequeue_nodes} nq ON nq.nid = n.nid AND nq.qid IN (:q[])
+          JOIN {field_data_$image} f ON f.entity_id = n.nid AND f.entity_type = 'node' AND f.delta = 0
+          LEFT JOIN {file_managed} fm ON fm.fid = f.{$image}_fid
+          $join WHERE n.type = :type AND n.status = 1 ORDER BY nq.position {$queue['order']}, n.nid ASC" . ($queue['limit'] ? ' LIMIT ' . (int) $queue['limit'] : ''),
+          [':type' => $show['type'], ':q[]' => $qids])->fetchAll(\PDO::FETCH_ASSOC) : [];
+      }
+      else {
+        $slides = $db->query("SELECT n.title, f.{$image}_fid AS fid, fm.uri$cols FROM {node} n
+          JOIN {field_data_$image} f ON f.entity_id = n.nid AND f.entity_type = 'node' AND f.delta = 0
+          LEFT JOIN {file_managed} fm ON fm.fid = f.{$image}_fid
+          $join WHERE n.type = :type AND n.status = 1 ORDER BY n.created {$show['order']}, n.nid {$show['order']}",
+          [':type' => $show['type']])->fetchAll(\PDO::FETCH_ASSOC);
+      }
       if ($slides) {
         // Round 1: the slide live D7 shows first leads (cbic's newest slide
         // was a text logo; the page opened on an instrument photo).
@@ -1986,6 +2377,48 @@ final class D7Context {
   }
 
   /**
+   * Whether a Display Suite layout shows the title right before a field.
+   *
+   * Loop board (Michael, 2026-12-21, call-home-cards-heading): Nursing's
+   * homepage layout draws the node title ("Academic Programs") as the
+   * heading of the program cards that follow it.
+   *
+   * @param array $settings
+   *   The ds_layout_settings row's settings.
+   */
+  public static function dsTitleBefore(array $settings, string $field): bool {
+    foreach ((array) ($settings['regions'] ?? []) as $fields) {
+      $fields = array_values((array) $fields);
+      $at = array_search($field, $fields, TRUE);
+      if ($at !== FALSE && $at > 0 && $fields[$at - 1] === 'title') {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * DsTitleBefore() for a D7 node type's full (or default) layout.
+   */
+  public static function dsTitleBeforeField(string $type, string $field): bool {
+    try {
+      $db = self::db();
+      if (!$db->schema()->tableExists('ds_layout_settings')) {
+        return FALSE;
+      }
+      foreach (['full', 'default'] as $mode) {
+        $raw = $db->query('SELECT settings FROM {ds_layout_settings} WHERE id = :id', [':id' => "node|$type|$mode"])->fetchField();
+        if ($raw !== FALSE) {
+          return self::dsTitleBefore((array) @unserialize((string) $raw, ['allowed_classes' => FALSE]), $field);
+        }
+      }
+    }
+    catch (\Exception) {
+    }
+    return FALSE;
+  }
+
+  /**
    * Whether a D7 menu link path (or a URL on no host) is the front page.
    */
   public static function isFrontPath(string $path, ?array $front = NULL): bool {
@@ -2024,7 +2457,12 @@ final class D7Context {
       // Demo board (Michael, Dec 8, Chubb "Fall 2026 Chubb Fellow"): a view
       // of a type that became posts (fellows) is a post list, whatever the
       // view is called.
-      return self::typesArePosts($types, $map) ? 'post_list' : NULL;
+      if (self::typesArePosts($types, $map)) {
+        return 'post_list';
+      }
+      // Loop round 6 (psychology /events): a view of an event-like type that
+      // became events (talks) is an event list, whatever the view is called.
+      return self::typesAreEvents($types, $map) ? 'event_list' : NULL;
     }
     try {
       $types = self::viewDisplayTypes($view_delta);
@@ -2200,8 +2638,63 @@ final class D7Context {
     $default = isset($rows['default']) ? (@unserialize((string) $rows['default'], ['allowed_classes' => FALSE]) ?: []) : [];
     $own = $display !== 'default' && isset($rows[$display]) ? (@unserialize((string) $rows[$display], ['allowed_classes' => FALSE]) ?: []) : [];
     $layouts = (array) \Drupal::state()->get('ys_migrate_spike.views_layout', []);
-    $live = (array) ($layouts[$view_delta] ?? []);
+    $live = (array) ($layouts[$view_delta] ?? self::pageLayoutFallback($layouts, $view, $display));
     return self::shapeFromOptions($own + $default, $live);
+  }
+
+  /**
+   * The live layout of a view's page displays, when they all agree.
+   *
+   * Loop board call-small-headshots (genderandsexuality): the Yale people
+   * view is defined in code, so its list page is read as "people-page", while
+   * the live page measured "people-page_1" and "people-page_5". When every
+   * measured page display of the view looks the same, that look counts.
+   * MB&B's /people (display page_5) was never measured while page_1, 2, 7
+   * and 8 all measured a 4-per-row grid, so any unmeasured page display of
+   * the view takes the shared look too.
+   */
+  public static function pageLayoutFallback(array $layouts, string $view, string $display): array {
+    if (!preg_match('/^page(_\d+)?$/', $display)) {
+      return [];
+    }
+    $found = [];
+    foreach ($layouts as $key => $live) {
+      if (preg_match('/^' . preg_quote($view, '/') . '-page(_\d+)?$/', (string) $key)) {
+        $found[] = array_intersect_key((array) $live, ['layout' => 1, 'image' => 1, 'headshot' => 1, 'summary' => 1]);
+      }
+    }
+    return $found && count(array_unique(array_map('serialize', $found))) === 1 ? $found[0] : [];
+  }
+
+  /**
+   * The View display a D7 list showed on its live page, or NULL if unmeasured.
+   *
+   * List rule order (Michael, 2026-12-21). Level 1: a list of one content
+   * type is a View. Level 2: its shape (grid or list, images or none) is what
+   * a visitor saw on D7, measured on the live page (poc/d7probe.cjs), never
+   * read from the D7 Views style. Level 3 details (lead people as a list,
+   * contact cards, sparse teaser images) only choose among displays of that
+   * shape. Side by side rows are the Card Grid; stacked rows with images
+   * the List; stacked rows without, Condensed.
+   */
+  public static function liveListMode(string $view_delta, bool $people = FALSE): ?string {
+    $layouts = (array) \Drupal::state()->get('ys_migrate_spike.views_layout', []);
+    return self::modeForLayout((array) ($layouts[self::viewDelta($view_delta)] ?? []), $people);
+  }
+
+  /**
+   * LiveListMode() for one measurement.
+   *
+   * Loop board call-small-headshots (Michael, 2026-12-22, count): in a list
+   * of people, a small headshot (genderandsexuality's are about 45px) counts
+   * as a photo. Other lists keep the 80px floor, so small icons don't count.
+   */
+  public static function modeForLayout(array $live, bool $people = FALSE): ?string {
+    return match ($live['layout'] ?? '') {
+      'grid' => 'card',
+      'stack' => !empty($live['image']) || ($people && !empty($live['headshot'])) ? 'list_item' : 'condensed',
+      default => NULL,
+    };
   }
 
   /**
@@ -2224,7 +2717,22 @@ final class D7Context {
     if (isset($live['image'])) {
       $image = (bool) $live['image'];
     }
-    $pager = (string) ($o['pager']['type'] ?? 'some');
+    // Loop board call-list-text-rows (Michael, 2026-12-22): rows that show a
+    // summary. The live page decides when measured; otherwise a body,
+    // summary or teaser field the view shows.
+    $summary = FALSE;
+    foreach ((array) ($o['fields'] ?? []) as $name => $f) {
+      if (empty($f['exclude']) && (preg_match('/^(body|field_[a-z0-9_]*(summary|teaser|abstract|blurb|description)[a-z0-9_]*)$/', (string) $name) || preg_match('/text_(summary_or_trimmed|trimmed)/', (string) ($f['type'] ?? '')))) {
+        $summary = TRUE;
+      }
+    }
+    if (isset($live['summary'])) {
+      $summary = (bool) $live['summary'];
+    }
+    // Loop cycle 17 (koleskelab): a view defined in code (a Yale feature
+    // module) has no views_display row, so its pager is unknown, not "some
+    // with no limit". applyD7Shape() then keeps the count read from the page.
+    $pager = $o === [] ? 'unknown' : (string) ($o['pager']['type'] ?? 'some');
     $per = (int) ($o['pager']['options']['items_per_page'] ?? 0);
     $exposed = [];
     foreach ((array) ($o['filters'] ?? []) as $f) {
@@ -2248,12 +2756,33 @@ final class D7Context {
     return [
       'style' => (string) ($o['style_plugin'] ?? 'default'),
       'image' => $image,
+      // Loop board call-small-headshots: a small headshot, for people lists.
+      'headshot' => !empty($live['headshot']),
+      'summary' => $summary,
       'layout' => (string) ($live['layout'] ?? ''),
+      // List-cards-per-row (Michael, loop-bucket board 2026-12-21): how many
+      // cards D7 showed side by side, measured on the live page (0 unknown).
+      'per_row' => (int) ($live['perRow'] ?? 0),
       'pager' => $pager,
       'per_page' => $per,
       'exposed' => $exposed,
       'sort' => $sort,
     ];
+  }
+
+  /**
+   * Whether every D7 type a list shows became events.
+   */
+  public static function typesAreEvents(array $types, array $map): bool {
+    if (!$types) {
+      return FALSE;
+    }
+    foreach ($types as $t) {
+      if (($map[(string) $t] ?? ($t === 'event' ? 'event' : NULL)) !== 'event') {
+        return FALSE;
+      }
+    }
+    return TRUE;
   }
 
   /**
@@ -2491,6 +3020,50 @@ final class D7Context {
   }
 
   /**
+   * Resource categories a publications list leaves out.
+   *
+   * Loop round 11 (walpole /fellows-bookshelf): D7's list showed only its
+   * own type (10 fellows' books), but the Resource View listed every
+   * Resource, so 24 Resources the converter made from list pages (puzzles,
+   * essays) came along. Those carry a category named after their page; the
+   * View leaves out each category that only Resources the D7 list didn't
+   * show carry.
+   *
+   * @param array $terms_by_node
+   *   Every Resource node id => its category term ids.
+   * @param array $listed
+   *   The Resource node ids made from the D7 list's own types.
+   *
+   * @return array
+   *   ['exclude' => sorted term ids, 'leaked' => node ids the D7 list didn't
+   *   show that no excluded category catches].
+   */
+  public static function otherResourceTerms(array $terms_by_node, array $listed): array {
+    $listed = array_flip(array_map('intval', $listed));
+    $keep = [];
+    $other = [];
+    foreach ($terms_by_node as $nid => $tids) {
+      foreach ((array) $tids as $t) {
+        if (isset($listed[(int) $nid])) {
+          $keep[(int) $t] = TRUE;
+        }
+        else {
+          $other[(int) $t] = TRUE;
+        }
+      }
+    }
+    $exclude = array_keys(array_diff_key($other, $keep));
+    sort($exclude);
+    $leaked = [];
+    foreach ($terms_by_node as $nid => $tids) {
+      if (!isset($listed[(int) $nid]) && !array_intersect(array_map('intval', (array) $tids), $exclude)) {
+        $leaked[] = (int) $nid;
+      }
+    }
+    return ['exclude' => $exclude, 'leaked' => $leaked];
+  }
+
+  /**
    * The Resource View field options for what a D7 publications list showed.
    *
    * Parity scan (2026-11-03, WGSS /publications): D7 showed each book's
@@ -2504,8 +3077,17 @@ final class D7Context {
    */
   public static function resourceListShows(array $view_options): array {
     $shown = [];
+    // Loop round 11 (walpole): an excluded field D7 drew through another
+    // field's rewrite ("[field_first_name] [field_last_name] (... Fellow)")
+    // was shown too.
+    $rewrites = '';
+    foreach ((array) ($view_options['fields'] ?? []) as $f) {
+      if (empty($f['exclude']) && !empty($f['alter']['alter_text'])) {
+        $rewrites .= ' ' . (string) ($f['alter']['text'] ?? '');
+      }
+    }
     foreach ((array) ($view_options['fields'] ?? []) as $id => $f) {
-      if (!empty($f['exclude'])) {
+      if (!empty($f['exclude']) && !str_contains($rewrites, '[' . $id . ']')) {
         continue;
       }
       $name = (string) ($f['field'] ?? $id);
@@ -2513,7 +3095,10 @@ final class D7Context {
       if ($type === 'image' || preg_match('/image|cover|thumbnail/', $name)) {
         $shown['show_thumbnail'] = 'show_thumbnail';
       }
-      elseif (preg_match('/author|professor|editor/', $name)) {
+      elseif (preg_match('/author|professor|editor|(first|last)_?name/', $name)) {
+        // Loop round 11 (walpole Fellows' Bookshelf): D7 drew each fellow's
+        // first and last name fields; those people are the Resource's
+        // authors (TypeMap::resourcePicks() author_names).
         $shown['show_authors'] = 'show_authors';
       }
       elseif (preg_match('/year|publication_date/', $name)) {
@@ -2532,6 +3117,98 @@ final class D7Context {
   public const PUBLICATION_YEAR_FIELDS = ['field_year_of_publication', 'field_year', 'field_publication_year', 'field_publication_date'];
 
   /**
+   * Whether a D7 type's records only ever show inside other pages.
+   *
+   * Loop board (Michael, 2026-12-21, call-contact-info-pages): Nursing's
+   * contact boxes are their own D7 records, but visitors only see them as
+   * boxes on the pages that reference them. Such records get no pages of
+   * their own. TRUE when at least 80 percent of its published records are is referenced by another
+   * node's reference field and no menu link opens one.
+   */
+  public static function onlyShownInside(string $type): bool {
+    $db = self::db();
+    $nids = array_map('intval', $db->query('SELECT nid FROM {node} WHERE type = :t AND status = 1', [':t' => $type])->fetchCol());
+    if (!$nids) {
+      return FALSE;
+    }
+    $paths = array_map(static fn(int $n): string => "node/$n", $nids);
+    if ($db->query("SELECT COUNT(*) FROM {menu_links} WHERE hidden = 0 AND link_path IN (:p[])", [':p[]' => $paths])->fetchField() > 0) {
+      return FALSE;
+    }
+    $referenced = [];
+    $fields = $db->query("SELECT field_name, type FROM {field_config} WHERE deleted = 0 AND type IN ('entityreference', 'node_reference')")->fetchAllKeyed();
+    foreach ($fields as $field => $ftype) {
+      $table = "field_data_$field";
+      $col = $field . ($ftype === 'node_reference' ? '_nid' : '_target_id');
+      if (!$db->schema()->tableExists($table) || !$db->schema()->fieldExists($table, $col)) {
+        continue;
+      }
+      foreach ($db->query("SELECT DISTINCT f.$col FROM {" . $table . "} f JOIN {node} n ON n.nid = f.entity_id AND n.status = 1 WHERE f.entity_type = 'node' AND f.bundle <> :t AND f.$col IN (:n[])", [':t' => $type, ':n[]' => $nids])->fetchCol() as $hit) {
+        $referenced[(int) $hit] = TRUE;
+      }
+    }
+    return count($referenced) >= 0.8 * count($nids);
+  }
+
+  /**
+   * The D7 accounts a people view's filters list, or NULL when unsure.
+   *
+   * Loop board (Michael, 2026-12-21, call-title-filter-lists): psychology's
+   * Lecturers and Research Scientists lists filter on "job title contains",
+   * which a YaleSites list can't. The accounts D7 listed are worked out here
+   * so they can get an Affiliation of their own. Supports the users status
+   * filter and field value filters (one of, contains, equals, starts with),
+   * all required (no filter groups); anything else is NULL.
+   */
+  public static function userViewMatches(array $options): ?array {
+    if (!empty($options['filter_groups']['groups']) && count((array) $options['filter_groups']['groups']) > 1) {
+      return NULL;
+    }
+    $db = self::db();
+    $q = $db->select('users', 'u')->fields('u', ['uid'])->condition('u.uid', 0, '>');
+    $n = 0;
+    foreach ((array) ($options['filters'] ?? []) as $f) {
+      if (!is_array($f) || !empty($f['exposed'])) {
+        continue;
+      }
+      $table = (string) ($f['table'] ?? '');
+      $field = (string) ($f['field'] ?? '');
+      $op = (string) ($f['operator'] ?? '=');
+      $value = $f['value'] ?? '';
+      if ($table === 'users' && $field === 'status') {
+        $q->condition('u.status', (int) $value);
+        continue;
+      }
+      if (!preg_match('/^field_data_(field_\w+)$/', $table, $m) || !str_starts_with($field, $m[1] . '_') || !$db->schema()->tableExists($table)) {
+        return NULL;
+      }
+      $alias = 'f' . $n++;
+      $q->join($table, $alias, "$alias.entity_id = u.uid AND $alias.entity_type = 'user' AND $alias.deleted = 0");
+      if (in_array($op, ['or', 'in'], TRUE) && is_array($value) && $value) {
+        $q->condition("$alias.$field", array_values(array_map('strval', $value)), 'IN');
+      }
+      elseif ($op === 'contains' && is_string($value) && $value !== '') {
+        $q->condition("$alias.$field", '%' . $db->escapeLike($value) . '%', 'LIKE');
+      }
+      elseif ($op === 'starts' && is_string($value) && $value !== '') {
+        $q->condition("$alias.$field", $db->escapeLike($value) . '%', 'LIKE');
+      }
+      elseif ($op === '=' && is_string($value) && $value !== '') {
+        $q->condition("$alias.$field", $value);
+      }
+      else {
+        return NULL;
+      }
+    }
+    return array_values(array_unique(array_map('intval', $q->execute()->fetchCol())));
+  }
+
+  /**
+   * The Yale D7 template's code-defined homepage news block (view-display).
+   */
+  public const TEMPLATE_NEWS_BLOCK = 'news-block';
+
+  /**
    * The title a D7 views block display shows when its block title is blank.
    *
    * Gap board (Michael, 2026-10-30, homepage-list-headings): D7 shows the
@@ -2547,6 +3224,12 @@ final class D7Context {
     }
     $rows = $db->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
       [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    // Cycle 9 (tpg, bctn, odonnelllab): the Yale D7 template's news block is
+    // defined in code (no views_display rows), and live D7 shows its title
+    // "News" over the homepage list. The rebuild had no heading there.
+    if (!$rows && $view_delta === self::TEMPLATE_NEWS_BLOCK) {
+      return 'News';
+    }
     $options = [];
     foreach (['default', $display] as $id) {
       $options[$id] = isset($rows[$id]) ? (@unserialize((string) $rows[$id], ['allowed_classes' => FALSE]) ?: []) : [];
@@ -2709,6 +3392,86 @@ final class D7Context {
       }
     }
     return [];
+  }
+
+  /**
+   * A D7 list of one type narrowed to fixed terms: [types, tids], or NULL.
+   *
+   * Loop board (Michael, 2026-12-21, call-collection-lists "a View"):
+   * YRIHS's research guides list research items one subcategory at a time
+   * (a node type filter and one taxonomy filter with fixed terms). Lists
+   * with exposed filters, contextual arguments or other filters are not.
+   *
+   * @param array $display
+   *   The display's options.
+   * @param array $default
+   *   The default display's options.
+   */
+  public static function termListFilter(array $display, array $default = []): ?array {
+    $filters = isset($display['filters']) ? (array) $display['filters'] : (array) ($default['filters'] ?? []);
+    $arguments = isset($display['arguments']) ? (array) $display['arguments'] : (array) ($default['arguments'] ?? []);
+    if ($arguments) {
+      return NULL;
+    }
+    $types = [];
+    $tids = NULL;
+    foreach ($filters as $key => $f) {
+      if (!is_array($f) || !empty($f['exposed'])) {
+        return NULL;
+      }
+      $field = (string) ($f['field'] ?? $key);
+      if ($field === 'status') {
+        continue;
+      }
+      if ($field === 'type') {
+        $types = array_values(array_map('strval', array_keys((array) ($f['value'] ?? []))));
+        continue;
+      }
+      if (($field === 'tid' || str_ends_with($field, '_tid')) && $tids === NULL && in_array((string) ($f['operator'] ?? 'or'), ['or', 'in'], TRUE)) {
+        $tids = array_values(array_unique(array_map('intval', array_filter(array_values((array) ($f['value'] ?? []))))));
+        continue;
+      }
+      return NULL;
+    }
+    return count($types) === 1 && $tids ? ['types' => $types, 'tids' => $tids] : NULL;
+  }
+
+  /**
+   * TermListFilter() for a D7 view block or page, from the D7 database.
+   */
+  public static function termListFor(string $view_delta): ?array {
+    $view_delta = self::viewDelta($view_delta);
+    [$view, $display] = explode('-', $view_delta, 2) + [1 => 'default'];
+    $db = self::db();
+    if (!$db->schema()->tableExists('views_display')) {
+      return NULL;
+    }
+    $rows = $db->query("SELECT d.id, d.display_options FROM {views_display} d JOIN {views_view} v ON v.vid = d.vid WHERE v.name = :v AND d.id IN (:d[])",
+      [':v' => $view, ':d[]' => [$display, 'default']])->fetchAllKeyed();
+    $opts = static fn($id) => isset($rows[$id]) ? ((array) @unserialize((string) $rows[$id], ['allowed_classes' => FALSE])) : [];
+    return self::termListFilter($opts($display), $opts('default'));
+  }
+
+  /**
+   * A category name for D7 terms: each name, its parent's in front when
+   * another term of the vocabulary has the same name.
+   *
+   * YRIHS has "Personal Papers" under both Manuscripts & Archives and
+   * Microform Collections; one category for both would mix the two lists.
+   */
+  public static function termListLabel(array $tids): string {
+    $db = self::db();
+    $names = [];
+    foreach ($tids as $tid) {
+      $row = $db->query('SELECT t.name, t.vid, p.name AS parent FROM {taxonomy_term_data} t LEFT JOIN {taxonomy_term_hierarchy} h ON h.tid = t.tid LEFT JOIN {taxonomy_term_data} p ON p.tid = h.parent WHERE t.tid = :t', [':t' => (int) $tid])->fetchAssoc();
+      if (!$row) {
+        continue;
+      }
+      $name = trim(html_entity_decode((string) $row['name']));
+      $twins = (int) $db->query('SELECT COUNT(*) FROM {taxonomy_term_data} WHERE vid = :v AND name = :n', [':v' => $row['vid'], ':n' => $row['name']])->fetchField();
+      $names[] = $twins > 1 && trim((string) $row['parent']) !== '' ? trim(html_entity_decode((string) $row['parent'])) . ': ' . $name : $name;
+    }
+    return implode(', ', $names);
   }
 
   /**
@@ -2884,6 +3647,15 @@ final class D7Context {
       $opts = (array) ($in['options'] ?? []);
       [$mode, $fields] = self::resourceListShows($opts);
       $params = HtmlToLayoutBuilder::withYearAndCategory(HtmlToLayoutBuilder::resourceViewParams('', (int) ($in['per_page'] ?? 0), 'field_publish_date:DESC', in_array($opts['pager']['type'] ?? '', ['full', 'mini'], TRUE), $mode, $fields));
+      // Loop board fix-resource-card-details (Michael, 2026-12-22, change):
+      // D7's keyword search on the list (walpole's Fellows' Bookshelf) turns
+      // on the Resource View's search box, as on menu-linked list pages.
+      $search = HtmlToLayoutBuilder::listSearchOptions($opts)['options'];
+      if (isset($search['show_search_filter'])) {
+        $pp = json_decode($params, TRUE) ?: [];
+        $pp['exposed_filter_options'] = (array) ($pp['exposed_filter_options'] ?? []) + ['show_search_filter' => 'show_search_filter'];
+        $params = json_encode($pp);
+      }
       $bundle = 'resource_view';
     }
     $field = $bundle === 'resource_view' ? 'field_view_resource_params' : 'field_view_params';
@@ -3117,6 +3889,15 @@ final class D7Context {
       if ($relative) {
         return str_contains($op, '<') ? 'past' : 'future';
       }
+      // Loop board (Michael, 2026-12-21, call-dated-talk-lists "upcoming,
+      // soonest first"): a recent fixed start date (psychology's colloquia
+      // since the start of this academic year) was D7's way to say "this
+      // year's talks"; YaleSites lists can't start at a date, so it is an
+      // upcoming list. An old one (directedstudies, since 2017) still shows all.
+      $since = $v !== '' && !str_contains($op, '<') ? strtotime($v) : FALSE;
+      if ($since && $since >= strtotime('-18 months') && $since <= time()) {
+        return 'future';
+      }
       if ($v !== '') {
         return 'all';
       }
@@ -3326,6 +4107,31 @@ final class D7Context {
   }
 
   /**
+   * Whether the live D7 homepage draws the front node's body, or NULL.
+   *
+   * Loop round 6 (psychology): the front node held "Hello World!", but the
+   * live homepage shows only its blocks (no main content block), so the
+   * text never showed. NULL when the page can't be read.
+   */
+  public static function liveFrontShowsBody(): ?bool {
+    static $shows = FALSE;
+    if ($shows !== FALSE) {
+      return $shows;
+    }
+    $host = (string) \Drupal::state()->get('ys_migrate_spike.host', '');
+    if ($host === '') {
+      return $shows = NULL;
+    }
+    try {
+      $html = (string) \Drupal::httpClient()->get("https://$host/", ['timeout' => 30, 'headers' => ['User-Agent' => 'YaleSites D7 migration POC (read-only)']])->getBody();
+    }
+    catch (\Exception) {
+      return $shows = NULL;
+    }
+    return $shows = HtmlToLayoutBuilder::pageDrawsMain($html, (string) \Drupal::state()->get('ys_migrate_spike.front_nid', ''));
+  }
+
+  /**
    * Block ids the live D7 page actually renders (GET, cached per path).
    *
    * Board (round 3, reimaginingchurch): a "Reflections" list was placed on
@@ -3525,10 +4331,17 @@ final class D7Context {
       }
       $rest = $row->textContent;
       // The button first: its words can contain the heading's.
+      // Loop round 6 (psychology): only the first match goes; the heading's
+      // words in the text stay ("The Clinical Psychology area is").
       foreach (array_filter([$button, $heading_node]) as $n) {
-        $rest = str_replace($n->textContent, '', $rest);
+        $rest = HtmlToLayoutBuilder::withoutFirst($rest, $n->textContent);
       }
       $text = $clean(html_entity_decode($rest, ENT_QUOTES | ENT_HTML5));
+      // Loop round 6 (psychology /research): rows with long text are full
+      // teasers, not cards; the card step would drop them (4 of 5 areas lost).
+      if (mb_strlen($text) > 300) {
+        return '';
+      }
       $label = $clean($a->textContent);
       $cards[] = '<div><h3>' . $esc($heading) . '</h3>' . ($text !== '' ? '<p>' . $esc($text) . '</p>' : '')
         . '<p><a href="' . htmlspecialchars((string) $a->getAttribute('href'), ENT_QUOTES) . '">' . $esc($button ? $label : 'Learn more') . '</a></p></div>';
