@@ -6771,7 +6771,7 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
     }
     // Block playbook gap rules (overnight Dec 15, #12, proposed): FAQ
     // accordions, quote callouts and media grids. See BlockGaps.
-    return BlockGaps::apply(self::redundantImageLinks(self::mergeOfficeHours(self::mergeText($pieces))), self::$splitNotes, BlockGaps::faqPage($title, $html));
+    return BlockGaps::apply(self::headLinkGrids(self::redundantImageLinks(self::mergeOfficeHours(self::mergeText($pieces)))), self::$splitNotes, BlockGaps::faqPage($title, $html));
   }
 
   /**
@@ -8746,6 +8746,36 @@ class HtmlToLayoutBuilder extends ProcessPluginBase implements ContainerFactoryP
       return NULL;
     }
     return self::imagePiece($img) + ['caption' => $text];
+  }
+
+  /**
+   * A heading right above a one-list Link Grid becomes the list's heading.
+   *
+   * Cycle 7 (ygscf sidebar): "Other Christian Organizations at Yale" sat
+   * above a list of 6+ links and was lost when the list became a Link Grid.
+   * The Link Grid's own list heading keeps it.
+   */
+  public static function headLinkGrids(array $pieces): array {
+    $out = [];
+    foreach ($pieces as $piece) {
+      $prev = $out ? count($out) - 1 : NULL;
+      if (($piece['type'] ?? '') === 'link_grid' && empty($piece['lists']) && ($piece['heading'] ?? '') === ''
+        && $prev !== NULL && ($out[$prev]['type'] ?? '') === 'text'
+        && preg_match('#^(.*?)<h([2-6])\b[^>]*>((?:(?!</?h[2-6]\b).)*)</h\2>\s*$#s', (string) $out[$prev]['html'], $m)) {
+        $heading = self::trimSpace(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($m[3]), ENT_QUOTES | ENT_HTML5)));
+        if ($heading !== '' && mb_strlen($heading) <= 120) {
+          $piece['heading'] = $heading;
+          if (trim(strip_tags($m[1], '<img><iframe>')) === '') {
+            array_pop($out);
+          }
+          else {
+            $out[$prev]['html'] = rtrim($m[1]);
+          }
+        }
+      }
+      $out[] = $piece;
+    }
+    return $out;
   }
 
   /**

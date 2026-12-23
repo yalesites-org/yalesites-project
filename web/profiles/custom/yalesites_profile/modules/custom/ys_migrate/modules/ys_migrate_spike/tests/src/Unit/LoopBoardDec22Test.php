@@ -376,4 +376,20 @@ class LoopBoardDec22Test extends UnitTestCase {
     $this->assertStringNotContainsString('<p>What is a long', $json);
   }
 
+  /**
+   * A heading above a one-list Link Grid becomes its list heading.
+   */
+  public function testHeadLinkGrids(): void {
+    $li = '';
+    foreach (range(1, 7) as $i) {
+      $li .= '<li><a href="http://x' . $i . '.org/">Org ' . $i . '</a></li>';
+    }
+    $parts = HtmlToLayoutBuilder::splitHtml('<h5>Other Christian Organizations at Yale</h5><ul>' . $li . '</ul>');
+    $this->assertCount(1, $parts);
+    $this->assertSame('Other Christian Organizations at Yale', $parts[0]['heading']);
+    $parts = HtmlToLayoutBuilder::splitHtml('<p>Intro text.</p><h3>Links</h3><ul>' . $li . '</ul>');
+    $this->assertSame('<p>Intro text.</p>', $parts[0]['html']);
+    $this->assertSame('Links', $parts[1]['heading']);
+  }
+
 }
