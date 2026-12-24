@@ -20,7 +20,7 @@ use Symfony\Component\Routing\Route;
  * form posted.
  *
  * Those posted values contain `original_bid => 0`, because
- * ys_book_entity_prepare_form() clears $node->book on the clone route (the
+ * EntityHooks::entityPrepareForm() clears $node->book on the clone route (the
  * #1068 fix), which sends book_node_prepare_form() down its
  * BookManager::getLinkDefaults() branch and past its own original_bid
  * correction. BookManager::updateOutline() reads an empty original_bid as
@@ -106,8 +106,9 @@ class BookLinkRepeatSaveTest extends YsKernelTestBase {
    *
    * Replicates EntityForm::prepareInvokeAll() (EntityForm.php:129-130), which
    * invokes entity_prepare_form and then node_prepare_form, and puts a request
-   * for the route on the stack so ys_book_entity_prepare_form()'s route check
-   * sees what it would see in a real request. That makes the resulting
+   * for the route on the stack so the route check in
+   * EntityHooks::entityPrepareForm() sees what it would see in a real request.
+   * That makes the resulting
    * $node->book the genuine article rather than a hand-built approximation.
    *
    * @param \Drupal\node\Entity\Node $node
@@ -525,7 +526,7 @@ class BookLinkRepeatSaveTest extends YsKernelTestBase {
    *
    * Every other test here builds the posted book array from
    * BookManager::getLinkDefaults(). This one proves that is what the actual
-   * hook chain produces on the clone route: ys_book_entity_prepare_form()
+   * hook chain produces on the clone route: EntityHooks::entityPrepareForm()
    * clears $node->book, so book_node_prepare_form() takes its getLinkDefaults()
    * branch (original_bid => 0) instead of its else branch, which would have set
    * original_bid to the real bid and made the duplicate INSERT impossible.
@@ -555,7 +556,7 @@ class BookLinkRepeatSaveTest extends YsKernelTestBase {
   /**
    * An ordinary edit form is left alone: original_bid keeps the real value.
    *
-   * Guards the other side of ys_book_entity_prepare_form()'s route check. If
+   * Guards the other side of EntityHooks::entityPrepareForm()'s route check. If
    * the clearing ever leaked onto the normal node edit form, every save of an
    * existing collection member would start looking like a fresh insert.
    */

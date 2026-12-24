@@ -1,4 +1,8 @@
 services:
+  # Queries, dismantles and refreshes content collections.
+  ys_book.collection_manager:
+    class: Drupal\ys_book\BookCollectionManager
+    arguments: ['@book.manager', '@database', '@cache.default']
   access_check.ys_book.outline:
     class: Drupal\ys_book\Access\BookOutlineAccessCheck
     tags:

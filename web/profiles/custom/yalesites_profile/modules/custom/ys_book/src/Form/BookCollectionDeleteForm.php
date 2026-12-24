@@ -8,6 +8,7 @@ use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\Core\Url;
 use Drupal\node\NodeInterface;
+use Drupal\ys_book\BookCollectionManager;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -32,9 +33,12 @@ class BookCollectionDeleteForm extends ConfirmFormBase {
    *
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
+   * @param \Drupal\ys_book\BookCollectionManager $collections
+   *   The collection manager.
    */
   public function __construct(
     protected EntityTypeManagerInterface $entityTypeManager,
+    protected BookCollectionManager $collections,
   ) {
   }
 
@@ -44,6 +48,7 @@ class BookCollectionDeleteForm extends ConfirmFormBase {
   public static function create(ContainerInterface $container): static {
     return new static(
       $container->get('entity_type.manager'),
+      $container->get('ys_book.collection_manager'),
     );
   }
 
@@ -72,7 +77,7 @@ class BookCollectionDeleteForm extends ConfirmFormBase {
     // a plain paragraph rather than the item list's #title, which would render
     // as an <h3> and skip a heading level after the confirm question's <h1>
     // (WCAG 2.1 AA heading order).
-    $nids = _ys_book_get_all_book_nids((int) $node->id());
+    $nids = $this->collections->getAllBookNids((int) $node->id());
     $nodes = $this->entityTypeManager->getStorage('node')->loadMultiple($nids);
     $form['pages_label'] = [
       '#type' => 'html_tag',
@@ -122,7 +127,7 @@ class BookCollectionDeleteForm extends ConfirmFormBase {
    */
   public function submitForm(array &$form, FormStateInterface $form_state): void {
     $title = $this->node->label();
-    _ys_book_dismantle_collection((int) $this->node->id());
+    $this->collections->dismantle((int) $this->node->id());
     $this->messenger()->addStatus($this->t('The collection %title has been deleted. Its pages were kept as standalone content.', ['%title' => $title]));
     $form_state->setRedirectUrl($this->getCancelUrl());
   }

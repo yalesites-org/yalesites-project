@@ -116,6 +116,13 @@ class BookCollectionDeleteTest extends YsKernelTestBase {
   }
 
   /**
+   * Runs only the ys_book predelete hook, without contrib book's.
+   */
+  private function predelete(NodeInterface $node): void {
+    $this->container->get('module_handler')->invoke('ys_book', 'node_predelete', [$node]);
+  }
+
+  /**
    * Counts the rows currently in the book outline table.
    */
   private function bookRowCount(): int {
@@ -134,12 +141,12 @@ class BookCollectionDeleteTest extends YsKernelTestBase {
     $bid = (int) $root->id();
 
     // Sanity: all three pages belong to the collection.
-    $this->assertCount(3, _ys_book_get_all_book_nids($bid));
+    $this->assertCount(3, $this->container->get('ys_book.collection_manager')->getAllBookNids($bid));
 
-    _ys_book_dismantle_collection($bid);
+    $this->container->get('ys_book.collection_manager')->dismantle($bid);
 
     // The collection no longer exists.
-    $this->assertCount(0, _ys_book_get_all_book_nids($bid));
+    $this->assertCount(0, $this->container->get('ys_book.collection_manager')->getAllBookNids($bid));
 
     // Every page still exists as standalone content with its title intact.
     $storage = $this->container->get('entity_type.manager')->getStorage('node');
@@ -165,7 +172,7 @@ class BookCollectionDeleteTest extends YsKernelTestBase {
   public function testDismantleDoesNotCreateOrphanCollections(): void {
     [$root] = $this->createCollection();
 
-    _ys_book_dismantle_collection((int) $root->id());
+    $this->container->get('ys_book.collection_manager')->dismantle((int) $root->id());
 
     $this->assertSame(
       0,
@@ -217,13 +224,13 @@ class BookCollectionDeleteTest extends YsKernelTestBase {
     [$root_b] = $this->createCollection();
     $b = (int) $root_b->id();
 
-    _ys_book_dismantle_collection($a);
+    $this->container->get('ys_book.collection_manager')->dismantle($a);
 
     // Collection A is fully removed, with no orphan books promoted from its
     // branches.
-    $this->assertCount(0, _ys_book_get_all_book_nids($a));
+    $this->assertCount(0, $this->container->get('ys_book.collection_manager')->getAllBookNids($a));
     // Collection B is untouched.
-    $this->assertCount(3, _ys_book_get_all_book_nids($b));
+    $this->assertCount(3, $this->container->get('ys_book.collection_manager')->getAllBookNids($b));
 
     // Every page of collection A survives as standalone content.
     $storage = $this->container->get('entity_type.manager')->getStorage('node');
@@ -329,7 +336,7 @@ class BookCollectionDeleteTest extends YsKernelTestBase {
 
     $this->assertCount(
       2,
-      _ys_book_get_all_book_nids($bid),
+      $this->container->get('ys_book.collection_manager')->getAllBookNids($bid),
       'The collection keeps its remaining pages.'
     );
     $this->assertCount(
@@ -397,7 +404,7 @@ class BookCollectionDeleteTest extends YsKernelTestBase {
     $solo->save();
     $this->assertCount(
       1,
-      _ys_book_get_all_book_nids((int) $solo->id()),
+      $this->container->get('ys_book.collection_manager')->getAllBookNids((int) $solo->id()),
       'Solo really is a one-page collection, so the page count is what suppresses the notice here.'
     );
     $this->assertArrayNotHasKey(
@@ -469,7 +476,7 @@ class BookCollectionDeleteTest extends YsKernelTestBase {
     $root = $this->reload($root);
     $child = $this->reload($child);
 
-    ys_book_node_predelete($root);
+    $this->predelete($root);
 
     $this->assertSame(0, $this->bookRowCount(), 'The whole collection left the outline.');
     $this->assertEmpty($root->book['bid'] ?? NULL, 'Contrib book skips the top-level page.');
@@ -477,7 +484,7 @@ class BookCollectionDeleteTest extends YsKernelTestBase {
     // The sub-page still carries the collection data it was loaded with.
     $this->assertNotEmpty($child->book['bid'], 'The sub-page copy is stale, not yet cleared.');
 
-    ys_book_node_predelete($child);
+    $this->predelete($child);
 
     $this->assertEmpty($child->book['bid'] ?? NULL, 'Contrib book skips the sub-page too.');
   }

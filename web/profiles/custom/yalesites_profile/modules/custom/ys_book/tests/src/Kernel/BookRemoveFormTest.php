@@ -10,6 +10,7 @@ use Drupal\book\Form\BookRemoveForm;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\node\NodeInterface;
+use Drupal\ys_book\Hook\FormHooks;
 
 /**
  * Tests removing a single page from a content collection.
@@ -54,7 +55,7 @@ class BookRemoveFormTest extends YsKernelTestBase {
     // ys_book_update_10001() adds this column to contrib's book table for
     // custom menu link titles, and update hooks do not run in kernel tests.
     // Without it every node save here dies on the raw UPDATE in
-    // _ys_book_save_menu_link_title().
+    // EntityHooks::saveMenuLinkTitle().
     $this->container->get('database')->schema()->addField('book', 'title', [
       'type' => 'varchar',
       'length' => 255,
@@ -177,7 +178,7 @@ class BookRemoveFormTest extends YsKernelTestBase {
     );
     $this->assertContains(
       (string) $root->id(),
-      array_map('strval', _ys_book_get_all_book_nids((int) $root->id())),
+      array_map('strval', $this->container->get('ys_book.collection_manager')->getAllBookNids((int) $root->id())),
       'The rest of the collection is left intact.'
     );
   }
@@ -203,9 +204,10 @@ class BookRemoveFormTest extends YsKernelTestBase {
     );
 
     $handlers = $form['#submit'];
-    $this->assertContains('_ys_book_remove_form_submit', $handlers);
+    $invalidate = [FormHooks::class, 'removeFormSubmit'];
+    $this->assertContains($invalidate, $handlers);
     $this->assertLessThan(
-      array_search('_ys_book_remove_form_submit', $handlers, TRUE),
+      array_search($invalidate, $handlers, TRUE),
       array_search('::submitForm', $handlers, TRUE),
       'The removal runs before the cache invalidation.'
     );
