@@ -13,8 +13,9 @@ component-library-twig or atomic releases those first, in that order: see the
 2. Make the fix with a `fix:` commit. A `fix:` produces a patch release. A `feat:` commit
    produces a minor release.
 3. For an atomic release, update the `yalesites-org/atomic` pin in
-   `web/profiles/custom/yalesites_profile/composer.json`. Do not commit the root
-   `composer.json` or `composer.lock`.
+   `web/profiles/custom/yalesites_profile/composer.json`. Change the root `composer.json`
+   only when the fix has to be made there, as a core or security hotfix may require. Contrib
+   modules still go in the profile's `composer.json`. Never commit `composer.lock`.
 4. Open a pull request into `master`, with a title that starts with `Hotfix:`.
 5. **Test it yourself before merging.** `.github/workflows/build_deploy_and_test.yml`
    skips pull requests into `master`, so no lint run or multidev build happens. Run
