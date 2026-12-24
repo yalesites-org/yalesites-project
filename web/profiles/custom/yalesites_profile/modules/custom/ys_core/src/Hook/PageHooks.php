@@ -6,11 +6,13 @@ use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Hook\Attribute\Hook;
 use Drupal\Core\Hook\Order\Order;
 use Drupal\Core\Hook\Order\OrderAfter;
+use Drupal\Core\Path\CurrentPathStack;
 use Drupal\Core\Routing\AdminContext;
 use Drupal\Core\Routing\RouteMatchInterface;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 use Drupal\ys_core\Editoria11yRouteSuppressor;
 use Drupal\ys_core\Plugin\PlatformAdminSetting\EnvironmentIndicatorPlatformAdminSetting;
+use Drupal\ys_core\SiteimproveRouteChecker;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
@@ -28,11 +30,14 @@ class PageHooks {
    *   The current route match.
    * @param \Drupal\Core\Routing\AdminContext $adminContext
    *   The admin route context.
+   * @param \Drupal\Core\Path\CurrentPathStack $currentPath
+   *   The current path stack.
    */
   public function __construct(
     protected ConfigFactoryInterface $configFactory,
     #[Autowire(service: 'current_route_match')] protected RouteMatchInterface $routeMatch,
     #[Autowire(service: 'router.admin_context')] protected AdminContext $adminContext,
+    #[Autowire(service: 'path.current')] protected CurrentPathStack $currentPath,
   ) {}
 
   /**
@@ -127,7 +132,10 @@ class PageHooks {
   public function pageAttachments(array &$page) {
     // Add Siteimprove Javascript only on production and front-facing pages.
     $config = $this->configFactory->get('config_split.config_split.production_config');
-    if ($config->get('status') && _ys_core_should_load_siteimprove()) {
+    if ($config->get('status') && SiteimproveRouteChecker::shouldLoad(
+      $this->routeMatch->getRouteName(),
+      $this->currentPath->getPath()
+    )) {
       $page['#attached']['library'][] = 'ys_core/siteimprove';
     }
   }

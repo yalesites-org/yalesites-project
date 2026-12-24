@@ -233,10 +233,10 @@ function ys_core_deploy_10006() {
  * leave the live page iconless; reverting a node would resurrect an untouched
  * revision for the same reason.
  *
- * Batched via the Sandbox API rather than ys_core_set_block_field_defaults():
- * that helper walks every block of a bundle in one pass, which is exactly what
- * timed out on sites with thousands of blocks and why ys_core_update_10006 and
- * 10007 were converted to sandboxes (commit a6fad6354). In-Line Message is a
+ * Batched via the Sandbox API rather than walking every block of a bundle in
+ * one pass, which is exactly what timed out on sites with thousands of blocks
+ * and why ys_core_update_10006 and 10007 were converted to sandboxes (commit
+ * a6fad6354). In-Line Message is a
  * Layout Builder inline block, so its count scales with pages.
  */
 function ys_core_deploy_10007(&$sandbox) {

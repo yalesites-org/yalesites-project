@@ -2,16 +2,17 @@
 
 namespace Drupal\Tests\ys_core\Unit;
 
-use Drupal\Core\Config\ImmutableConfig;
 use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Config\ImmutableConfig;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\FormState;
 use Drupal\Core\Routing\AdminContext;
 use Drupal\Core\Routing\UrlGeneratorInterface;
-use Drupal\Tests\UnitTestCase;
-use Symfony\Component\DependencyInjection\ContainerBuilder;
-use Drupal\ys_core\Hook\FormHooks;
-use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Session\AccountProxyInterface;
+use Drupal\Tests\UnitTestCase;
+use Drupal\ys_core\Hook\FormHooks;
+use Drupal\ys_core\Menu\MenuLinkDraftState;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
@@ -41,15 +42,6 @@ class WebformBlockSiteMailWarningTest extends UnitTestCase {
    * The path the stubbed URL generator returns for Site Settings.
    */
   const SETTINGS_PATH = '/admin/yalesites/settings';
-
-  /**
-   * {@inheritdoc}
-   */
-  protected function setUp(): void {
-    parent::setUp();
-    // The function under test is procedural, so the file has to be loaded.
-    require_once dirname(__DIR__, 3) . '/ys_core.module';
-  }
 
   /**
    * Site emails that cannot reach an inbox, and the text that must appear.
@@ -173,6 +165,7 @@ class WebformBlockSiteMailWarningTest extends UnitTestCase {
       $this->createMock(AccountProxyInterface::class),
       $this->createMock(EntityTypeManagerInterface::class),
       new RequestStack(),
+      $this->createMock(MenuLinkDraftState::class),
       new \stdClass(),
     );
   }

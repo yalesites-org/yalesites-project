@@ -9,6 +9,7 @@ use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\node\NodeInterface;
+use Drupal\ys_core\Hook\FormHooks;
 
 /**
  * Tests the event form locks on fields the Localist import overwrites.
@@ -48,10 +49,6 @@ class EventFieldLockTest extends YsKernelTestBase {
       'bundle' => 'event',
       'label' => 'Localist ID',
     ])->save();
-
-    // The helper lives in ys_core.module; load it without enabling ys_core,
-    // which would pull in a much heavier container.
-    require_once __DIR__ . '/../../../ys_core.module';
   }
 
   /**
@@ -69,7 +66,7 @@ class EventFieldLockTest extends YsKernelTestBase {
     $formState = $this->createMock(FormStateInterface::class);
     $formState->method('getFormObject')->willReturn($formObject);
 
-    _ys_core_disable_event_fields($form, $formState, $formId);
+    FormHooks::disableEventFields($form, $formState, $formId);
     return $form;
   }
 

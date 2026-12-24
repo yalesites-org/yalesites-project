@@ -19,7 +19,7 @@ use Drupal\ys_core\Hook\FormHooks;
  * For a reusable block placement (plugin id block_content:UUID) the entity
  * subform lives at $form['block_form'], not $form['settings']['block_form']
  * (that structure is only built for inline_block:* placements). The grand_hero
- * customization and its ys_core_grand_hero_validate handler assume the inline
+ * customization and its grandHeroValidate handler assume the inline
  * settings.block_form structure, so they must not run for a reusable placement
  * — otherwise the validator reads empty values from the wrong path and flags
  * every required field as missing.
@@ -44,7 +44,7 @@ class GrandHeroReusableBlockFormAlterTest extends YsKernelTestBase {
   protected function setUp(): void {
     parent::setUp();
     $this->installEntitySchema('block_content');
-    // ys_core_get_block_type() resolves a reusable placement's block type by
+    // getBlockType() resolves a reusable placement's block type by
     // loading the block_content entity and reading its bundle, so only the
     // bundle needs to exist — no fields are required for this test.
     BlockContentType::create([
@@ -56,7 +56,7 @@ class GrandHeroReusableBlockFormAlterTest extends YsKernelTestBase {
   /**
    * Builds a layout builder block form state for a given block plugin id.
    *
-   * The block plugin id is read by ys_core_get_block_type() from build-info
+   * The block plugin id is read by getBlockType() from build-info
    * arg 3.
    */
   protected function blockFormState(string $plugin_id): FormState {
@@ -92,7 +92,7 @@ class GrandHeroReusableBlockFormAlterTest extends YsKernelTestBase {
       // The grand_hero branch must actually be reached: the block type resolves
       // to grand_hero, so it is the isset() guard — not a misclassification —
       // that keeps the inline-only validator off a reusable placement.
-      $this->assertSame('grand_hero', ys_core_get_block_type($form, $form_state));
+      $this->assertSame('grand_hero', \Drupal::service(FormHooks::class)->getBlockType($form, $form_state));
 
       \Drupal::service(FormHooks::class)->formLayoutBuilderConfigureBlockAlter($form, $form_state, $form_id);
 
@@ -124,7 +124,7 @@ class GrandHeroReusableBlockFormAlterTest extends YsKernelTestBase {
     ];
     $form_state = $this->blockFormState('inline_block:grand_hero');
 
-    $this->assertSame('grand_hero', ys_core_get_block_type($form, $form_state));
+    $this->assertSame('grand_hero', \Drupal::service(FormHooks::class)->getBlockType($form, $form_state));
 
     \Drupal::service(FormHooks::class)->formLayoutBuilderConfigureBlockAlter($form, $form_state, 'layout_builder_add_block');
 

@@ -2,6 +2,7 @@
 
 namespace Drupal\ys_core\Hook;
 
+use Drupal\Component\Utility\NestedArray;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\EntityFormInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -17,6 +18,7 @@ use Drupal\node\NodeInterface;
 use Drupal\smart_date\Plugin\Field\FieldWidget\SmartDateWidgetBase;
 use Drupal\ys_core\FormErrorDescription;
 use Drupal\ys_core\ItemCountErrorPlacement;
+use Drupal\ys_core\Menu\MenuLinkDraftState;
 use Drupal\ys_core\SiteMail;
 use Drupal\ys_core\WebformContextualLinksSuppressor;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -39,6 +41,8 @@ class FormHooks {
    *   The entity type manager.
    * @param \Symfony\Component\HttpFoundation\RequestStack $requestStack
    *   The request stack.
+   * @param \Drupal\ys_core\Menu\MenuLinkDraftState $menuLinkDraftState
+   *   The pending menu link state.
    * @param object|null $delegatableRoles
    *   The role_delegation delegatable roles service, NULL where that module
    *   is not installed.
@@ -48,6 +52,7 @@ class FormHooks {
     #[Autowire(service: 'current_user')] protected AccountProxyInterface $currentUser,
     protected EntityTypeManagerInterface $entityTypeManager,
     protected RequestStack $requestStack,
+    #[Autowire(service: 'ys_core.menu_link_draft_state')] protected MenuLinkDraftState $menuLinkDraftState,
     #[Autowire(service: 'delegatable_roles')] protected ?object $delegatableRoles = NULL,
   ) {}
 
@@ -182,10 +187,10 @@ class FormHooks {
       $form['#attached']['library'][] = 'ys_admin_theme/details_aria_expanded';
     }
 
-    _ys_core_disable_event_fields($form, $form_state, $form_id);
+    static::disableEventFields($form, $form_state, $form_id);
 
     // Add JavaScript preview functionality to Facts and Figures icon fields.
-    _ys_core_attach_icon_preview($form, $form_state, $form_id);
+    static::attachIconPreview($form, $form_state, $form_id);
   }
 
   /**
@@ -199,7 +204,7 @@ class FormHooks {
    */
   #[Hook('form_layout_builder_configure_block_alter')]
   public function formLayoutBuilderConfigureBlockAlter(&$form, FormStateInterface $form_state, $form_id) {
-    $block_type = ys_core_get_block_type($form, $form_state);
+    $block_type = $this->getBlockType($form, $form_state);
 
     if ($block_type === 'webform') {
       // Submissions are sent From the site email, so a site email nobody can
@@ -235,7 +240,7 @@ class FormHooks {
     // Only applies to inline block forms, where the entity subform lives at
     // settings.block_form. Reusable (Custom Block Library) placements expose
     // the subform at a different path, so these settings.block_form
-    // assumptions (including the ys_core_grand_hero_validate handler) must not
+    // assumptions (including the grandHeroValidate handler) must not
     // run for them; otherwise the validator reads empty values from the wrong
     // path and flags every required field as missing. See
     // yalesites-org/YaleSites-Internal#1381.
@@ -532,10 +537,10 @@ class FormHooks {
     $form['menu']['enabled']['#ys_description_inline'] = TRUE;
     $form['menu']['#attached']['library'][] = 'ys_core/menu_link_form';
 
-    $link = _ys_core_node_menu_link_active($form['menu']['link']['entity_id']['#value'] ?? 0);
+    $link = $this->menuLinkDraftState->getActive($form['menu']['link']['entity_id']['#value'] ?? 0);
     $form_object = $form_state->getFormObject();
     $node = $form_object instanceof EntityFormInterface ? $form_object->getEntity() : NULL;
-    if ($link && $node instanceof NodeInterface && !$node->isNew() && _ys_core_node_has_no_pending_draft($node)) {
+    if ($link && $node instanceof NodeInterface && !$node->isNew() && $this->nodeHasNoPendingDraft($node)) {
       // No node draft is pending, so a pending link revision is left over from
       // a draft that was dropped (reverted or bulk published). Show the live
       // link, and saving the form replaces the leftover.
@@ -581,7 +586,7 @@ class FormHooks {
    *
    * Core (11.4+) loads the link itself with getActive(), so changes made here
    * to another copy of the link are lost. The wanted state is handed to
-   * ys_core_menu_link_content_presave() instead, which applies it to the copy
+   * EntityHooks::menuLinkContentPresave() instead, which applies it to the copy
    * core saves.
    */
   public static function menuUiNodeFormSubmit(array $form, FormStateInterface $form_state) {
@@ -589,7 +594,7 @@ class FormHooks {
     $id = NULL;
     if (!empty($values['enabled']) && !empty($values['entity_id'])) {
       $id = $values['entity_id'];
-      _ys_core_menu_link_pending_enabled($id, empty($values['hidden']));
+      \Drupal::service('ys_core.menu_link_draft_state')->setPendingEnabled($id, empty($values['hidden']));
     }
     try {
       // The procedural function is deprecated in 11.4 and removed in 12.
@@ -610,7 +615,7 @@ class FormHooks {
     }
     finally {
       if ($id) {
-        _ys_core_menu_link_pending_enabled($id, NULL);
+        \Drupal::service('ys_core.menu_link_draft_state')->setPendingEnabled($id, NULL);
       }
     }
   }
@@ -686,7 +691,7 @@ class FormHooks {
    * a single character, "htp://example.com", which core rejects outright.
    *
    * @see \Drupal\link\Plugin\Field\FieldWidget\LinkWidget::validateUriElement()
-   * @see _ys_core_normalize_bare_domain_uri()
+   * @see self::normalizeBareDomainUri()
    */
   #[Hook('field_widget_single_element_form_alter')]
   public function fieldWidgetSingleElementFormAlter(array &$element, FormStateInterface $form_state, array $context) {
@@ -731,7 +736,7 @@ class FormHooks {
       return;
     }
 
-    $normalized = _ys_core_normalize_bare_domain_uri($value);
+    $normalized = static::normalizeBareDomainUri($value);
     if ($normalized !== $value) {
       $element['#value'] = $normalized;
       $form_state->setValueForElement($element, $normalized);
@@ -786,7 +791,7 @@ class FormHooks {
     }
 
     $field_widget_complete_form['#attached']['library'][] = 'ys_core/office_hours_widget';
-    _ys_core_office_hours_exceptions_empty_text($field_widget_complete_form);
+    static::officeHoursExceptionsEmptyText($field_widget_complete_form);
   }
 
   /**
@@ -845,6 +850,297 @@ class FormHooks {
     $heading_level = $form_state->getValue(['settings', 'block_form', 'field_heading_level']);
     if (empty($heading_level) || (is_array($heading_level) && empty($heading_level[0]['value']))) {
       $form_state->setErrorByName('settings][block_form][field_heading_level', new TranslatableMarkup('Heading Level field is required.'));
+    }
+  }
+
+  /**
+   * Corrects a web address typed in a shape Drupal cannot resolve.
+   *
+   * Four shapes are rewritten to a valid absolute URL:
+   * - a bare host, "google.com" or "www.example.org/path?x=1";
+   * - a protocol-relative URL, "//example.com";
+   * - an http(s) URL missing its authority delimiter, "https:/example.com";
+   * - a misspelt http(s) scheme, "htp://example.com".
+   *
+   * Values that are empty, internal paths ("/", "#", "?"), route tokens
+   * ("<front>", "<nolink>"), or already scheme-qualified ("https://",
+   * "mailto:", "internal:", "entity:", …) are returned unchanged.
+   */
+  public static function normalizeBareDomainUri(string $uri): string {
+    // Stray spaces around a link are never part of it. Core's link validator
+    // refuses a spaced "https://…" with a generic message, and the Linkit
+    // trim only runs after validation, so every return below is trimmed.
+    $trimmed = trim($uri);
+    $uri = $trimmed;
+    if ($trimmed === '') {
+      return $uri;
+    }
+
+    // A protocol-relative URL is rewritten by the core link widget to
+    // "internal://example.com", which passes validation and saves, then renders
+    // as an anchor with an empty href — a dead link styled exactly like a
+    // working one. Supply the scheme the editor left off.
+    if (preg_match('~^//[^/]~', $trimmed)) {
+      return 'https:' . $trimmed;
+    }
+
+    // "https:/example.com" (and "https:example.com") already declare a scheme,
+    // so they are stored verbatim and rendered as a literal, broken href.
+    // Restore the authority delimiter that http and https always require. Other
+    // schemes are left alone: "mailto:" and "tel:" take no authority, and
+    // "internal:/" and "entity:" are correct with a single slash or none. The
+    // scheme is lowercased because core compares it against its
+    // allowed-protocol list with a case-sensitive in_array(), so "HTTPS://…" is
+    // rejected as invalid.
+    if (preg_match('~^(https?):/?([^/].*)$~i', $trimmed, $matches)) {
+      return strtolower($matches[1]) . '://' . $matches[2];
+    }
+
+    // Internal paths, fragments, query strings, and route tokens are valid
+    // as-is.
+    if (in_array($trimmed[0], ['/', '#', '?', '<'], TRUE)) {
+      return $uri;
+    }
+
+    // A mistyped scheme such as "htp://example.com" is a scheme core does not
+    // allow, so the value is rejected wholesale with "The path '…' is invalid."
+    // — which names the whole address rather than the one wrong character, and
+    // leaves the editor to find it. Correct it to the scheme it is a single
+    // keystroke away from.
+    if (preg_match('~^([a-z][a-z0-9+.\-]*):/{0,2}([^/].*)$~i', $trimmed, $matches)) {
+      $corrected = static::correctMistypedHttpScheme($matches[1]);
+      if ($corrected !== NULL) {
+        return $corrected . '://' . $matches[2];
+      }
+    }
+
+    // Anything that already declares a scheme is left untouched.
+    if (preg_match('/^[a-z][a-z0-9+.\-]*:/i', $trimmed)) {
+      return $uri;
+    }
+
+    // A bare host (one or more dot-separated labels, optional port and path)
+    // is what the editor meant as an external link; supply the missing scheme.
+    if (preg_match('~^[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?)+(?::\d+)?(?:[/?#].*)?$~i', $trimmed)) {
+      return 'https://' . $trimmed;
+    }
+
+    return $uri;
+  }
+
+  /**
+   * Resolves a misspelt web scheme to the one the editor meant.
+   *
+   * Only a scheme within a single edit of "http" or "https" is treated as a
+   * typo. That bound is the safety property, not a heuristic: every protocol
+   * Drupal allows here — ftp, news, nntp, tel, telnet, mailto, irc, ssh, sftp,
+   * webcal, rtsp — is at least two edits from both, as are "javascript" and
+   * "data", so no scheme an editor deliberately typed can be rewritten and no
+   * executable scheme can be manufactured. LinkUriNormalizationTest pins this.
+   *
+   * @param string $scheme
+   *   The scheme as typed, without the colon.
+   *
+   * @return string|null
+   *   "http" or "https" when the scheme is a misspelling of one of them, or
+   *   NULL when it must be left exactly as typed.
+   */
+  protected static function correctMistypedHttpScheme(string $scheme): ?string {
+    $scheme = strtolower($scheme);
+    // Both are already correct, and each is one edit from the other, so they
+    // have to be excluded before the distance test rather than by it.
+    if ($scheme === 'http' || $scheme === 'https') {
+      return NULL;
+    }
+
+    $to_http = levenshtein($scheme, 'http');
+    $to_https = levenshtein($scheme, 'https');
+    if (min($to_http, $to_https) > 1) {
+      return NULL;
+    }
+
+    // Ties resolve to https so a secure address is never downgraded.
+    return $to_http < $to_https ? 'http' : 'https';
+  }
+
+  /**
+   * Retrieves the block type from a form.
+   *
+   * @param array $form
+   *   The form array.
+   * @param \Drupal\Core\Form\FormStateInterface $form_state
+   *   The form state.
+   *
+   * @return string
+   *   The block type name.
+   */
+  public function getBlockType(&$form, &$form_state) {
+    $block_type_name = "";
+    $inline_block_type_name = $form_state->getBuildInfo()['args'][3];
+
+    // If adding a new element, arg 3 should be of the form:
+    // inline_block:BLOCK_TYPE_NAME.
+    if (strpos($inline_block_type_name, ':') !== FALSE) {
+      $block_type_name = explode(':', $inline_block_type_name)[1];
+
+      // While global block adds have this kind of inline block type name,
+      // it's by UUID.
+      if (strlen($block_type_name) == 36) {
+        $block_content_manager = $this->entityTypeManager
+          ->getStorage('block_content');
+        $block_content = $block_content_manager->loadByProperties(['uuid' => $block_type_name]);
+        $block_type_name = reset($block_content)->bundle();
+      }
+    }
+    // Otherwise, attempt to get it the original way if it exists.
+    elseif (isset($form['settings']['block_form']['#block'])) {
+      $block_type_name = $form['settings']['block_form']['#block']->bundle();
+    }
+    // If we're using reusable blocks, this is how we can get the block type.
+    elseif (isset($form['block_form']['#block'])) {
+      $block_type_name = $form['block_form']['#block']->bundle();
+    }
+    // If we can't find it, make it something that will fail any future checks.
+    else {
+      $block_type_name = "unknown";
+    }
+
+    return $block_type_name;
+  }
+
+  /**
+   * Disables event fields that an integration import overwrites.
+   *
+   * Yale Location and Room are always locked: only Localist sets them. Stream
+   * URL and embed code are locked on Localist events only; editors fill them in
+   * on other events (YaleSites-Internal#750).
+   */
+  public static function disableEventFields(array &$form, FormStateInterface $form_state, $form_id) {
+    $formsToCheck = [
+      'node_event_form',
+      'node_event_edit_form',
+      'node_event_quick_node_clone_form',
+    ];
+    if (!in_array($form_id, $formsToCheck)) {
+      return;
+    }
+
+    $fieldsToDisable = [
+      'field_localist_id',
+      'field_event_status',
+      'field_localist_event_url',
+      'field_localist_event_image_url',
+      'field_localist_event_image_alt',
+      'field_localist_ics_url',
+      'field_localist_register_enabled',
+      'field_event_source',
+      'field_event_id',
+    ];
+    foreach ($fieldsToDisable as $field) {
+      $form[$field]['#disabled'] = TRUE;
+    }
+
+    // These editors used to fill in, so they also get a note saying why they
+    // are locked. Each value is the input element's path inside the widget: the
+    // note goes on the input so core links it with aria-describedby.
+    $localistOwned = [
+      'field_event_place' => [],
+      'field_event_room' => [0, 'value'],
+    ];
+    if (!$form_state->getFormObject()->getEntity()->get('field_localist_id')->isEmpty()) {
+      $localistOwned['field_stream_url'] = [0, 'uri'];
+      $localistOwned['field_stream_embed_code'] = [0, 'value'];
+    }
+    foreach ($localistOwned as $field => $input) {
+      if (!isset($form[$field]['widget'])) {
+        continue;
+      }
+      $form[$field]['#disabled'] = TRUE;
+      NestedArray::setValue($form[$field]['widget'], [...$input, '#description'], new TranslatableMarkup('Set by Localist. Changes made here are overwritten on the next import.'));
+    }
+  }
+
+  /**
+   * Tells whether a node's newest revision is its live one (no draft pending).
+   *
+   * Compares revision ids in storage, not the form entity's flags, which core
+   * changes while it builds the edit form.
+   */
+  protected function nodeHasNoPendingDraft(NodeInterface $node): bool {
+    $storage = $this->entityTypeManager->getStorage('node');
+    $live = $storage->load($node->id());
+    return $live && $storage->getLatestRevisionId($node->id()) == $live->getRevisionId();
+  }
+
+  /**
+   * Helper function to attach the live icon preview to icon-picker forms.
+   *
+   * Adds the JavaScript preview to any icon field rendered on a paragraph or
+   * Layout Builder block form (Facts and Figures, In-Line Message, ...). The
+   * field options are handled by the allowed_values_function in field
+   * configuration.
+   *
+   * @param array $form
+   *   The form array.
+   * @param \Drupal\Core\Form\FormStateInterface $form_state
+   *   The form state.
+   * @param string $form_id
+   *   The form ID.
+   */
+  protected static function attachIconPreview(&$form, FormStateInterface $form_state, $form_id) {
+    // Only process paragraph forms and layout builder forms that might contain
+    // paragraphs.
+    $relevant_forms = [
+      'paragraph_facts_item_form',
+      'paragraph_facts_item_edit_form',
+      'layout_builder_add_block',
+      'layout_builder_update_block',
+    ];
+
+    $is_relevant_form = FALSE;
+    foreach ($relevant_forms as $pattern) {
+      if (strpos($form_id, $pattern) === 0) {
+        $is_relevant_form = TRUE;
+        break;
+      }
+    }
+
+    // Also check for block content forms that contain facts paragraphs.
+    if (strpos($form_id, 'block_content_facts') !== FALSE) {
+      $is_relevant_form = TRUE;
+    }
+
+    if (!$is_relevant_form) {
+      return;
+    }
+
+    // Always attach the library for forms that might contain icon fields.
+    $form['#attached']['library'][] = 'ys_core/facts_icon_preview';
+
+    // Add CSS class to icon fields if they exist and are visible.
+    if (isset($form['field_icon'])) {
+      if (isset($form['field_icon']['widget'][0]['value'])) {
+        $form['field_icon']['widget'][0]['value']['#attributes']['class'][] = 'facts-icon-selector';
+      }
+    }
+  }
+
+  /**
+   * Replaces contrib's empty exceptions text with plain wording.
+   *
+   * Contrib says "No exception day maintained, yet." under "0 exceptions".
+   *
+   * @param array $element
+   *   The office_hours widget form, searched recursively for the exceptions
+   *   table.
+   */
+  protected static function officeHoursExceptionsEmptyText(array &$element): void {
+    if (($element['#field_type'] ?? NULL) === 'office_hours_exceptions') {
+      $element['#empty'] = new TranslatableMarkup('No exceptions added yet.');
+      return;
+    }
+    foreach (Element::children($element) as $key) {
+      static::officeHoursExceptionsEmptyText($element[$key]);
     }
   }
 
