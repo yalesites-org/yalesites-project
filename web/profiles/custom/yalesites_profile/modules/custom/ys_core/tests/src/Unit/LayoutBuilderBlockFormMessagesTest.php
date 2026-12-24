@@ -2,14 +2,15 @@
 
 namespace Drupal\Tests\ys_core\Unit;
 
-use Drupal\Core\Form\FormState;
-use Drupal\Core\Routing\AdminContext;
-use Drupal\Tests\UnitTestCase;
-use Symfony\Component\DependencyInjection\ContainerBuilder;
-use Drupal\ys_core\Hook\FormHooks;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Form\FormState;
+use Drupal\Core\Routing\AdminContext;
 use Drupal\Core\Session\AccountProxyInterface;
+use Drupal\Tests\UnitTestCase;
+use Drupal\ys_core\Hook\FormHooks;
+use Drupal\ys_core\Menu\MenuLinkDraftState;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
@@ -26,7 +27,7 @@ use Symfony\Component\HttpFoundation\RequestStack;
  * users no error at all.
  *
  * The example is deliberately "hxxp" rather than "htp": a scheme one edit from
- * http is now auto-corrected by _ys_core_normalize_bare_domain_uri(), so it no
+ * http is now auto-corrected by FormHooks::normalizeBareDomainUri(), so it no
  * longer reaches validation at all. Two edits still does.
  *
  * Placing a status_messages element in the form itself makes the message render
@@ -34,11 +35,9 @@ use Symfony\Component\HttpFoundation\RequestStack;
  *
  * This is a Unit test rather than a kernel test because every branch
  * the alter takes for these inputs is plain array manipulation:
- * ys_core_get_block_type() reads the plugin id out of the build info and
- * only reaches the entity type manager for a 36-character UUID block type,
- * and _ys_core_disable_event_fields() and _ys_core_attach_icon_preview()
- * are no-ops for these form ids. Enabling ys_core bought nothing but
- * loading the file the function lives in, which setUp() now does directly.
+ * getBlockType() reads the plugin id out of the build info and only reaches
+ * the entity type manager for a 36-character UUID block type, and
+ * disableEventFields() and attachIconPreview() are no-ops for these form ids.
  *
  * @group ys_core
  * @group yalesites
@@ -50,10 +49,6 @@ class LayoutBuilderBlockFormMessagesTest extends UnitTestCase {
    */
   protected function setUp(): void {
     parent::setUp();
-    // The hook class calls helper functions that still live in the module
-    // file, so it has to be loaded.
-    require_once dirname(__DIR__, 3) . '/ys_core.module';
-
     // ys_core_form_alter() asks whether this is an admin route before
     // anything else. Layout Builder forms are, so no inline-errors opt-out.
     $admin_context = $this->createMock(AdminContext::class);
@@ -75,6 +70,7 @@ class LayoutBuilderBlockFormMessagesTest extends UnitTestCase {
       $this->createMock(AccountProxyInterface::class),
       $this->createMock(EntityTypeManagerInterface::class),
       new RequestStack(),
+      $this->createMock(MenuLinkDraftState::class),
       new \stdClass(),
     );
   }

@@ -16,7 +16,7 @@ use Drupal\ys_core\DashboardAnnouncements;
  *
  * The viewer is resolved here rather than passed in as an argument.
  *
- * @see _ys_core_attach_dashboard_badge_walk()
+ * @see \Drupal\ys_core\Hook\PreprocessHooks::attachDashboardBadgeWalk()
  */
 class DashboardToolbarLazyBuilders implements TrustedCallbackInterface {
 

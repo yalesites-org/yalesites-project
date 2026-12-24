@@ -8,14 +8,17 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Hook\Attribute\Hook;
 use Drupal\Core\Hook\Order\OrderAfter;
 use Drupal\Core\Image\ImageFactory;
+use Drupal\Core\Messenger\MessengerInterface;
 use Drupal\Core\Path\CurrentPathStack;
 use Drupal\Core\Path\PathMatcherInterface;
 use Drupal\Core\Render\Element;
 use Drupal\Core\Render\RendererInterface;
 use Drupal\Core\Routing\RouteMatchInterface;
 use Drupal\Core\Routing\RouteObjectInterface;
+use Drupal\Core\Session\AccountProxyInterface;
 use Drupal\Core\StringTranslation\ByteSizeMarkup;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
+use Drupal\Core\Url;
 use Drupal\node\Entity\Node;
 use Drupal\path_alias\AliasManagerInterface;
 use Drupal\ys_core\FormErrorDescription;
@@ -55,6 +58,10 @@ class PreprocessHooks {
    *   The title resolver.
    * @param \Drupal\ys_core\PlatformAdminCheckerInterface $platformAdminChecker
    *   The platform admin checker.
+   * @param \Drupal\Core\Session\AccountProxyInterface $currentUser
+   *   The current user.
+   * @param \Drupal\Core\Messenger\MessengerInterface $messenger
+   *   The messenger.
    */
   public function __construct(
     protected ConfigFactoryInterface $configFactory,
@@ -68,6 +75,8 @@ class PreprocessHooks {
     #[Autowire(service: 'current_route_match')] protected RouteMatchInterface $routeMatch,
     #[Autowire(service: 'title_resolver')] protected TitleResolverInterface $titleResolver,
     #[Autowire(service: 'ys_core.platform_admin_checker')] protected PlatformAdminCheckerInterface $platformAdminChecker,
+    #[Autowire(service: 'current_user')] protected AccountProxyInterface $currentUser,
+    protected MessengerInterface $messenger,
   ) {}
 
   /**
@@ -140,11 +149,11 @@ class PreprocessHooks {
             $variables['site_header__background_image'] = $isFrontPage ? $focusHeaderImageRender : FALSE;
           }
           else {
-            _ys_core_clear_focus_header_image_config('ys_core.header_settings');
+            $this->clearFocusHeaderImageConfig('ys_core.header_settings');
           }
         }
         else {
-          _ys_core_clear_focus_header_image_config('ys_core.header_settings');
+          $this->clearFocusHeaderImageConfig('ys_core.header_settings');
         }
       }
     }
@@ -156,7 +165,7 @@ class PreprocessHooks {
   #[Hook('preprocess_menu')]
   public function preprocessMenu(&$variables) {
     if ($variables['menu_name'] === 'admin') {
-      _ys_core_attach_dashboard_badge($variables);
+      $this->attachDashboardBadge($variables);
     }
     if ($variables['menu_name'] == 'main') {
       // If submenu, add the top level link as the first link in the submenu.
@@ -235,7 +244,7 @@ class PreprocessHooks {
     // and applies the with-icon class plus data-link-type="external" attribute
     // automatically.
     if (!empty($variables['items'])) {
-      _ys_core_apply_external_source_to_menu_items($variables['items']);
+      $this->applyExternalSourceToMenuItems($variables['items']);
     }
   }
 
@@ -445,6 +454,135 @@ class PreprocessHooks {
   #[Hook('preprocess_textarea')]
   public function preprocessTextarea(&$variables) {
     FormErrorDescription::preprocessControl($variables);
+  }
+
+  /**
+   * Replaces menu item URLs with external source URLs where applicable.
+   *
+   * Recursively walks the menu tree. When an item points to a node whose
+   * field_external_source field has a value, the item's Url is replaced with a
+   * Url built from that external URI. This mirrors the behavior of the
+   * canonical-page redirect in ExternalSourceRedirectSubscriber so menu links
+   * resolve to the same destination as visiting the node directly.
+   *
+   * @param array $items
+   *   The menu items render array (mutated by reference).
+   */
+  protected function applyExternalSourceToMenuItems(array &$items) {
+    $node_storage = $this->entityTypeManager->getStorage('node');
+
+    foreach ($items as &$item) {
+      if (!empty($item['url'])
+        && $item['url'] instanceof Url
+        && $item['url']->isRouted()
+        && $item['url']->getRouteName() === 'entity.node.canonical'
+      ) {
+        $route_parameters = $item['url']->getRouteParameters();
+        if (!empty($route_parameters['node'])) {
+          $node = $node_storage->load($route_parameters['node']);
+          if ($node
+            && $node->hasField('field_external_source')
+            && !$node->get('field_external_source')->isEmpty()
+          ) {
+            $external_uri = $node->get('field_external_source')->first()->getValue()['uri'] ?? NULL;
+            if (!empty($external_uri)) {
+              try {
+                $item['url'] = Url::fromUri($external_uri);
+              }
+              catch (\Exception $e) {
+                // Invalid URI; leave the original (internal) Url in place.
+              }
+            }
+          }
+        }
+      }
+      if (!empty($item['below'])) {
+        $this->applyExternalSourceToMenuItems($item['below']);
+      }
+    }
+  }
+
+  /**
+   * Helper function to clear the focus header image config.
+   *
+   * @param string $configName
+   *   The name of the config to clear the focus header on.
+   */
+  protected function clearFocusHeaderImageConfig($configName) {
+    $config = $this->configFactory->getEditable($configName);
+    $config->clear('focus_header_image')->save();
+
+    $headerSettingsPath = Url::fromRoute('ys_core.admin_header_settings')->toString();
+    $message = $this->t(
+      'Note, the focus header image has been deleted.  You may set a new one in the <a href=":header_settings_path">header settings form<a>.',
+      [
+        ':header_settings_path' => $headerSettingsPath,
+      ]
+    );
+
+    $this->messenger->addError($message);
+  }
+
+  /**
+   * Attaches the unread-announcements badge to the Dashboard admin menu link.
+   *
+   * Wraps the link title in an inline template that includes a #lazy_builder
+   * placeholder. This keeps the surrounding admin menu render cache shared
+   * across users while the count is resolved per-user at render time.
+   */
+  public function attachDashboardBadge(array &$variables) {
+    if ($this->currentUser->isAnonymous()) {
+      return;
+    }
+    if (static::attachDashboardBadgeWalk($variables['items'])) {
+      $variables['#attached']['library'][] = 'ys_core/dashboard_badge';
+    }
+  }
+
+  /**
+   * Recursively walks menu items looking for the Dashboard link to badge.
+   *
+   * The admin menu nests its real top-level entries under a root
+   * `system.admin` wrapper, so we cannot assume the link is at depth 0.
+   *
+   * The #lazy_builder deliberately takes no arguments -- do not "helpfully"
+   * pass the uid. The placeholder's parent is core's toolbar, render cached as
+   * `keys: ['toolbar'], contexts: ['user.permissions']`, so a single entry is
+   * shared by every user holding the same permissions, and a placeholder's own
+   * cache metadata cannot make it vary per user (createPlaceholder() returns
+   * only #markup and #attached). The token is a hash of the placeholder array,
+   * arguments included, so a uid baked in here is one editor's uid frozen into
+   * an entry everyone else reads: they would see that editor's count, and
+   * clearing their own read state could not invalidate an entry tagged for
+   * somebody else. Resolving the viewer inside the lazy builder keeps the
+   * placeholder user-agnostic and correct for whoever it is replaced for.
+   */
+  protected static function attachDashboardBadgeWalk(array &$items): bool {
+    $found = FALSE;
+    foreach ($items as &$item) {
+      $url = $item['url'] ?? NULL;
+      if ($url instanceof Url && $url->isRouted() && $url->getRouteName() === 'ys_core.admin_dashboard') {
+        $item['title'] = [
+          '#type' => 'inline_template',
+          '#template' => '{{ label }}{{ badge }}',
+          '#context' => [
+            'label' => $item['title'],
+            'badge' => [
+              '#lazy_builder' => [
+                'ys_core.dashboard_toolbar_lazy_builders:renderBadge',
+                [],
+              ],
+              '#create_placeholder' => TRUE,
+            ],
+          ],
+        ];
+        $found = TRUE;
+      }
+      if (!empty($item['below']) && is_array($item['below'])) {
+        $found = static::attachDashboardBadgeWalk($item['below']) || $found;
+      }
+    }
+    return $found;
   }
 
 }

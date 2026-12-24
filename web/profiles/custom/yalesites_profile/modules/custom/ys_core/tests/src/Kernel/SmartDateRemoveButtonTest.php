@@ -7,6 +7,7 @@ use Drupal\Core\Field\FieldDefinitionInterface;
 use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\Core\Form\FormState;
 use Drupal\ys_core\Hook\FormHooks;
+use Drupal\ys_core\Menu\MenuLinkDraftState;
 
 /**
  * Tests that Smart Date rows keep one remove control on Drupal 11.4.
@@ -24,14 +25,6 @@ class SmartDateRemoveButtonTest extends YsKernelTestBase {
    * {@inheritdoc}
    */
   protected static $modules = ['system', 'user', 'field'];
-
-  /**
-   * {@inheritdoc}
-   */
-  protected function setUp(): void {
-    parent::setUp();
-    require_once __DIR__ . '/../../../ys_core.module';
-  }
 
   /**
    * Runs the complete-form alter for a field of the given type.
@@ -53,6 +46,7 @@ class SmartDateRemoveButtonTest extends YsKernelTestBase {
       $this->container->get('current_user'),
       $this->container->get('entity_type.manager'),
       $this->container->get('request_stack'),
+      $this->createMock(MenuLinkDraftState::class),
     );
     $hooks->fieldWidgetCompleteFormAlter($form, new FormState(), ['items' => $items]);
     return $form['widget'];

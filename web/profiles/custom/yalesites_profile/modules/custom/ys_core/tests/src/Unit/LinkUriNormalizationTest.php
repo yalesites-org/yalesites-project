@@ -3,6 +3,7 @@
 namespace Drupal\Tests\ys_core\Unit;
 
 use Drupal\Tests\UnitTestCase;
+use Drupal\ys_core\Hook\FormHooks;
 
 /**
  * Tests the link URI normalisation applied to every core link widget.
@@ -28,20 +29,12 @@ use Drupal\Tests\UnitTestCase;
 class LinkUriNormalizationTest extends UnitTestCase {
 
   /**
-   * {@inheritdoc}
-   */
-  protected function setUp(): void {
-    parent::setUp();
-    require_once dirname(__DIR__, 3) . '/ys_core.module';
-  }
-
-  /**
    * Malformed URIs are corrected and well-formed ones are left alone.
    *
    * @dataProvider uriProvider
    */
   public function testNormalization(string $input, string $expected): void {
-    $this->assertSame($expected, _ys_core_normalize_bare_domain_uri($input));
+    $this->assertSame($expected, FormHooks::normalizeBareDomainUri($input));
   }
 
   /**
@@ -146,7 +139,7 @@ class LinkUriNormalizationTest extends UnitTestCase {
    */
   public function testAllowedProtocolsAreNeverRewritten(string $scheme): void {
     $uri = $scheme . '://example.com';
-    $this->assertSame($uri, _ys_core_normalize_bare_domain_uri($uri));
+    $this->assertSame($uri, FormHooks::normalizeBareDomainUri($uri));
   }
 
   /**

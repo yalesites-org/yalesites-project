@@ -7,6 +7,7 @@ use Drupal\Core\Session\AnonymousUserSession;
 use Drupal\Core\Url;
 use Drupal\user\Entity\User;
 use Drupal\ys_core\DashboardAnnouncements;
+use Drupal\ys_core\Hook\PreprocessHooks;
 
 /**
  * Tests the unread-announcements badge on the Dashboard admin menu link.
@@ -14,7 +15,7 @@ use Drupal\ys_core\DashboardAnnouncements;
  * The badge is only correct if its placeholder stays user-agnostic and resolves
  * the viewer at replacement time; the attach site explains why at length.
  *
- * @see _ys_core_attach_dashboard_badge_walk()
+ * @see \Drupal\ys_core\Hook\PreprocessHooks::attachDashboardBadgeWalk()
  *
  * @group ys_core
  * @group yalesites
@@ -105,13 +106,13 @@ class DashboardToolbarBadgeTest extends YsKernelTestBase {
    * Mirrors the real admin menu shape: the Dashboard link is nested under the
    * `system.admin` root wrapper rather than sitting at depth 0.
    *
-   * Calls the badge attach helper rather than ys_core_preprocess_menu(), which
+   * Calls the badge attach helper rather than preprocessMenu(), which
    * only dispatches to it on the `admin` menu. The wrapper also rewrites node
    * menu links from field_external_source, which would drag the whole node
    * entity system into a test about the toolbar badge.
    *
    * @return array
-   *   The badge element ys_core_preprocess_menu() attached to the link title.
+   *   The badge element preprocessMenu() attached to the link title.
    */
   protected function buildBadgePlaceholder(User $account): array {
     \Drupal::currentUser()->setAccount($account);
@@ -132,7 +133,7 @@ class DashboardToolbarBadgeTest extends YsKernelTestBase {
         ],
       ],
     ];
-    _ys_core_attach_dashboard_badge($variables);
+    \Drupal::service(PreprocessHooks::class)->attachDashboardBadge($variables);
 
     return $variables['items']['system.admin']['below']['ys_core.admin_dashboard']['title']['#context']['badge'];
   }

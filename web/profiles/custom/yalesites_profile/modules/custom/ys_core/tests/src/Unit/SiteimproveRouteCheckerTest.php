@@ -9,7 +9,7 @@ use Drupal\ys_core\SiteimproveRouteChecker;
  * Characterisation tests for the SiteImprove load rule.
  *
  * Pins the current behaviour of the logic extracted from
- * _ys_core_should_load_siteimprove(): SiteImprove loads on front-facing pages
+ * PageHooks::pageAttachments(): SiteImprove loads on front-facing pages
  * and is suppressed on admin and content-authoring routes/paths.
  *
  * @coversDefaultClass \Drupal\ys_core\SiteimproveRouteChecker

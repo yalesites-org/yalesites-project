@@ -69,4 +69,7 @@ services:
     arguments: ['@container.namespaces', '@cache.default', '@module_handler']
     tags:
       - { name: 'default_plugin_manager' }
-
+  # Menu link state shared by the node form and the menu link entity hooks.
+  ys_core.menu_link_draft_state:
+    class: Drupal\ys_core\Menu\MenuLinkDraftState
+    arguments: ['@entity.repository']

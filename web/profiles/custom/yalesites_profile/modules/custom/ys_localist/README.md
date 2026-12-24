@@ -56,7 +56,7 @@ Localist matches an event's location to a Yale Location (`event_place`) term by 
 
 ### Read-only fields on the event form
 
-`_ys_core_disable_event_fields()` in `ys_core.module` locks the fields the import overwrites, using core Form API (`#disabled` plus a description linked to the input):
+`FormHooks::disableEventFields()` in `ys_core` locks the fields the import overwrites, using core Form API (`#disabled` plus a description linked to the input):
 
 - Yale Location (`field_event_place`) and Room (`field_event_room`) are always read-only. Both live in the "Localist data" tab.
 - Stream URL and stream embed code are read-only on Localist events only. A Localist event is one where `field_localist_id` has a value. On other events editors can edit them.
