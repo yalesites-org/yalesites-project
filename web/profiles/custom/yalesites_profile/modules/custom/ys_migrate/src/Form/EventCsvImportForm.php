@@ -212,6 +212,10 @@ class EventCsvImportForm extends FormBase {
       '#button_type' => 'primary',
     ];
 
+    // The batch returns the editor to this form, where the import summary is
+    // shown; this announces it to screen readers.
+    $form['#attached']['library'][] = 'ys_migrate/import_summary';
+
     return $form;
   }
 
@@ -252,7 +256,7 @@ class EventCsvImportForm extends FormBase {
     $unknown = $this->csvValidator->getUnknownEventColumns($validation_result['headers']);
     if (!empty($unknown)) {
       $this->messenger->addWarning($this->t(
-        'These columns are not recognised and will be ignored: @columns',
+        'These columns are not recognized and will be ignored: @columns',
         ['@columns' => implode(', ', $unknown)]
       ));
     }
@@ -299,6 +303,7 @@ class EventCsvImportForm extends FormBase {
         'import_service_id' => 'ys_migrate.event_import',
         'skip_duplicates' => $skip_duplicates,
         'entity_label' => 'event',
+        'entity_label_plural' => 'events',
         'import_options' => ['publish' => $publish],
       ],
       $data,

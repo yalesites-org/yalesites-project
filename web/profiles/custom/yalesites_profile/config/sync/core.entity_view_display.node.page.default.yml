@@ -117,6 +117,13 @@ third_party_settings:
               - ys_taxonomy_display_block
         ys_layout_banner:
           all_regions:
+            'Custom block types':
+              - cta_banner
+              - grand_hero
+              - image_banner
+              - content_spotlight
+              - content_spotlight_portrait
+              - video_banner
             'Inline blocks':
               - 'inline_block:cta_banner'
               - 'inline_block:grand_hero'
@@ -460,7 +467,6 @@ third_party_settings:
           all_regions:
             - 'Chaos Tools'
             - 'Content fields'
-            - 'Custom block types'
             - Devel
             - Forms
             - Help
