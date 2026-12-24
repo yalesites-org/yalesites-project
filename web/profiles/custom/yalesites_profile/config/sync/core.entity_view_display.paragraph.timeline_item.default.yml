@@ -1,0 +1,51 @@
+uuid: 2b8ca403-2ed8-47ab-9808-cf3f3d94522d
+langcode: en
+status: true
+dependencies:
+  config:
+    - core.entity_view_mode.media.card_list_3_2
+    - field.field.paragraph.timeline_item.field_heading
+    - field.field.paragraph.timeline_item.field_media
+    - field.field.paragraph.timeline_item.field_text
+    - field.field.paragraph.timeline_item.field_timeline_date
+    - paragraphs.paragraphs_type.timeline_item
+  module:
+    - text
+id: paragraph.timeline_item.default
+targetEntityType: paragraph
+bundle: timeline_item
+mode: default
+content:
+  field_heading:
+    type: text_default
+    label: hidden
+    settings: {  }
+    third_party_settings: {  }
+    weight: 1
+    region: content
+  field_media:
+    type: entity_reference_entity_view
+    label: hidden
+    settings:
+      view_mode: card_list_3_2
+      link: false
+    third_party_settings: {  }
+    weight: 3
+    region: content
+  field_text:
+    type: text_default
+    label: hidden
+    settings: {  }
+    third_party_settings: {  }
+    weight: 2
+    region: content
+  field_timeline_date:
+    type: string
+    label: hidden
+    settings:
+      link_to_entity: false
+    third_party_settings: {  }
+    weight: 0
+    region: content
+hidden:
+  search_api_excerpt: true

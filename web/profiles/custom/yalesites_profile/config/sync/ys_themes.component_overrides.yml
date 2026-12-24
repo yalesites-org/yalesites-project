@@ -254,6 +254,13 @@ tiles:
       top: Top
       bottom: Bottom
     default: bottom
+timeline:
+  field_style_variation:
+    values:
+      vertical: Vertical
+      collapsed: 'Vertical + collapsed'
+      horizontal: Horizontal
+    default: vertical
 facts:
   field_style_width:
     values:

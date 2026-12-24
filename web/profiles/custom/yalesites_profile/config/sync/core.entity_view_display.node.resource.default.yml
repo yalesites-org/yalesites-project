@@ -158,6 +158,43 @@ third_party_settings:
         - ys_layout_two_column_30_70
         - ys_layout_two_column_50_50
         - ys_layout_three_column_33_33_33
+      denylisted_blocks:
+        ys_layout_banner:
+          all_regions:
+            'Inline blocks':
+              - 'inline_block:timeline'
+            'Custom block types':
+              - timeline
+        ys_layout_page_meta:
+          all_regions:
+            'Inline blocks':
+              - 'inline_block:timeline'
+            'Custom block types':
+              - timeline
+        ys_layout_three_column_33_33_33:
+          all_regions:
+            'Inline blocks':
+              - 'inline_block:timeline'
+            'Custom block types':
+              - timeline
+        ys_layout_two_column:
+          all_regions:
+            'Inline blocks':
+              - 'inline_block:timeline'
+            'Custom block types':
+              - timeline
+        ys_layout_two_column_30_70:
+          all_regions:
+            'Inline blocks':
+              - 'inline_block:timeline'
+            'Custom block types':
+              - timeline
+        ys_layout_two_column_50_50:
+          all_regions:
+            'Inline blocks':
+              - 'inline_block:timeline'
+            'Custom block types':
+              - timeline
 id: node.resource.default
 targetEntityType: node
 bundle: resource

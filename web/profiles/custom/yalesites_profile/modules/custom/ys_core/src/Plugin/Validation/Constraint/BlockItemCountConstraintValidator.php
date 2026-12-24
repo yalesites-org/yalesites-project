@@ -7,7 +7,7 @@ use Symfony\Component\Validator\Constraint;
 use Symfony\Component\Validator\ConstraintValidator;
 
 /**
- * Validates item counts on Tabs, Quick Links, Link Grid, Gallery, Media Grid.
+ * Validates item counts on blocks that hold a list of items.
  *
  * The limits match the field descriptions editors see and the messages match
  * js/block-form.js, so the browser and server say the same thing.
@@ -21,6 +21,8 @@ class BlockItemCountConstraintValidator extends ConstraintValidator {
    * 'items' counts every value of the field, 'links' counts link values that
    * have a URI, and 'nested_links' counts the filled links across every list
    * paragraph in the field (Link Grid).
+   *
+   * A 'message' replaces the generated sentence.
    *
    * Link Grid has no documented limit. It keeps the 3 to 9 range it
    * effectively had on Drupal 10, where the Quick Links rule counted its rows.
@@ -63,6 +65,14 @@ class BlockItemCountConstraintValidator extends ConstraintValidator {
       'max' => 0,
       'type' => 'gallery items',
     ],
+    'timeline' => [
+      'field' => 'field_timeline_items',
+      'mode' => 'items',
+      'min' => 1,
+      'max' => 0,
+      'type' => 'events',
+      'message' => 'Add at least one event.',
+    ],
   ];
 
   /**
@@ -98,6 +108,9 @@ class BlockItemCountConstraintValidator extends ConstraintValidator {
    *   The number of items found.
    */
   public static function message(array $limit, int $count): string {
+    if (isset($limit['message'])) {
+      return $limit['message'];
+    }
     $range = $limit['max'] > 0
       ? sprintf('must be between %d and %d.', $limit['min'], $limit['max'])
       : sprintf('must be %d or more.', $limit['min']);

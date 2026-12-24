@@ -48,6 +48,7 @@ auto_added_reusable_block_content_bundles:
   resource_portrait_grid: resource_portrait_grid
   tabs: tabs
   text: text
+  timeline: timeline
   tiles: tiles
   video: video
   video_banner: video_banner

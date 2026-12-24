@@ -131,6 +131,17 @@ class BlockItemCountConstraintValidatorTest extends UnitTestCase {
   }
 
   /**
+   * Timeline needs one event, with the wording from the design handoff.
+   */
+  public function testTimeline(): void {
+    $make = fn(array $items) => $this->block('timeline', 'field_timeline_items', $this->list($items));
+    $this->assertSame(['Add at least one event.'], $this->violations($make([])));
+    $this->assertSame(['field_timeline_items'], $this->paths);
+    $this->assertSame([], $this->violations($make([1])));
+    $this->assertSame([], $this->violations($make(range(1, 40))));
+  }
+
+  /**
    * Other block types are left alone.
    */
   public function testOtherBundleIgnored(): void {

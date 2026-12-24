@@ -1,0 +1,24 @@
+uuid: 80402525-38ea-443c-8c99-4174f0e4971d
+langcode: en
+status: true
+dependencies:
+  config:
+    - block_content.type.timeline
+    - field.storage.block_content.field_text
+    - filter.format.restricted_html
+  module:
+    - text
+id: block_content.timeline.field_text
+field_name: field_text
+entity_type: block_content
+bundle: timeline
+label: 'Intro text'
+description: 'One or two sentences about what the timeline covers.'
+required: false
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings:
+  allowed_formats:
+    - restricted_html
+field_type: text_long
