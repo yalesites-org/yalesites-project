@@ -1,11 +1,14 @@
 name: YaleSites core
 type: module
 description: YaleSites Core Configuation
-core_version_requirement: '^9 || ^10'
+core_version_requirement: '^9 || ^10 || ^11'
 package: YaleSites
 dependencies:
   - multivalue_form_element
   - media_library_form_element
   - role_delegation
   - cas
+  - paragraphs
+  - linkit
+  - entity_reference_revisions
   - ys_media

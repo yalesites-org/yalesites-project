@@ -39,14 +39,23 @@ class ContentExportBuilder {
   ];
 
   /**
-   * The date column specific to each content type.
+   * The date columns specific to each content type.
    *
-   * Keyed by bundle, then by field machine name, with the column header as the
-   * value. Headers match the wording editors already see on the matching Manage
-   * screen. Bundles absent from this map export no date column.
+   * Keyed by bundle, then by field machine name (or the event_start/event_end
+   * pseudo keys), with the column header as the value. Headers match the
+   * wording editors already see on the matching Manage screen, or for posts,
+   * which have no date column there, the field's own label (also the header
+   * the Post CSV importer reads). Events add Start and End, the headers the
+   * Event CSV importer reads, since the readable Dates cell cannot be read
+   * back in. Bundles absent from this map export no date column.
    */
   const BUNDLE_DATE = [
-    'event' => ['field_event_date' => 'Dates'],
+    'post' => ['field_publish_date' => 'Publish Date'],
+    'event' => [
+      'field_event_date' => 'Dates',
+      'event_start' => 'Start',
+      'event_end' => 'End',
+    ],
     'resource' => ['field_publish_date' => 'Resource Publication Date'],
   ];
 
@@ -72,6 +81,49 @@ class ContentExportBuilder {
   const UPDATED_FORMAT = 'Y-m-d H:i';
 
   /**
+   * Further content columns specific to each content type.
+   *
+   * Keyed by bundle, then by field machine name (or the event_website_text and
+   * display_name pseudo keys), with the column header as the value. Events and
+   * profiles carry the fields their CSV importer reads, under its own headers,
+   * so an export can be backed up, or edited and imported again.
+   *
+   * Profiles follow the Profile CSV importer's template, in its order. Display
+   * Name repeats Title because the importer requires that header; Title stays
+   * first so existing spreadsheets keep their column order. Affiliation,
+   * Audience and Tags are already in the row under the importer's headers, and
+   * the importer reads Custom Vocab as Custom Vocabulary, so none of them
+   * repeat.
+   */
+  const BUNDLE_CONTENT = [
+    'event' => [
+      'field_event_description' => 'Description',
+      'field_event_location_details' => 'Location Details',
+      'field_localist_event_experience' => 'Event Experience',
+      'field_event_cta' => 'Event Website',
+      'event_website_text' => 'Event Website Text',
+      'field_ticket_cost' => 'Ticket Cost',
+      'field_ticket_registration_url' => 'Ticket Registration URL',
+      'field_stream_url' => 'Stream URL',
+    ],
+    'profile' => [
+      'display_name' => 'Display Name',
+      'field_first_name' => 'First Name',
+      'field_last_name' => 'Last Name',
+      'field_honorific_prefix' => 'Honorific Prefix',
+      'field_pronouns' => 'Pronouns',
+      'field_position' => 'Position',
+      'field_subtitle' => 'Subtitle',
+      'field_department' => 'Department',
+      'field_email' => 'Email',
+      'field_telephone' => 'Telephone',
+      'field_address' => 'Address',
+      'field_teaser_title' => 'Teaser Title',
+      'field_teaser_text' => 'Teaser Text',
+    ],
+  ];
+
+  /**
    * Returns the ordered export columns for a content type.
    *
    * @param string $bundle
@@ -79,7 +131,8 @@ class ContentExportBuilder {
    *
    * @return array
    *   Ordered map of column key (a node field name, or one of the pseudo keys
-   *   title/url/published/cas_protected) to its header label.
+   *   title/url/published/cas_protected/event_start/event_end/
+   *   event_website_text/display_name) to its header label.
    */
   public static function getColumns(string $bundle): array {
     // The date column sits immediately after Title so the file reads in roughly
@@ -93,6 +146,7 @@ class ContentExportBuilder {
     ];
     $columns += self::SHARED_TAXONOMY;
     $columns += self::BUNDLE_TAXONOMY[$bundle] ?? [];
+    $columns += self::BUNDLE_CONTENT[$bundle] ?? [];
     // Updated and Last Updated By close every row, after the columns earlier
     // exports already had, so a spreadsheet built against those keeps working.
     $columns[self::BUNDLE_UPDATED[$bundle] ?? 'revision_timestamp'] = 'Updated';
@@ -129,6 +183,7 @@ class ContentExportBuilder {
   protected static function cellValue(NodeInterface $node, string $key, DateFormatterInterface $date_formatter): string {
     switch ($key) {
       case 'title':
+      case 'display_name':
         return (string) $node->label();
 
       case 'url':
@@ -143,6 +198,10 @@ class ContentExportBuilder {
 
       case 'field_event_date':
         return self::eventDates($node, $date_formatter);
+
+      case 'event_start':
+      case 'event_end':
+        return self::eventBoundary($node, $key, $date_formatter);
 
       case 'field_publish_date':
         return self::publishDate($node);
@@ -159,6 +218,37 @@ class ContentExportBuilder {
         // empty cell for it, and so does the export.
         $user = $node->getRevisionUser();
         return $user ? (string) $user->getDisplayName() : '';
+
+      case 'field_event_description':
+      case 'field_event_location_details':
+      case 'field_ticket_cost':
+      case 'field_first_name':
+      case 'field_last_name':
+      case 'field_honorific_prefix':
+      case 'field_pronouns':
+      case 'field_position':
+      case 'field_department':
+      case 'field_email':
+      case 'field_telephone':
+      case 'field_teaser_title':
+        return $node->hasField($key) ? (string) $node->get($key)->value : '';
+
+      case 'field_subtitle':
+      case 'field_address':
+      case 'field_teaser_text':
+        if (!$node->hasField($key)) {
+          return '';
+        }
+        $item = $node->get($key);
+        return self::plainText((string) $item->value, $item->format);
+
+      case 'field_event_cta':
+      case 'field_ticket_registration_url':
+      case 'field_stream_url':
+        return $node->hasField($key) ? self::linkAddress((string) $node->get($key)->uri) : '';
+
+      case 'event_website_text':
+        return $node->hasField('field_event_cta') ? (string) $node->get('field_event_cta')->title : '';
 
       default:
         // Any remaining column is assumed to be an entity reference, so a new
@@ -191,8 +281,55 @@ class ContentExportBuilder {
    *   no dates.
    */
   protected static function eventDates(NodeInterface $node, DateFormatterInterface $date_formatter): string {
-    if (!$node->hasField('field_event_date')) {
+    $rendered = [];
+    foreach (self::eventInstances($node) as [$start, $end]) {
+      $rendered[] = self::eventInstance($start, $end, $date_formatter);
+    }
+    return implode(', ', $rendered);
+  }
+
+  /**
+   * Returns the start or end of an event's first occurrence.
+   *
+   * Written in the format the Event CSV importer reads: Y-m-d H:i, or the
+   * date alone for an all-day occurrence, which the importer reads back as
+   * all day. Only the first occurrence is written because the importer
+   * creates one date per event; the Dates column still lists them all.
+   *
+   * @param \Drupal\node\NodeInterface $node
+   *   The event node.
+   * @param string $key
+   *   The pseudo column key, event_start or event_end.
+   * @param \Drupal\Core\Datetime\DateFormatterInterface $date_formatter
+   *   The date formatter.
+   *
+   * @return string
+   *   The formatted start or end, or an empty string when the event has no
+   *   dates.
+   */
+  protected static function eventBoundary(NodeInterface $node, string $key, DateFormatterInterface $date_formatter): string {
+    $instances = self::eventInstances($node);
+    if (!$instances) {
       return '';
+    }
+
+    [$start, $end] = $instances[0];
+    $format = self::isAllDay($start, $end, $date_formatter) ? 'Y-m-d' : 'Y-m-d H:i';
+    return $date_formatter->format($key === 'event_start' ? $start : $end, 'custom', $format);
+  }
+
+  /**
+   * Lists an event's occurrences as [start, end] timestamps, oldest first.
+   *
+   * @param \Drupal\node\NodeInterface $node
+   *   The event node.
+   *
+   * @return array
+   *   The occurrences, or an empty array when the event has no dates.
+   */
+  protected static function eventInstances(NodeInterface $node): array {
+    if (!$node->hasField('field_event_date')) {
+      return [];
     }
 
     $instances = [];
@@ -207,11 +344,70 @@ class ContentExportBuilder {
     }
     usort($instances, fn(array $a, array $b) => $a <=> $b);
 
-    $rendered = [];
-    foreach ($instances as [$start, $end]) {
-      $rendered[] = self::eventInstance($start, $end, $date_formatter);
+    return $instances;
+  }
+
+  /**
+   * Writes a link field's stored URI as the address an editor would type.
+   *
+   * Paths on this site are stored with an internal: or entity: scheme that
+   * nobody types; they are written back as the path itself, which is also
+   * what the Event CSV importer accepts.
+   *
+   * @param string $uri
+   *   The stored URI, or an empty string.
+   *
+   * @return string
+   *   The address.
+   */
+  protected static function linkAddress(string $uri): string {
+    if (str_starts_with($uri, 'internal:')) {
+      return substr($uri, strlen('internal:'));
     }
-    return implode(', ', $rendered);
+    if (str_starts_with($uri, 'entity:')) {
+      return '/' . substr($uri, strlen('entity:'));
+    }
+    return $uri;
+  }
+
+  /**
+   * Writes a formatted text field as the plain text the Profile importer reads.
+   *
+   * The Profile CSV importer saves these cells with no text format, so the
+   * profile shows them as plain text and any markup in a cell would show as
+   * literal tags. Markup is therefore turned into text: a line break and the
+   * end of a paragraph become a newline and a blank line, so the cell keeps
+   * the value's lines. The platform's plain text format does not show those
+   * newlines as line breaks, so a profile the importer creates from the cell
+   * shows it on one line. Emphasis is lost, since the importer could not store
+   * it. A value saved with no format or as plain text, as the importer itself
+   * saves one, is already plain text and is written as stored.
+   *
+   * @param string $value
+   *   The stored value.
+   * @param string|null $format
+   *   The stored text format id, or NULL when none was saved.
+   *
+   * @return string
+   *   The value as plain text.
+   */
+  protected static function plainText(string $value, ?string $format): string {
+    if ($format === NULL || $format === '' || $format === 'plain_text') {
+      return $value;
+    }
+
+    // Line breaks in the markup source carry no meaning; only tags do.
+    $text = preg_replace('/[ \t\r\n]+/', ' ', $value);
+    $text = preg_replace('/<br\s*\/?>/i', "\n", $text);
+    $text = preg_replace('/<\/p\s*>/i', "\n\n", $text);
+    // Tags come off before entities are decoded, so an escaped "&lt;b&gt;"
+    // the editor typed is kept as text.
+    $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $text = str_replace("\u{00A0}", ' ', $text);
+    $text = preg_replace('/ *\n */', "\n", $text);
+    $text = preg_replace('/\n{3,}/', "\n\n", $text);
+
+    return trim($text);
   }
 
   /**
@@ -280,18 +476,19 @@ class ContentExportBuilder {
   }
 
   /**
-   * Returns a resource's publication date.
+   * Returns a post's or resource's publish date.
    *
    * The field is date-only, stored as Y-m-d, which is already the format the
-   * Manage Resources column renders. The stored value is emitted verbatim so
-   * there is no timestamp round-trip whose only possible effect would be
-   * shifting the date by a day across a timezone boundary.
+   * Manage Resources column renders and the Post CSV importer reads. The
+   * stored value is emitted verbatim so there is no timestamp round-trip whose
+   * only possible effect would be shifting the date by a day across a timezone
+   * boundary.
    *
    * @param \Drupal\node\NodeInterface $node
-   *   The resource node.
+   *   The post or resource node.
    *
    * @return string
-   *   The publication date, or an empty string when unset.
+   *   The publish date, or an empty string when unset.
    */
   protected static function publishDate(NodeInterface $node): string {
     if (!$node->hasField('field_publish_date')) {
@@ -355,6 +552,11 @@ class ContentExportBuilder {
    * helper would mean ys_content_export (which depends only on node) taking a
    * dependency on a heavier module to reuse six lines; see
    * yalesites-org/YaleSites-Internal#1759.
+   *
+   * The resource and profile CSV imports reverse this in
+   * \Drupal\ys_migrate\Service\CsvValidatorService::removeFormulaGuard(), so
+   * an exported file can be imported back. A change to which values are
+   * guarded must be made there too.
    *
    * @param string $value
    *   The raw cell value.

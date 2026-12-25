@@ -11,6 +11,7 @@ use Drupal\Core\Form\FormBuilderInterface;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
+use Drupal\ys_views_basic\Service\ExposedTaxonomyFilterOptions;
 use Drupal\ys_views_basic\ViewsBasicManager;
 use Drupal\ys_views_basic\Service\EventsCalendar;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -291,8 +292,9 @@ class EventCalendarFilterForm extends FormBase {
     if (!empty($exposedFilterOptions['show_category_filter'])) {
       $category_element = $this->createFilterElement(
         'Category',
-        $this->getTaxonomyOptions('event_category', $paramsDecoded['category_included_terms'] ?? NULL),
-        $currentValues['category']
+        $this->getTaxonomyOptions('event_category', $paramsDecoded['category_included_terms'] ?? NULL, $paramsDecoded['terms_exclude'] ?? []),
+        $currentValues['category'],
+        'event_category'
       );
       // Remove AJAX from filter element.
       unset($category_element['#ajax']);
@@ -304,8 +306,9 @@ class EventCalendarFilterForm extends FormBase {
     if (!empty($exposedFilterOptions['show_audience_filter'])) {
       $audience_element = $this->createFilterElement(
         'Audience',
-        $this->getTaxonomyOptions('audience', $paramsDecoded['audience_included_terms'] ?? NULL),
-        $currentValues['audience']
+        $this->getTaxonomyOptions('audience', $paramsDecoded['audience_included_terms'] ?? NULL, $paramsDecoded['terms_exclude'] ?? []),
+        $currentValues['audience'],
+        'audience'
       );
       // Remove AJAX from filter element.
       unset($audience_element['#ajax']);
@@ -322,8 +325,9 @@ class EventCalendarFilterForm extends FormBase {
 
       $custom_vocab_element = $this->createFilterElement(
         $custom_vocab_label,
-        $this->getTaxonomyOptions('custom_vocab', $paramsDecoded['custom_vocab_included_terms'] ?? NULL),
-        $currentValues['custom_vocab']
+        $this->getTaxonomyOptions('custom_vocab', $paramsDecoded['custom_vocab_included_terms'] ?? NULL, $paramsDecoded['terms_exclude'] ?? []),
+        $currentValues['custom_vocab'],
+        'custom_vocab'
       );
       // Remove AJAX from filter element.
       unset($custom_vocab_element['#ajax']);
@@ -366,12 +370,24 @@ class EventCalendarFilterForm extends FormBase {
    *   The filter options.
    * @param mixed $default_value
    *   The default value.
+   * @param string $vocabulary
+   *   The vocabulary the options come from, used for cache tags.
    *
    * @return array
    *   The filter element array.
    */
-  private function createFilterElement(string $title, array $options, $default_value): array {
+  private function createFilterElement(string $title, array $options, $default_value, string $vocabulary): array {
+    // The options depend on the vocabulary's terms and on event content, so a
+    // cached page must be cleared when either changes. Without these tags a
+    // page cached while the list was empty never refreshes.
+    $cache = [
+      'tags' => ['taxonomy_term_list:' . $vocabulary, 'node_list:event'],
+    ];
+    if (!$options) {
+      return ExposedTaxonomyFilterOptions::emptyFilterElement($this->t('@title', ['@title' => $title])) + ['#cache' => $cache];
+    }
     return [
+      '#cache' => $cache,
       '#type' => 'select',
       '#title' => $this->t('@title', ['@title' => $title]),
       '#options' => $options,
@@ -394,11 +410,16 @@ class EventCalendarFilterForm extends FormBase {
    *   The vocabulary machine name.
    * @param mixed $parent_term_id
    *   The parent term ID from widget configuration, if any.
+   * @param array $excluded
+   *   The widget's excluded terms: plain ids, or legacy target_id arrays.
+   *   They are never offered, since picking one would return no events.
    *
    * @return array
    *   The taxonomy options.
    */
-  private function getTaxonomyOptions(string $vocabulary, $parent_term_id = NULL): array {
+  private function getTaxonomyOptions(string $vocabulary, $parent_term_id = NULL, array $excluded = []): array {
+    $excluded = array_map(fn ($term) => (int) (is_array($term) ? $term['target_id'] : $term), $excluded);
+
     // If a parent term is selected in the widget, show only its children.
     if (!empty($parent_term_id)) {
       $options = [];
@@ -413,13 +434,13 @@ class EventCalendarFilterForm extends FormBase {
         }
       }
 
-      return $options;
+      return ExposedTaxonomyFilterOptions::reduceTermsForExposure($options, $excluded);
     }
 
     // Default behavior: show all parent terms.
     $options = $this->viewsBasicManager->getTaxonomyParents($vocabulary);
     unset($options['']);
-    return $options;
+    return ExposedTaxonomyFilterOptions::reduceTermsForExposure($options, $excluded);
   }
 
   /**

@@ -333,15 +333,15 @@ class ColorTokenResolverTest extends UnitTestCase {
    * The 'default' swatch is labelled with the option's own label when given.
    *
    * Editors read the swatch label, not the hidden select, so the agreed
-   * "Default - No Color" wording has to reach the swatch (YaleSites-Internal
+   * "Default - White" wording has to reach the swatch (YaleSites-Internal
    * #1777).
    *
    * @covers ::buildColorInfo
    */
   public function testBuildColorInfoForDefaultOptionUsesOptionLabel(): void {
     $resolver = $this->createResolver($this->fixturePath);
-    $info = $resolver->buildColorInfo('default', 'some-var', 'Default - No Color');
-    $this->assertSame('Default - No Color', $info['token_name']);
+    $info = $resolver->buildColorInfo('default', 'some-var', 'Default - White');
+    $this->assertSame('Default - White', $info['token_name']);
     $this->assertSame('#ffffff', $info['hex']);
   }
 
@@ -760,7 +760,7 @@ class ColorTokenResolverTest extends UnitTestCase {
     $element = [
       '#title' => 'Section Theme',
       '#default_value' => 'one',
-      '#options' => ['default' => 'Default - No Color', 'one' => 'One'],
+      '#options' => ['default' => 'Default - White', 'one' => 'One'],
     ];
     $form_state = $this->createMock(FormStateInterface::class);
     $complete_form = [];
@@ -770,6 +770,48 @@ class ColorTokenResolverTest extends UnitTestCase {
     $this->assertSame('-1', $result['#attributes']['tabindex']);
     $this->assertSame('true', $result['#attributes']['aria-hidden']);
     $this->assertSame('Section Theme', (string) $rendered_argument['#group_label']);
+  }
+
+  /**
+   * Section themes render as a dropdown; every other picker keeps swatches.
+   *
+   * The block-level pickers (no mapping, or the callout mapping that the
+   * Taxonomy Display block uses for its own theme) must keep the swatch row.
+   *
+   * @covers ::processColorPicker
+   * @dataProvider providerPickerDisplay
+   */
+  public function testProcessColorPickerChoosesDisplayBySection(?string $entity_type, ?string $bundle, string $expected): void {
+    $resolver = $this->createResolver($this->fixturePath, NULL, 'one');
+    $rendered_argument = NULL;
+    $renderer = $this->createMock(RendererInterface::class);
+    $renderer->method('render')->willReturnCallback(function (&$element) use (&$rendered_argument) {
+      $rendered_argument = $element;
+      return '<div></div>';
+    });
+    $this->setRendererOnResolver($resolver, $renderer);
+
+    $element = [
+      '#default_value' => 'one',
+      '#options' => ['default' => 'Default - White', 'one' => 'One'],
+    ];
+    $form_state = $this->createMock(FormStateInterface::class);
+    $complete_form = [];
+
+    $resolver->processColorPicker($element, $form_state, $complete_form, $entity_type, $bundle);
+
+    $this->assertSame($expected, $rendered_argument['#display']);
+  }
+
+  /**
+   * Data provider for testProcessColorPickerChoosesDisplayBySection().
+   */
+  public static function providerPickerDisplay(): array {
+    return [
+      'section theme' => ['layout_section', 'ys_layout_options', 'dropdown'],
+      'block theme, callout mapping' => ['block_content', 'callout', 'swatches'],
+      'no mapping' => [NULL, NULL, 'swatches'],
+    ];
   }
 
   /**
@@ -826,14 +868,14 @@ class ColorTokenResolverTest extends UnitTestCase {
 
     $element = [
       '#default_value' => 'one',
-      '#options' => ['default' => 'Default - No Color', 'one' => 'One'],
+      '#options' => ['default' => 'Default - White', 'one' => 'One'],
     ];
     $form_state = $this->createMock(FormStateInterface::class);
     $complete_form = [];
 
     $resolver->processColorPicker($element, $form_state, $complete_form, 'layout_section', 'ys_layout_options');
 
-    $this->assertSame('Default - No Color', $rendered_argument['#color_info']['default']['token_name']);
+    $this->assertSame('Default - White', $rendered_argument['#color_info']['default']['token_name']);
     // The stored option key is unchanged.
     $this->assertSame(['default', 'one'], array_keys($rendered_argument['#palette_options']));
   }
@@ -1025,6 +1067,89 @@ class ColorTokenResolverTest extends UnitTestCase {
       ],
       $resolver->getSlotHexMap()
     );
+  }
+
+  /**
+   * Tests hex token values pass through and are named.
+   *
+   * Tokens built with the color/css transform ship authored hex values.
+   * The resolver keeps them exact, matches names whatever the hex case or
+   * length, and still falls back to a slot name when nothing matches.
+   *
+   * @covers ::getGlobalThemeColors
+   * @covers ::buildColorLookup
+   * @covers ::traverseColorObject
+   * @covers ::colorToHex
+   * @covers ::normalizeColorKey
+   * @covers ::isHex
+   */
+  public function testGetGlobalThemeColorsAcceptsHexTokens(): void {
+    $resolver = $this->createResolver(__DIR__ . '/../../fixtures/tokens-fixture-hex.json');
+    $colors = $resolver->getGlobalThemeColors()['one']['colors'];
+
+    $this->assertSame([
+      'hsl' => '#00356b',
+      'hex' => '#00356b',
+      'token' => 'slot-one',
+      'name' => 'Blue Yale',
+      'css_var' => '--global-themes-one-colors-slot-one',
+    ], $colors['slot-one']);
+    // Upper case in the theme, lower case in the color object.
+    $this->assertSame('#5c546c', $colors['slot-two']['hex']);
+    $this->assertSame('Purple Plum', $colors['slot-two']['name']);
+    // Three digit hex expands to six digits and still matches by name.
+    $this->assertSame('#aabbcc', $colors['slot-three']['hex']);
+    $this->assertSame('Gray Short', $colors['slot-three']['name']);
+    // No color-object entry, so the name falls back to the slot.
+    $this->assertSame('#808080', $colors['slot-four']['hex']);
+    $this->assertSame('Slot Four', $colors['slot-four']['name']);
+  }
+
+  /**
+   * Tests the slot hex map is built from hex tokens.
+   *
+   * @covers ::getSlotHexMap
+   */
+  public function testGetSlotHexMapAcceptsHexTokens(): void {
+    $resolver = $this->createResolver(__DIR__ . '/../../fixtures/tokens-fixture-hex.json');
+
+    $this->assertSame(
+      [
+        'one' => [
+          'slot-one' => '#00356b',
+          'slot-two' => '#5c546c',
+          'slot-three' => '#aabbcc',
+          'slot-four' => '#808080',
+        ],
+      ],
+      $resolver->getSlotHexMap()
+    );
+  }
+
+  /**
+   * Tests colorToHex accepts hex and HSL and rejects other strings.
+   *
+   * @covers ::colorToHex
+   *
+   * @dataProvider colorToHexProvider
+   */
+  public function testColorToHexResolvesHexAndHsl(string $value, string $expected_hex): void {
+    $resolver = $this->createResolver();
+    $this->assertSame($expected_hex, $this->invokeMethod($resolver, 'colorToHex', [$value]));
+  }
+
+  /**
+   * Data provider for testColorToHexResolvesHexAndHsl().
+   */
+  public static function colorToHexProvider(): array {
+    return [
+      'six digit hex stays exact' => ['#00356b', '#00356b'],
+      'upper case hex is lowered' => ['#5C546C', '#5c546c'],
+      'three digit hex expands' => ['#fff', '#ffffff'],
+      'hsl still converts' => ['hsl(210, 100%, 21%)', '#00366b'],
+      'malformed returns empty' => ['not-a-color', ''],
+      'hex without hash returns empty' => ['00356b', ''],
+    ];
   }
 
   /**

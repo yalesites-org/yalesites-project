@@ -148,6 +148,41 @@ input.form-element:not([type=checkbox]):not([type=radio]):not([type=file]) {
   white-space: nowrap;
 }
 
+.linkit-widget-container .fieldset__wrapper > .form-item--linkit-widget-uri,
+.linkit-widget-container .fieldset__wrapper > .form-item--linkit-widget-title {
+  min-width: min(20em, 100%);
+}
+
+.field--name-field-event-date .visually-hidden:not(.skip-link),
+.linkit-widget-container .visually-hidden:not(.skip-link),
+.horizontal-tabs-list.visually-hidden {
+  width: 1px;
+  max-width: 100%;
+}
+
+.region-sticky__items__inner > .gin-sticky-form-actions {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 480px) {
+  .field--name-field-event-date table.field-multiple-table,
+.field--name-field-event-date table.field-multiple-table tbody {
+    display: block;
+  }
+  .field--name-field-event-date table.field-multiple-table tr.draggable {
+    display: flex;
+    align-items: flex-start;
+  }
+  .field--name-field-event-date table.field-multiple-table td.has-multiple-fields-remove-button {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .field--name-field-event-date table.field-multiple-table td:empty,
+.field--name-field-event-date table.field-multiple-table th:empty {
+    display: none;
+  }
+}
 input.form-element.form-linkit-autocomplete,
 .claro-autocomplete input.form-element.form-autocomplete,
 input.form-element[type=url],

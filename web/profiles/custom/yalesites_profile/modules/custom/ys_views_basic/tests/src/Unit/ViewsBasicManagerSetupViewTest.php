@@ -7,9 +7,12 @@ use Drupal\Core\Entity\EntityDisplayRepository;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Routing\RouteMatchInterface;
 use Drupal\Tests\UnitTestCase;
+use Drupal\Tests\ys_views_basic\Traits\ViewsAjaxArgumentsTrait;
 use Drupal\taxonomy\TermStorageInterface;
 use Drupal\views\Plugin\views\display\DisplayPluginBase;
 use Drupal\views\ViewExecutable;
+use Drupal\views\ViewExecutableFactory;
+use Drupal\ys_views_basic\Service\ExposedTaxonomyFilterOptions;
 use Drupal\ys_views_basic\ViewsBasicManager;
 
 /**
@@ -27,6 +30,8 @@ use Drupal\ys_views_basic\ViewsBasicManager;
  * @group yalesites
  */
 class ViewsBasicManagerSetupViewTest extends UnitTestCase {
+
+  use ViewsAjaxArgumentsTrait;
 
   /**
    * The manager under test.
@@ -64,6 +69,8 @@ class ViewsBasicManagerSetupViewTest extends UnitTestCase {
       $this->createMock(EntityDisplayRepository::class),
       $this->createMock(RouteMatchInterface::class),
       $this->createMock(CacheTagsInvalidatorInterface::class),
+      $this->createMock(ViewExecutableFactory::class),
+      $this->createMock(ExposedTaxonomyFilterOptions::class),
     );
   }
 
@@ -110,14 +117,16 @@ class ViewsBasicManagerSetupViewTest extends UnitTestCase {
   }
 
   /**
-   * An unlisted sort and view mode are replaced by the type defaults.
+   * An absent sort and an unlisted view mode are replaced by the defaults.
+   *
+   * An unlisted sort is refused outright instead (#1161, see
+   * testUnlistedSortRendersNothing()).
    *
    * @covers ::setupView
    */
-  public function testUnknownSortAndViewModeUseTypeDefaults() {
+  public function testMissingSortAndUnknownViewModeUseTypeDefaults() {
     $this->runSetupView([
       'filters' => ['types' => ['post']],
-      'sort_by' => '(1):ASC',
       'view_mode' => 'nope',
     ]);
 
@@ -171,21 +180,41 @@ class ViewsBasicManagerSetupViewTest extends UnitTestCase {
 
     $this->assertSame('ASC', $this->displayOptions['sorts'][0]['order']);
     $this->assertSame('field_event_date:ASC', $this->viewArgs['sort']);
+    // The display gets the event sorts, node ID tie-break included (#1969).
+    $this->assertSame(ViewsBasicManager::eventSorts('ASC', FALSE), $this->displayOptions['sorts']);
   }
 
   /**
-   * An events view with an unlisted sort uses the default direction.
+   * An events view with no sort uses the default, soonest first (#1864).
    *
    * @covers ::setupView
    */
-  public function testEventSortDirectionFallsBackToDefault() {
+  public function testEventWithoutSortUsesDefaultDirection() {
     $this->runSetupView([
       'filters' => ['types' => ['event']],
-      'sort_by' => 'field_event_date:SIDEWAYS',
     ]);
 
-    $this->assertSame('DESC', $this->displayOptions['sorts'][0]['order']);
-    $this->assertSame('field_event_date:DESC', $this->viewArgs['sort']);
+    $this->assertSame('ASC', $this->displayOptions['sorts'][0]['order']);
+    $this->assertSame('field_event_date:ASC', $this->viewArgs['sort']);
+  }
+
+  /**
+   * A sort no content type offers is refused, so the listing renders nothing.
+   *
+   * The sort reaches the query as an ORDER BY expression, and on the
+   * views/ajax path it comes from the browser (#1161).
+   *
+   * @covers ::setupView
+   */
+  public function testUnlistedSortRendersNothing() {
+    foreach (['(1):ASC', 'field_event_date:SIDEWAYS'] as $sort) {
+      [$view] = $this->runSetupView([
+        'filters' => ['types' => ['event']],
+        'sort_by' => $sort,
+      ]);
+      $this->assertNull($this->viewArgs, $sort);
+      $this->assertSame([], $view, $sort);
+    }
   }
 
   /**
@@ -208,6 +237,55 @@ class ViewsBasicManagerSetupViewTest extends UnitTestCase {
     // A later call with valid parameters still runs normally.
     $this->runSetupView(['filters' => ['types' => ['page']]]);
     $this->assertSame('title:ASC', $this->viewArgs['sort']);
+  }
+
+  /**
+   * A slash in a label survives a visitor's search or page change.
+   *
+   * Core joins the view arguments with "/" for the browser and splits them
+   * on "/" again on the views/ajax request, where
+   * ys_views_basic_views_pre_view() rebuilds the listing from them. A slash
+   * in the stored JSON split it, so decodeParams() refused what it got and
+   * the listing rendered nothing (YaleSites-Internal#2086).
+   *
+   * @covers ::configureView
+   */
+  public function testSlashInLabelSurvivesAjaxRequest() {
+    $stored = json_encode([
+      'filters' => ['types' => ['post']],
+      'exposed_filter_options' => [
+        'show_search_filter' => 'show_search_filter',
+        'show_category_filter' => 'show_category_filter',
+      ],
+      'category_filter_label' => 'K-12/Higher Ed',
+      'pinned_to_top' => 1,
+      'pin_label' => 'News/Events',
+      'display' => 'pager',
+      'limit' => 2,
+    ]);
+
+    // The page load.
+    $this->manager->configureView($this->createView(), $stored, 'block-uuid', TRUE);
+    $received = self::sendThroughViewsAjax($this->viewArgs);
+    $this->assertCount(count($this->viewArgs), $received, 'No argument was split on its way through views/ajax.');
+
+    // The search or pager request, as ys_views_basic_views_pre_view() runs it.
+    $params = $received[ViewsBasicManager::viewArgumentIndex('original_settings')];
+    $this->assertNotNull(ViewsBasicManager::decodeParams($params));
+    $context = ViewsBasicManager::incomingDisplayContext($received);
+    $display = $this->manager->configureView(
+      $this->createView(),
+      $params,
+      $context['block_uuid'],
+      $context['block_has_heading'],
+      $context['host_nid'],
+      ViewsBasicManager::listingKeyFromArgs($received),
+    );
+
+    $this->assertSame('News/Events', $display['pin']['pin_label']);
+    $this->assertSame('K-12/Higher Ed', $this->displayOptions['filters']['field_category_target_id']['expose']['label'] ?? NULL);
+    // The next page or search after that.
+    $this->assertSame($received, self::sendThroughViewsAjax($this->viewArgs));
   }
 
   /**
@@ -242,7 +320,7 @@ class ViewsBasicManagerSetupViewTest extends UnitTestCase {
   }
 
   /**
-   * GetView() returns an empty render array when no type is known.
+   * GetView() returns NULL when no type is known.
    *
    * Valid parameters are not covered here: initView() loads the view through
    * the Views static service, which needs a container and database.
@@ -250,10 +328,10 @@ class ViewsBasicManagerSetupViewTest extends UnitTestCase {
    * @dataProvider noKnownTypeProvider
    * @covers ::getView
    */
-  public function testGetViewWithNoKnownTypeReturnsEmptyArray($params) {
-    $this->assertSame([], $this->manager->getView('rendered', $params));
-    // The re-entry flag was not left set: a second call still returns [].
-    $this->assertSame([], $this->manager->getView('rendered', $params));
+  public function testGetViewWithNoKnownTypeReturnsNull($params) {
+    $this->assertNull($this->manager->getView('rendered', $params));
+    // The re-entry flag was not left set: a second call still returns NULL.
+    $this->assertNull($this->manager->getView('rendered', $params));
   }
 
 }

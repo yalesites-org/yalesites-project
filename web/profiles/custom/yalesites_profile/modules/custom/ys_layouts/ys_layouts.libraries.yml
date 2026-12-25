@@ -3,6 +3,11 @@ block_dialog:
   css:
     theme:
       css/block-dialog.css: {}
+  js:
+    js/block-dialog-enter-submit.js: {}
+  dependencies:
+    - core/drupal
+    - core/once
 
 detach_reusable_block:
   version: VERSION
@@ -18,6 +23,21 @@ gin_lb_color_scheme:
   css:
     theme:
       css/gin-lb-color-scheme.css: {}
+
+# Visible resize edge for the Layout Builder side panel; loaded like the one above.
+off_canvas_resize_handle:
+  version: VERSION
+  css:
+    theme:
+      css/off-canvas-resize-handle.css: {}
+
+# Help-text spacing for rich-text fields in gin_lb forms. Attached by
+# ys_layouts_preprocess_text_format_wrapper__gin_lb().
+gin_lb_text_format:
+  version: VERSION
+  css:
+    theme:
+      css/gin-lb-text-format.css: {}
 
 # Icon + spacing for the "Clone" action on the section toolbar. Attached by
 # SectionCloneLinkBuilder when it adds the link.
@@ -47,6 +67,11 @@ ys_layout_three_column_33_33_33:
   css:
     theme:
       layouts/three_column_33_33_33/three-column_33_33_33.css: {}
+reusable_toggle:
+  version: VERSION
+  css:
+    theme:
+      assets/css/reusable-toggle.css: {}
 ys_layout_onecol:
   version: VERSION
   css:
@@ -61,4 +86,15 @@ required_checkboxes:
     js/required-checkboxes.js: {}
   dependencies:
     - core/drupal
+    - core/once
+
+# Returns focus to the moved block and dedupes the unsaved warning after a
+# Layout Builder Move; loaded like gin_lb_color_scheme above.
+lb_move_focus:
+  version: VERSION
+  js:
+    js/lb-move-focus.js: {}
+  dependencies:
+    - core/drupal
+    - core/jquery
     - core/once

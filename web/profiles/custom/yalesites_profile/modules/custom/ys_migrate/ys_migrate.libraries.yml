@@ -1,0 +1,8 @@
+import_summary:
+  version: VERSION
+  js:
+    js/import-summary.js: {}
+  dependencies:
+    - core/drupal
+    - core/drupal.announce
+    - core/once

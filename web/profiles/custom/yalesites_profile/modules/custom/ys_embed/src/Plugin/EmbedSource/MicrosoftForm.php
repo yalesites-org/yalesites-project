@@ -35,7 +35,7 @@ class MicrosoftForm extends EmbedSourceBase implements EmbedSourceInterface {
   /**
    * {@inheritdoc}
    */
-  protected static $example = '<iframe width="640px" height="480px" src="https://forms.office.com/Pages/ResponsePage.aspx?id=u76M3Tkh-E20EU4-h6vrXJ-OMhrDFtBEifIUjjt2g_xURUVBU1IyUVlTVFFFNjJQQzJXM1pNMVozVi4u&embed=true" frameborder="0" marginwidth="0" marginheight="0" style="border: none; max-width:100%; max-height:100vh" allowfullscreen webkitallowfullscreen mozallowfullscreen msallowfullscreen> </iframe>';
+  protected static $example = '<iframe width="640px" height="480px" src="https://forms.cloud.microsoft/Pages/ResponsePage.aspx?id=u76M3Tkh-E20EU4-h6vrXJ-OMhrDFtBEifIUjjt2g_xUNlNCT1ozT05QT0NBWlpVRkJWNlZSRVdDTS4u&embed=true" frameborder="0" marginwidth="0" marginheight="0" style="border: none; max-width:100%; max-height:100vh" allowfullscreen webkitallowfullscreen mozallowfullscreen msallowfullscreen> </iframe>';
 
   /**
    * {@inheritdoc}
@@ -90,6 +90,9 @@ class MicrosoftForm extends EmbedSourceBase implements EmbedSourceInterface {
   /**
    * Sanitizes office.com form parameters.
    *
+   * The result is a plain query string, not HTML. Twig autoescapes the URL
+   * where it is printed, so encoding it here would double-encode "&".
+   *
    * @param string $params
    *   The query string parameters.
    *
@@ -97,10 +100,8 @@ class MicrosoftForm extends EmbedSourceBase implements EmbedSourceInterface {
    *   The sanitized parameters.
    */
   protected function sanitizeOfficeParams(string $params): string {
-    // Minimal sanitization: prevent quote injection and XSS,
-    // preserve Microsoft params.
+    // Strip quotes and cap the length; escaping happens at output.
     $sanitized = str_replace('"', '', $params);
-    $sanitized = htmlspecialchars($sanitized, ENT_QUOTES, 'UTF-8');
     return substr($sanitized, 0, 2000);
   }
 

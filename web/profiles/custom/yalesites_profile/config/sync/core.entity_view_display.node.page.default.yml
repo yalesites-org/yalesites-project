@@ -85,6 +85,7 @@ third_party_settings:
         layout_settings:
           label: 'Content Section'
           context_mapping: {  }
+          divider: 0
         components: {  }
         third_party_settings:
           layout_builder_lock:
@@ -116,6 +117,13 @@ third_party_settings:
               - ys_taxonomy_display_block
         ys_layout_banner:
           all_regions:
+            'Custom block types':
+              - cta_banner
+              - grand_hero
+              - image_banner
+              - content_spotlight
+              - content_spotlight_portrait
+              - video_banner
             'Inline blocks':
               - 'inline_block:cta_banner'
               - 'inline_block:grand_hero'
@@ -143,9 +151,20 @@ third_party_settings:
               - 'inline_block:button_link'
               - 'inline_block:divider'
               - 'inline_block:embed'
+              - 'inline_block:event_card'
+              - 'inline_block:event_condensed'
               - 'inline_block:image'
               - 'inline_block:link_grid'
+              - 'inline_block:page_card'
+              - 'inline_block:page_condensed'
+              - 'inline_block:post_card'
+              - 'inline_block:post_condensed'
+              - 'inline_block:profile_card'
+              - 'inline_block:profile_condensed'
               - 'inline_block:pull_quote'
+              - 'inline_block:resource_card'
+              - 'inline_block:resource_condensed'
+              - 'inline_block:resource_portrait_grid'
               - 'inline_block:text'
               - 'inline_block:video'
               - 'inline_block:office_hours'
@@ -168,25 +187,43 @@ third_party_settings:
               - tabs
               - text
               - video
+              - wrapped_image
               - wrapped_text_callout
               - office_hours
             'Inline blocks':
               - 'inline_block:accordion'
               - 'inline_block:button_link'
-              - 'inline_block:event_list'
               - 'inline_block:directory'
               - 'inline_block:divider'
               - 'inline_block:embed'
+              - 'inline_block:event_card'
+              - 'inline_block:event_condensed'
+              - 'inline_block:event_list'
+              - 'inline_block:event_list_item'
               - 'inline_block:gallery'
               - 'inline_block:image'
               - 'inline_block:link_grid'
               - 'inline_block:media_grid'
+              - 'inline_block:page_card'
+              - 'inline_block:page_condensed'
+              - 'inline_block:page_list_item'
+              - 'inline_block:post_card'
+              - 'inline_block:post_condensed'
               - 'inline_block:post_list'
+              - 'inline_block:post_list_item'
+              - 'inline_block:profile_card'
+              - 'inline_block:profile_condensed'
+              - 'inline_block:profile_list_item'
               - 'inline_block:pull_quote'
               - 'inline_block:reference_card'
+              - 'inline_block:resource_card'
+              - 'inline_block:resource_condensed'
+              - 'inline_block:resource_list_item'
+              - 'inline_block:resource_portrait_grid'
               - 'inline_block:tabs'
               - 'inline_block:text'
               - 'inline_block:video'
+              - 'inline_block:wrapped_image'
               - 'inline_block:wrapped_text_callout'
               - 'inline_block:office_hours'
             'YaleSites Layouts': {  }
@@ -204,12 +241,23 @@ third_party_settings:
             'Inline blocks':
               - 'inline_block:button_link'
               - 'inline_block:divider'
+              - 'inline_block:event_card'
+              - 'inline_block:event_condensed'
               - 'inline_block:image'
               - 'inline_block:link_grid'
-              - 'inline_block:webform'
+              - 'inline_block:page_card'
+              - 'inline_block:page_condensed'
+              - 'inline_block:post_card'
+              - 'inline_block:post_condensed'
+              - 'inline_block:profile_card'
+              - 'inline_block:profile_condensed'
               - 'inline_block:pull_quote'
+              - 'inline_block:resource_card'
+              - 'inline_block:resource_condensed'
+              - 'inline_block:resource_portrait_grid'
               - 'inline_block:text'
               - 'inline_block:video'
+              - 'inline_block:webform'
               - 'inline_block:office_hours'
         ys_layout_two_column_30_70:
           content:
@@ -230,25 +278,43 @@ third_party_settings:
               - tabs
               - text
               - video
+              - wrapped_image
               - wrapped_text_callout
               - office_hours
             'Inline blocks':
               - 'inline_block:accordion'
               - 'inline_block:button_link'
-              - 'inline_block:event_list'
               - 'inline_block:directory'
               - 'inline_block:divider'
               - 'inline_block:embed'
+              - 'inline_block:event_card'
+              - 'inline_block:event_condensed'
+              - 'inline_block:event_list'
+              - 'inline_block:event_list_item'
               - 'inline_block:gallery'
               - 'inline_block:image'
               - 'inline_block:link_grid'
               - 'inline_block:media_grid'
+              - 'inline_block:page_card'
+              - 'inline_block:page_condensed'
+              - 'inline_block:page_list_item'
+              - 'inline_block:post_card'
+              - 'inline_block:post_condensed'
               - 'inline_block:post_list'
+              - 'inline_block:post_list_item'
+              - 'inline_block:profile_card'
+              - 'inline_block:profile_condensed'
+              - 'inline_block:profile_list_item'
               - 'inline_block:pull_quote'
               - 'inline_block:reference_card'
+              - 'inline_block:resource_card'
+              - 'inline_block:resource_condensed'
+              - 'inline_block:resource_list_item'
+              - 'inline_block:resource_portrait_grid'
               - 'inline_block:tabs'
               - 'inline_block:text'
               - 'inline_block:video'
+              - 'inline_block:wrapped_image'
               - 'inline_block:wrapped_text_callout'
               - 'inline_block:office_hours'
             'YaleSites Layouts': {  }
@@ -266,12 +332,23 @@ third_party_settings:
             'Inline blocks':
               - 'inline_block:button_link'
               - 'inline_block:divider'
+              - 'inline_block:event_card'
+              - 'inline_block:event_condensed'
               - 'inline_block:image'
               - 'inline_block:link_grid'
-              - 'inline_block:webform'
+              - 'inline_block:page_card'
+              - 'inline_block:page_condensed'
+              - 'inline_block:post_card'
+              - 'inline_block:post_condensed'
+              - 'inline_block:profile_card'
+              - 'inline_block:profile_condensed'
               - 'inline_block:pull_quote'
+              - 'inline_block:resource_card'
+              - 'inline_block:resource_condensed'
+              - 'inline_block:resource_portrait_grid'
               - 'inline_block:text'
               - 'inline_block:video'
+              - 'inline_block:webform'
               - 'inline_block:office_hours'
         ys_layout_two_column_50_50:
           all_regions:
@@ -293,13 +370,24 @@ third_party_settings:
               - 'inline_block:button_link'
               - 'inline_block:divider'
               - 'inline_block:embed'
+              - 'inline_block:event_card'
+              - 'inline_block:event_condensed'
               - 'inline_block:image'
               - 'inline_block:link_grid'
-              - 'inline_block:webform'
+              - 'inline_block:page_card'
+              - 'inline_block:page_condensed'
+              - 'inline_block:post_card'
+              - 'inline_block:post_condensed'
+              - 'inline_block:profile_card'
+              - 'inline_block:profile_condensed'
               - 'inline_block:pull_quote'
+              - 'inline_block:resource_card'
+              - 'inline_block:resource_condensed'
+              - 'inline_block:resource_portrait_grid'
               - 'inline_block:tabs'
               - 'inline_block:text'
               - 'inline_block:video'
+              - 'inline_block:webform'
               - 'inline_block:office_hours'
       denylisted_blocks: {  }
       restricted_categories:
@@ -375,7 +463,6 @@ third_party_settings:
           all_regions:
             - 'Chaos Tools'
             - 'Content fields'
-            - 'Custom block types'
             - Devel
             - Forms
             - Help

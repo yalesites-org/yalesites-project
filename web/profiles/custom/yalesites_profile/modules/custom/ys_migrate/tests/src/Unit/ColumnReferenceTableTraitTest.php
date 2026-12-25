@@ -68,6 +68,19 @@ class ColumnReferenceTableTraitTest extends UnitTestCase {
   }
 
   /**
+   * ColumnReferenceTable() captions the table in US spelling.
+   *
+   * Every CSV import screen shares this caption.
+   *
+   * @covers ::columnReferenceTable
+   */
+  public function testColumnReferenceTableCaptionUsesUsSpelling() {
+    $table = $this->traitObject()->build(['title' => 'Title'], []);
+
+    $this->assertSame('Recognized columns', $table['#caption']);
+  }
+
+  /**
    * ColumnReferenceTable() sets a "Column"/"Notes" header.
    *
    * Each cell is an array rather than a bare string so it can carry

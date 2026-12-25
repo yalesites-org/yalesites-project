@@ -133,14 +133,12 @@ class ContentExportBuilderTest extends UnitTestCase {
       $this->assertArrayHasKey('field_custom_vocab', $columns);
     }
 
-    // Only events and resources carry a date column.
+    // Only posts, events and resources carry a date column.
     $this->assertArrayNotHasKey('field_event_date', $page);
     $this->assertArrayNotHasKey('field_publish_date', $page);
-    foreach (['post', 'profile'] as $bundle) {
-      $columns = ContentExportBuilder::getColumns($bundle);
-      $this->assertArrayNotHasKey('field_event_date', $columns);
-      $this->assertArrayNotHasKey('field_publish_date', $columns);
-    }
+    $profile = ContentExportBuilder::getColumns('profile');
+    $this->assertArrayNotHasKey('field_event_date', $profile);
+    $this->assertArrayNotHasKey('field_publish_date', $profile);
   }
 
   /**
@@ -173,6 +171,8 @@ class ContentExportBuilderTest extends UnitTestCase {
    */
   public static function dateColumnProvider(): array {
     return [
+      // The header the Post CSV importer reads, so an export can go back in.
+      'posts' => ['post', 'field_publish_date', 'Publish Date'],
       'events' => ['event', 'field_event_date', 'Dates'],
       'resources' => ['resource', 'field_publish_date', 'Resource Publication Date'],
     ];
@@ -238,8 +238,8 @@ class ContentExportBuilderTest extends UnitTestCase {
           [1707058800, 1707062400],
         ],
         'Sunday, February 4th, 2024 10:00 am EST - 11:00 am EST, '
-        . 'Monday, June 4th, 2029 7:09 pm EDT - 8:09 pm EDT, '
-        . 'Friday, December 5th, 2036 5:00 pm EST - 6:00 pm EST',
+          . 'Monday, June 4th, 2029 7:09 pm EDT - 8:09 pm EDT, '
+          . 'Friday, December 5th, 2036 5:00 pm EST - 6:00 pm EST',
       ],
       'timed instance spanning midnight' => [
         [[2112127200, 2112156000]],
@@ -280,6 +280,446 @@ class ContentExportBuilderTest extends UnitTestCase {
       '',
       $method->invoke(NULL, $node, 'field_event_date', $this->dateFormatter())
     );
+  }
+
+  /**
+   * Tests the event columns, which an Event CSV import reads back in.
+   *
+   * Start and End follow Dates, and the event content columns follow the
+   * taxonomy, all under the headers the importer reads.
+   *
+   * @covers ::getColumns
+   */
+  public function testEventColumns(): void {
+    $this->assertSame(
+      [
+        'Title',
+        'Dates',
+        'Start',
+        'End',
+        'URL',
+        'Published',
+        'CAS Protected',
+        'Tags',
+        'Audience',
+        'Custom Vocab',
+        'Event Category',
+        'Description',
+        'Location Details',
+        'Event Experience',
+        'Event Website',
+        'Event Website Text',
+        'Ticket Cost',
+        'Ticket Registration URL',
+        'Stream URL',
+        'Updated',
+        'Last Updated By',
+      ],
+      array_values(ContentExportBuilder::getColumns('event'))
+    );
+
+    // Other bundles gain none of the event columns.
+    $this->assertArrayNotHasKey('event_start', ContentExportBuilder::getColumns('post'));
+    $this->assertArrayNotHasKey('field_event_description', ContentExportBuilder::getColumns('page'));
+  }
+
+  /**
+   * Tests the Start and End cells for an event.
+   *
+   * @param array $instances
+   *   Stored field values, in delta order: each [value, end_value].
+   * @param string $start
+   *   The expected Start cell.
+   * @param string $end
+   *   The expected End cell.
+   *
+   * @dataProvider eventBoundaryProvider
+   * @covers ::cellValue
+   */
+  public function testEventStartAndEndCells(array $instances, string $start, string $end): void {
+    $items = [];
+    foreach ($instances as [$value, $end_value]) {
+      $items[] = (object) ['value' => $value, 'end_value' => $end_value];
+    }
+
+    $node = $this->createMock(NodeInterface::class);
+    $node->method('hasField')->with('field_event_date')->willReturn(TRUE);
+    $node->method('get')->with('field_event_date')->willReturn($items);
+
+    $method = new \ReflectionMethod(ContentExportBuilder::class, 'cellValue');
+    $method->setAccessible(TRUE);
+    $this->assertSame($start, $method->invoke(NULL, $node, 'event_start', $this->dateFormatter()));
+    $this->assertSame($end, $method->invoke(NULL, $node, 'event_end', $this->dateFormatter()));
+  }
+
+  /**
+   * Provides stored event date instances and their Start and End cells.
+   *
+   * @return array
+   *   Cases: [instances, start, end].
+   */
+  public static function eventBoundaryProvider(): array {
+    return [
+      'single timed instance' => [
+        [[2125173600, 2125177200]],
+        '2037-05-05 18:00',
+        '2037-05-05 19:00',
+      ],
+      // A date alone is how the importer recognises an all-day event.
+      'all day, single day' => [
+        [[1818043200, 1818129540]],
+        '2027-08-12',
+        '2027-08-12',
+      ],
+      'all day, spanning several days' => [
+        [[2098670400, 2098929540]],
+        '2036-07-03',
+        '2036-07-05',
+      ],
+      'recurring: only the earliest occurrence' => [
+        [
+          [2112127200, 2112130800],
+          [1707058800, 1707062400],
+        ],
+        '2024-02-04 10:00',
+        '2024-02-04 11:00',
+      ],
+      'no instances at all' => [
+        [],
+        '',
+        '',
+      ],
+    ];
+  }
+
+  /**
+   * Tests the event text and link cells.
+   *
+   * Paths on this site are written as the path, which the importer accepts,
+   * rather than with the internal: or entity: scheme they are stored with.
+   *
+   * @param string $key
+   *   The column key.
+   * @param string $field
+   *   The field the column reads.
+   * @param object|null $value
+   *   The field list's magic properties, or NULL when the node lacks the field.
+   * @param string $expected
+   *   The expected cell output.
+   *
+   * @dataProvider eventContentProvider
+   * @covers ::cellValue
+   */
+  public function testEventContentCells(string $key, string $field, ?object $value, string $expected): void {
+    $node = $this->createMock(NodeInterface::class);
+    $node->method('hasField')->with($field)->willReturn($value !== NULL);
+    if ($value !== NULL) {
+      $node->method('get')->with($field)->willReturn($value);
+    }
+
+    $method = new \ReflectionMethod(ContentExportBuilder::class, 'cellValue');
+    $method->setAccessible(TRUE);
+    $this->assertSame($expected, $method->invoke(NULL, $node, $key, $this->dateFormatter()));
+  }
+
+  /**
+   * Provides event text and link fields and their expected cell output.
+   *
+   * @return array
+   *   Cases: [column key, field name, field value, expected].
+   */
+  public static function eventContentProvider(): array {
+    return [
+      'description' => [
+        'field_event_description', 'field_event_description',
+        (object) ['value' => '<p>Talks.</p>'], '<p>Talks.</p>',
+      ],
+      'location details' => [
+        'field_event_location_details', 'field_event_location_details',
+        (object) ['value' => "Kroon Hall\n195 Prospect Street"], "Kroon Hall\n195 Prospect Street",
+      ],
+      'ticket cost' => [
+        'field_ticket_cost', 'field_ticket_cost',
+        (object) ['value' => 'Free'], 'Free',
+      ],
+      'empty text field' => [
+        'field_ticket_cost', 'field_ticket_cost',
+        (object) ['value' => NULL], '',
+      ],
+      'external link' => [
+        'field_event_cta', 'field_event_cta',
+        (object) ['uri' => 'https://example.com/rsvp'], 'https://example.com/rsvp',
+      ],
+      'path typed by an editor' => [
+        'field_event_cta', 'field_event_cta',
+        (object) ['uri' => 'internal:/events/register'], '/events/register',
+      ],
+      'link to a node' => [
+        'field_ticket_registration_url', 'field_ticket_registration_url',
+        (object) ['uri' => 'entity:node/5'], '/node/5',
+      ],
+      'empty link field' => [
+        'field_stream_url', 'field_stream_url',
+        (object) ['uri' => NULL], '',
+      ],
+      'event website text' => [
+        'event_website_text', 'field_event_cta',
+        (object) ['uri' => 'https://example.com/rsvp', 'title' => 'RSVP'], 'RSVP',
+      ],
+      'field absent' => [
+        'field_event_description', 'field_event_description',
+        NULL, '',
+      ],
+    ];
+  }
+
+  /**
+   * Tests the profile columns, which a Profile CSV import reads back in.
+   *
+   * The columns earlier exports had keep their place; the importer's fields
+   * follow them, under its headers and in its template's order.
+   *
+   * @covers ::getColumns
+   */
+  public function testProfileColumns(): void {
+    $this->assertSame(
+      [
+        'Title',
+        'URL',
+        'Published',
+        'CAS Protected',
+        'Tags',
+        'Audience',
+        'Custom Vocab',
+        'Affiliation',
+        'Display Name',
+        'First Name',
+        'Last Name',
+        'Honorific Prefix',
+        'Pronouns',
+        'Position',
+        'Subtitle',
+        'Department',
+        'Email',
+        'Telephone',
+        'Address',
+        'Teaser Title',
+        'Teaser Text',
+        'Updated',
+        'Last Updated By',
+      ],
+      array_values(ContentExportBuilder::getColumns('profile'))
+    );
+
+    // Other bundles gain none of the profile columns.
+    foreach (['page', 'post', 'event', 'resource'] as $bundle) {
+      $columns = ContentExportBuilder::getColumns($bundle);
+      $this->assertArrayNotHasKey('display_name', $columns);
+      $this->assertArrayNotHasKey('field_email', $columns);
+    }
+  }
+
+  /**
+   * Tests the profile text cells.
+   *
+   * @param string $key
+   *   The column key, which is also the field it reads.
+   * @param object|null $value
+   *   The field list's magic properties, or NULL when the node lacks the field.
+   * @param string $expected
+   *   The expected cell output.
+   *
+   * @dataProvider profileContentProvider
+   * @covers ::cellValue
+   */
+  public function testProfileContentCells(string $key, ?object $value, string $expected): void {
+    $node = $this->createMock(NodeInterface::class);
+    $node->method('hasField')->with($key)->willReturn($value !== NULL);
+    if ($value !== NULL) {
+      $node->method('get')->with($key)->willReturn($value);
+    }
+
+    $method = new \ReflectionMethod(ContentExportBuilder::class, 'cellValue');
+    $method->setAccessible(TRUE);
+    $this->assertSame($expected, $method->invoke(NULL, $node, $key, $this->dateFormatter()));
+  }
+
+  /**
+   * Provides profile fields and their expected cell output.
+   *
+   * @return array
+   *   Cases: [column key, field value, expected].
+   */
+  public static function profileContentProvider(): array {
+    return [
+      'first name' => ['field_first_name', (object) ['value' => 'Jane'], 'Jane'],
+      'last name' => ['field_last_name', (object) ['value' => 'Smith'], 'Smith'],
+      'honorific prefix' => ['field_honorific_prefix', (object) ['value' => 'Dr.'], 'Dr.'],
+      'pronouns' => ['field_pronouns', (object) ['value' => 'she/her'], 'she/her'],
+      'position' => ['field_position', (object) ['value' => 'Associate Professor'], 'Associate Professor'],
+      'department' => ['field_department', (object) ['value' => 'Computer Science'], 'Computer Science'],
+      'email' => ['field_email', (object) ['value' => 'jane.smith@yale.edu'], 'jane.smith@yale.edu'],
+      'telephone' => ['field_telephone', (object) ['value' => '(203) 432-1234'], '(203) 432-1234'],
+      'teaser title' => [
+        'field_teaser_title',
+        (object) ['value' => 'Computer Science Professor'],
+        'Computer Science Professor',
+      ],
+      'empty field' => ['field_email', (object) ['value' => NULL], ''],
+      'field absent' => ['field_pronouns', NULL, ''],
+      // Real markup from a local site, as the node form's editor saves it.
+      'address with a line break' => [
+        'field_address',
+        (object) ['value' => '<p>1111 Middle Dr.<br>New Haven, CT 06123</p>', 'format' => 'heading_html'],
+        "1111 Middle Dr.\nNew Haven, CT 06123",
+      ],
+      'teaser text in a paragraph' => [
+        'field_teaser_text',
+        (object) ['value' => '<p>Maria Santos manages department operations.</p>', 'format' => 'heading_html'],
+        'Maria Santos manages department operations.',
+      ],
+      'subtitle' => [
+        'field_subtitle',
+        (object) ['value' => 'Director of <em>Graduate</em> Studies', 'format' => 'heading_html'],
+        'Director of Graduate Studies',
+      ],
+      'empty formatted field' => [
+        'field_address',
+        (object) ['value' => NULL, 'format' => NULL],
+        '',
+      ],
+      'formatted field absent' => ['field_teaser_text', NULL, ''],
+    ];
+  }
+
+  /**
+   * Tests a formatted text field is written as plain text.
+   *
+   * @param string $value
+   *   The stored value.
+   * @param string|null $format
+   *   The stored text format.
+   * @param string $expected
+   *   The expected cell output.
+   *
+   * @dataProvider plainTextProvider
+   * @covers ::plainText
+   */
+  public function testPlainText(string $value, ?string $format, string $expected): void {
+    $method = new \ReflectionMethod(ContentExportBuilder::class, 'plainText');
+    $method->setAccessible(TRUE);
+    $this->assertSame($expected, $method->invoke(NULL, $value, $format));
+  }
+
+  /**
+   * Provides stored text, its format, and the plain text written for it.
+   *
+   * @return array
+   *   Cases: [value, format, expected].
+   */
+  public static function plainTextProvider(): array {
+    return [
+      'paragraphs become a blank line' => [
+        '<p>Kroon Hall, Room 215</p><p>195 Prospect Street</p>',
+        'heading_html',
+        "Kroon Hall, Room 215\n\n195 Prospect Street",
+      ],
+      'self-closing line break' => [
+        '<p>Kroon Hall<br />195 Prospect Street</p>',
+        'heading_html',
+        "Kroon Hall\n195 Prospect Street",
+      ],
+      'newlines in the markup source are spaces' => [
+        "<p>\n  Kroon Hall,\n  Room 215\n</p>\n<p>195 Prospect Street</p>",
+        'heading_html',
+        "Kroon Hall, Room 215\n\n195 Prospect Street",
+      ],
+      'entities decoded' => [
+        '<p>Smith &amp; Jones&nbsp;Hall, &quot;Room&quot; &lt;b&gt;</p>',
+        'heading_html',
+        'Smith & Jones Hall, "Room" <b>',
+      ],
+      'emphasis dropped' => [
+        '<p><strong>Kroon</strong> <em>Hall</em></p>',
+        'heading_html',
+        'Kroon Hall',
+      ],
+      'empty paragraph' => ['<p>&nbsp;</p>', 'heading_html', ''],
+      // How the Profile CSV importer saves a cell.
+      'no format: already plain text' => [
+        "51 Prospect Street\nNew Haven, CT <06511>",
+        NULL,
+        "51 Prospect Street\nNew Haven, CT <06511>",
+      ],
+      'plain text format' => ['A & B <c>', 'plain_text', 'A & B <c>'],
+      'empty' => ['', 'heading_html', ''],
+    ];
+  }
+
+  /**
+   * Tests a whole profile row, as the importer will read it.
+   *
+   * Display Name repeats Title, an empty field is an empty cell, and the new
+   * cells are sanitised like every other cell: a telephone number starting
+   * with "+" would otherwise be read by Excel as a formula.
+   *
+   * @covers ::getRow
+   */
+  public function testProfileRow(): void {
+    $values = [
+      'field_first_name' => (object) ['value' => 'Jane'],
+      'field_last_name' => (object) ['value' => 'Smith'],
+      'field_honorific_prefix' => (object) ['value' => NULL],
+      'field_pronouns' => (object) ['value' => NULL],
+      'field_position' => (object) ['value' => 'Professor'],
+      'field_subtitle' => (object) ['value' => NULL, 'format' => NULL],
+      'field_department' => (object) ['value' => NULL],
+      'field_email' => (object) ['value' => 'jane.smith@yale.edu'],
+      'field_telephone' => (object) ['value' => '+1 203 432 1234'],
+      'field_address' => (object) ['value' => '<p>51 Prospect Street</p>', 'format' => 'heading_html'],
+      'field_teaser_title' => (object) ['value' => NULL],
+      'field_teaser_text' => (object) ['value' => NULL, 'format' => NULL],
+    ];
+
+    $node = $this->createMock(NodeInterface::class);
+    $node->method('label')->willReturn('Dr. Jane Smith');
+    $url = $this->createMock(Url::class);
+    $url->method('toString')->willReturn('/profile/jane-smith');
+    $node->method('toUrl')->willReturn($url);
+    $node->method('isPublished')->willReturn(TRUE);
+    $node->method('hasField')->willReturnCallback(fn ($field) => isset($values[$field]));
+    $node->method('get')->willReturnCallback(fn ($field) => $values[$field]);
+
+    $row = array_combine(
+      array_values(ContentExportBuilder::getColumns('profile')),
+      ContentExportBuilder::getRow($node, 'profile', $this->dateFormatter())
+    );
+
+    $this->assertSame([
+      'Title' => 'Dr. Jane Smith',
+      'URL' => '/profile/jane-smith',
+      'Published' => 'Yes',
+      'CAS Protected' => 'No',
+      'Tags' => '',
+      'Audience' => '',
+      'Custom Vocab' => '',
+      'Affiliation' => '',
+      'Display Name' => 'Dr. Jane Smith',
+      'First Name' => 'Jane',
+      'Last Name' => 'Smith',
+      'Honorific Prefix' => '',
+      'Pronouns' => '',
+      'Position' => 'Professor',
+      'Subtitle' => '',
+      'Department' => '',
+      'Email' => 'jane.smith@yale.edu',
+      'Telephone' => "'+1 203 432 1234",
+      'Address' => '51 Prospect Street',
+      'Teaser Title' => '',
+      'Teaser Text' => '',
+      'Updated' => '',
+      'Last Updated By' => '',
+    ], $row);
   }
 
   /**

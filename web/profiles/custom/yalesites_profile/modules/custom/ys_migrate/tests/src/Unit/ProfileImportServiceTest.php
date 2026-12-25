@@ -329,8 +329,32 @@ class ProfileImportServiceTest extends UnitTestCase {
     $result = $service->processImport([['row' => 1], ['row' => 2]], TRUE);
 
     $this->assertSame(1, $result['created']);
-    $this->assertSame(1, $result['skipped']);
+    // Named by display name, as the preview names them.
+    $this->assertSame(['Existing'], $result['duplicates']);
     $this->assertSame([], $result['errors']);
+  }
+
+  /**
+   * ProcessImport() counts published profiles from each saved node.
+   *
+   * CreateProfileNode() asks for a published node, but the editorial workflow
+   * decides on save, so the count follows what the node says it became.
+   *
+   * @covers ::processImport
+   */
+  public function testProcessImportCountsPublishedFromTheSavedNode() {
+    $service = $this->partialProfileImport(['prepareProfileData', 'createProfileNode']);
+    $service->method('prepareProfileData')->willReturn(['display_name' => 'Someone', 'email' => '']);
+    $draft = $this->createMock(NodeInterface::class);
+    $draft->method('isPublished')->willReturn(FALSE);
+    $live = $this->createMock(NodeInterface::class);
+    $live->method('isPublished')->willReturn(TRUE);
+    $service->method('createProfileNode')->willReturnOnConsecutiveCalls($draft, $live);
+
+    $result = $service->processImport([['row' => 1], ['row' => 2]], FALSE);
+
+    $this->assertSame(2, $result['created']);
+    $this->assertSame(1, $result['published']);
   }
 
   /**
@@ -347,7 +371,7 @@ class ProfileImportServiceTest extends UnitTestCase {
     $result = $service->processImport([['row' => 1]], FALSE);
 
     $this->assertSame(1, $result['created']);
-    $this->assertSame(0, $result['skipped']);
+    $this->assertSame([], $result['duplicates']);
   }
 
   /**

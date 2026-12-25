@@ -3,7 +3,7 @@
 namespace Drupal\ys_migrate\Form;
 
 /**
- * Shared "Recognised columns" reference table for the CSV import forms.
+ * Shared "Recognized columns" reference table for the CSV import forms.
  *
  * Keeps the two forms' column-guidance tables structurally identical, so a
  * change to how one presents its columns doesn't quietly drift from the
@@ -34,7 +34,7 @@ trait ColumnReferenceTableTrait {
 
     return [
       '#type' => 'table',
-      '#caption' => $this->t('Recognised columns'),
+      '#caption' => $this->t('Recognized columns'),
       '#header' => [
         ['data' => $this->t('Column'), 'scope' => 'col'],
         ['data' => $this->t('Notes'), 'scope' => 'col'],

@@ -43,19 +43,20 @@
         }
     },
     "require": {
-        "composer/installers": "^1.9",
+        "composer/installers": "^2.3",
+        "consolidation/robo": "5.1.1",
         "cweagans/composer-patches": "^1.7",
-        "drupal/core-composer-scaffold": "10.6.19",
-        "drupal/core-project-message": "10.6.19",
-        "drupal/core-recommended": "10.6.19",
+        "drupal/core-composer-scaffold": "11.4.15",
+        "drupal/core-project-message": "11.4.15",
+        "drupal/core-recommended": "11.4.15",
         "drush/drush": "^13",
         "league/commonmark": "^2.0",
         "league/html-to-markdown": "^5.1",
-        "pantheon-systems/drupal-integrations": "^10",
+        "pantheon-systems/drupal-integrations": "^11",
         "yalesites-org/yalesites_profile": "*"
     },
     "require-dev": {
-        "drupal/core-dev": "^10"
+        "drupal/core-dev": "^11"
     },
     "conflict": {
         "drupal/drupal": "*"
@@ -126,17 +127,16 @@
         }
     },
     "config": {
-        "policy": {
-            "advisories": {
-                "ignore-id": [
-                    "SA-CONTRIB-2025-060"
-                ]
-            }
-        },
+        "discard-changes": true,
         "preferred-install": "dist",
         "sort-packages": true,
+        "audit": {
+            "ignore-abandoned": {
+                "doctrine/common": "Dev-only dependency of drupal/devel; no replacement exists."
+            }
+        },
         "platform": {
-            "php": "8.3"
+            "php": "8.5"
         },
         "allow-plugins": {
             "composer/installers": true,
@@ -156,7 +156,7 @@
             "composer install --optimize-autoloader --no-dev"
         ],
         "prepare-for-pantheon": "DrupalProject\\composer\\ScriptHandler::prepareForPantheon",
-        "unit-test": "echo 'No unit test step defined.'",
+        "unit-test": "scripts/shared/unit-test.sh",
         "code-sniff": [
             "./vendor/bin/phpcs --standard=Drupal --extensions=php,module,inc,install,test,profile,theme,info,txt --colors --ignore=node_modules,bower_components,vendor ./web/modules/custom ./web/themes/custom ./web/profiles/custom",
             "./vendor/bin/phpcs --standard=DrupalPractice --extensions=php,module,inc,install,test,profile,theme,info,txt --colors --ignore=node_modules,bower_components,vendor ./web/modules/custom ./web/themes/custom ./web/profiles/custom"

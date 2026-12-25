@@ -8,6 +8,11 @@ namespace Drupal\ys_migrate\Service;
 class ProfileImportService extends CsvImportServiceBase {
 
   /**
+   * {@inheritdoc}
+   */
+  const BUNDLE = 'profile';
+
+  /**
    * Prepares profile data from CSV row.
    *
    * @param array $row
@@ -119,9 +124,10 @@ class ProfileImportService extends CsvImportServiceBase {
   /**
    * {@inheritdoc}
    */
-  public function processImport(array $data, $skip_duplicates) {
+  public function processImport(array $data, $skip_duplicates, array $options = []) {
     $created = 0;
-    $skipped = 0;
+    $published = 0;
+    $duplicates = [];
     $errors = [];
 
     foreach ($data as $index => $row) {
@@ -131,15 +137,16 @@ class ProfileImportService extends CsvImportServiceBase {
         if ($skip_duplicates && !empty($profile_data['email'])) {
           $existing = $this->findExistingProfile($profile_data['email']);
           if ($existing) {
-            $skipped++;
+            $duplicates[] = $profile_data['display_name'];
             continue;
           }
         }
 
         // createProfileNode() returns the node or throws with the real reason,
         // which the catch below reports (never silently dropping the row).
-        $this->createProfileNode($profile_data);
+        $node = $this->createProfileNode($profile_data);
         $created++;
+        $published += (int) $node->isPublished();
       }
       catch (\Exception $e) {
         $errors[] = $this->rowError($row, $index, $e);
@@ -148,7 +155,8 @@ class ProfileImportService extends CsvImportServiceBase {
 
     return [
       'created' => $created,
-      'skipped' => $skipped,
+      'published' => $published,
+      'duplicates' => $duplicates,
       'errors' => $errors,
     ];
   }

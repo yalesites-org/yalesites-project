@@ -3,9 +3,11 @@
 namespace Drupal\ys_localist\Form;
 
 use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Config\TypedConfigManagerInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\ConfigFormBase;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Url;
 use Drupal\ys_core\PlatformAdminCheckerInterface;
 use Drupal\ys_localist\LocalistManager;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -41,6 +43,8 @@ class LocalistSettings extends ConfigFormBase {
    *
    * @param \Drupal\Core\Config\ConfigFactoryInterface $config_factory
    *   The factory for configuration objects.
+   * @param \Drupal\Core\Config\TypedConfigManagerInterface $typed_config_manager
+   *   The typed config manager.
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
    *   The entity type manager.
    * @param \Drupal\ys_localist\LocalistManager $localist_manager
@@ -50,11 +54,12 @@ class LocalistSettings extends ConfigFormBase {
    */
   public function __construct(
     ConfigFactoryInterface $config_factory,
+    TypedConfigManagerInterface $typed_config_manager,
     EntityTypeManagerInterface $entity_type_manager,
     LocalistManager $localist_manager,
     PlatformAdminCheckerInterface $platform_admin_checker,
   ) {
-    parent::__construct($config_factory);
+    parent::__construct($config_factory, $typed_config_manager);
     $this->entityTypeManager = $entity_type_manager;
     $this->localistManager = $localist_manager;
     $this->platformAdminChecker = $platform_admin_checker;
@@ -66,6 +71,7 @@ class LocalistSettings extends ConfigFormBase {
   public static function create(ContainerInterface $container) {
     return new static(
       $container->get('config.factory'),
+      $container->get('config.typed'),
       $container->get('entity_type.manager'),
       $container->get('ys_localist.manager'),
       $container->get('ys_core.platform_admin_checker'),
@@ -103,9 +109,12 @@ class LocalistSettings extends ConfigFormBase {
       $config->get('localist_group') &&
       $groupsImported
       ) {
+      // A route-built link, so core adds the route's CSRF token.
       $form['sync_now_button'] = [
-        '#type' => 'markup',
-        '#markup' => '<a class="button" href="/admin/yalesites/localist/sync">Sync now</a>',
+        '#type' => 'link',
+        '#title' => $this->t('Sync now'),
+        '#url' => Url::fromRoute('ys_localist.run_migrations'),
+        '#attributes' => ['class' => ['button']],
       ];
     }
 
@@ -145,10 +154,17 @@ class LocalistSettings extends ConfigFormBase {
     }
     elseif ($config->get('enable_localist_sync') && !$groupsImported) {
       $form['no_group_sync_message'] = [
-        '#type' => 'markup',
-        '#markup' => '
-          <p>Groups have not yet created. A selected group is required before synchronizing events.</p>
-          <a class="button" href="/admin/yalesites/localist/sync-groups">Create Groups</a>',
+        'message' => [
+          '#type' => 'html_tag',
+          '#tag' => 'p',
+          '#value' => $this->t('Groups have not yet created. A selected group is required before synchronizing events.'),
+        ],
+        'create_groups' => [
+          '#type' => 'link',
+          '#title' => $this->t('Create Groups'),
+          '#url' => Url::fromRoute('ys_localist.sync_groups'),
+          '#attributes' => ['class' => ['button']],
+        ],
       ];
     }
 

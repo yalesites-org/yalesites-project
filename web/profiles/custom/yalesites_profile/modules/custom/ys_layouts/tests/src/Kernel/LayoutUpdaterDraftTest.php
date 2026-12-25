@@ -155,17 +155,7 @@ class LayoutUpdaterDraftTest extends YsKernelTestBase {
     ]);
     $node->save();
 
-    $editor = User::create(['name' => 'editor']);
-    $editor->save();
-    $this->container->get('current_user')->setAccount($editor);
-
-    // The editor opens the Layout tab and adds a section without saving.
-    $sectionStorage = $this->container->get('plugin.manager.layout_builder.section_storage')->load('overrides', [
-      'entity' => EntityContext::fromEntity($node),
-      'view_mode' => new Context(new ContextDefinition('string'), 'default'),
-    ]);
-    $sectionStorage->appendSection(new Section('layout_twocol_section'));
-    $this->container->get('layout_builder.tempstore_repository')->set($sectionStorage);
+    [$editor, $sectionStorage] = $this->cacheLayoutAsEditor($node);
 
     $this->container->get('current_user')->setAccount(User::getAnonymousUser());
     $this->createUpdater()->updateLocks('post');
@@ -180,6 +170,194 @@ class LayoutUpdaterDraftTest extends YsKernelTestBase {
 
     $lock = $tempstore->getMetadata($key);
     $this->assertEquals($editor->id(), $lock->getOwnerId());
+  }
+
+  /**
+   * Only the first unlabeled section falls back to the default locks.
+   *
+   * Sections editors add have no label. One added below the first section must
+   * stay editable, while an unlabeled first section still gets its locks.
+   *
+   * @covers ::updateLocks
+   */
+  public function testUpdateLocksSkipsUnlabeledSectionsAfterTheFirst(): void {
+    $node = Node::create([
+      'type' => 'post',
+      'title' => 'Post',
+      'moderation_state' => 'published',
+      'layout_builder__layout' => [
+        ['section' => new Section('layout_onecol')],
+        ['section' => new Section('layout_twocol_section')],
+        ['section' => new Section('layout_twocol_section')],
+        ['section' => new Section('layout_onecol')],
+      ],
+    ]);
+    $node->save();
+
+    $this->createUpdater()->updateLocks('post');
+
+    $storage = $this->container->get('entity_type.manager')->getStorage('node');
+    $storage->resetCache();
+    $layout = $storage->load($node->id())->get('layout_builder__layout');
+    $this->assertEquals(self::LOCKS, $layout->getSection(0)->getThirdPartySetting('layout_builder_lock', 'lock'));
+    $this->assertNull($layout->getSection(3)->getThirdPartySetting('layout_builder_lock', 'lock'));
+  }
+
+  /**
+   * The batched repair finishes over several passes and locks every node.
+   *
+   * @covers ::updateLocksBatched
+   */
+  public function testUpdateLocksBatchedFinishesInSeveralPasses(): void {
+    $nids = $this->createLabeledPosts(120);
+
+    $sandbox = [];
+    $passes = 0;
+    do {
+      $passes++;
+      $this->createUpdater()->updateLocksBatched(['post'], $sandbox);
+      $this->assertLessThan(10, $passes, 'The repair must finish.');
+    } while ($sandbox['#finished'] < 1);
+
+    $this->assertGreaterThan(1, $passes);
+    $this->assertEquals(120, $sandbox['updated']);
+    $this->assertEquals(self::LOCKS, $this->lockOf(end($nids)));
+    $this->assertEquals(self::LOCKS, $this->lockOf(reset($nids)));
+  }
+
+  /**
+   * The batched repair gives cached layouts back to their editors at the end.
+   *
+   * Saving nodes in the deploy hook stores a cached layout again as the
+   * anonymous user. The first pass records the owners and only the last pass
+   * restores them, so a sandbox that is not finished must leave them alone.
+   *
+   * @covers ::updateLocksBatched
+   */
+  public function testUpdateLocksBatchedRestoresCachedLayoutOwnersOnLastPass(): void {
+    $node = Node::create([
+      'type' => 'post',
+      'title' => 'Post',
+      'moderation_state' => 'published',
+      'layout_builder__layout' => [
+        ['section' => new Section('layout_onecol', ['label' => 'Title'])],
+      ],
+    ]);
+    $node->save();
+    [$editor, $sectionStorage] = $this->cacheLayoutAsEditor($node);
+    $key = $sectionStorage->getTempstoreKey();
+
+    // Store the layout again as the anonymous user, as a node save would.
+    $this->container->get('current_user')->setAccount(User::getAnonymousUser());
+    $this->container->get('layout_builder.tempstore_repository')->set($sectionStorage);
+    $tempstore = $this->container->get('tempstore.shared')->get('layout_builder.section_storage.overrides');
+    $this->assertNotEquals($editor->id(), $tempstore->getMetadata($key)->getOwnerId());
+
+    // Resume a run that recorded the editor as the owner. Half of the ids are
+    // left after this pass, so it does not finish and must not restore.
+    $sandbox = [
+      'ids' => range(9000, 9099),
+      'total' => 100,
+      'updated' => 0,
+      'owners' => [$key => $editor->id()],
+    ];
+    $this->createUpdater()->updateLocksBatched(['post'], $sandbox);
+    $this->assertLessThan(1, $sandbox['#finished']);
+    $this->assertNotEquals($editor->id(), $tempstore->getMetadata($key)->getOwnerId());
+
+    // The last pass restores the owner and keeps the editor's unsaved section.
+    $sandbox = [
+      'ids' => [],
+      'total' => 100,
+      'updated' => 100,
+      'owners' => [$key => $editor->id()],
+    ];
+    $this->createUpdater()->updateLocksBatched(['post'], $sandbox);
+    $this->assertEquals(1, $sandbox['#finished']);
+    $this->assertEquals($editor->id(), $tempstore->getMetadata($key)->getOwnerId());
+    $this->assertCount(2, $tempstore->get($key)['section_storage']->getSections());
+  }
+
+  /**
+   * Running the batched repair twice leaves the same locks and dates.
+   *
+   * @covers ::updateLocksBatched
+   */
+  public function testUpdateLocksBatchedIsIdempotent(): void {
+    $nids = $this->createLabeledPosts(3);
+    $storage = $this->container->get('entity_type.manager')->getStorage('node');
+    $changed = $storage->load($nids[0])->getChangedTime();
+
+    $results = [];
+    foreach ([1, 2] as $run) {
+      $sandbox = [];
+      do {
+        $this->createUpdater()->updateLocksBatched(['post'], $sandbox);
+      } while ($sandbox['#finished'] < 1);
+      $results[$run] = array_map(fn($nid) => $this->lockOf($nid), $nids);
+    }
+
+    $this->assertEquals($results[1], $results[2]);
+    $this->assertEquals(self::LOCKS, $results[2][0]);
+    $this->assertEquals($changed, $storage->load($nids[0])->getChangedTime());
+  }
+
+  /**
+   * Caches an unsaved layout change for a new editor, as the Layout tab does.
+   *
+   * @param \Drupal\node\Entity\Node $node
+   *   The node whose layout is edited.
+   *
+   * @return array
+   *   The editor and the cached section storage.
+   */
+  protected function cacheLayoutAsEditor(Node $node): array {
+    $editor = User::create(['name' => 'editor']);
+    $editor->save();
+    $this->container->get('current_user')->setAccount($editor);
+
+    $sectionStorage = $this->container->get('plugin.manager.layout_builder.section_storage')->load('overrides', [
+      'entity' => EntityContext::fromEntity($node),
+      'view_mode' => new Context(new ContextDefinition('string'), 'default'),
+    ]);
+    $sectionStorage->appendSection(new Section('layout_twocol_section'));
+    $this->container->get('layout_builder.tempstore_repository')->set($sectionStorage);
+    return [$editor, $sectionStorage];
+  }
+
+  /**
+   * Creates published posts whose Title section has no locks yet.
+   *
+   * @return int[]
+   *   The node ids.
+   */
+  protected function createLabeledPosts(int $count): array {
+    $now = $this->container->get('datetime.time')->getRequestTime();
+    $nids = [];
+    for ($i = 0; $i < $count; $i++) {
+      $node = Node::create([
+        'type' => 'post',
+        'title' => "Post $i",
+        'moderation_state' => 'published',
+        'changed' => $now - 3000,
+        'layout_builder__layout' => [
+          ['section' => new Section('layout_onecol', ['label' => 'Title'])],
+        ],
+      ]);
+      $node->save();
+      $nids[] = (int) $node->id();
+    }
+    return $nids;
+  }
+
+  /**
+   * Reads the lock stored on a node's first section.
+   */
+  protected function lockOf(int $nid): ?array {
+    $storage = $this->container->get('entity_type.manager')->getStorage('node');
+    $storage->resetCache([$nid]);
+    return $storage->load($nid)->get('layout_builder__layout')->getSection(0)
+      ->getThirdPartySetting('layout_builder_lock', 'lock');
   }
 
   /**

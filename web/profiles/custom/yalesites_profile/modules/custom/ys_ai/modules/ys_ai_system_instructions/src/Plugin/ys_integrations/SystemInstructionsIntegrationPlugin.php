@@ -147,15 +147,15 @@ class SystemInstructionsIntegrationPlugin extends IntegrationPluginBase {
 
       $form['status']['version_info'] = [
         '#markup' => '<p><strong>' . $this->t('Current version:') . '</strong> ' .
-        ($current['version'] ?: $this->t('None')) .
-        ' | <strong>' . $this->t('Total versions:') . '</strong> ' .
-        $stats['total_versions'] . '</p>',
+          ($current['version'] ?: $this->t('None')) .
+          ' | <strong>' . $this->t('Total versions:') . '</strong> ' .
+          $stats['total_versions'] . '</p>',
       ];
 
       if (!$current['synced']) {
         $form['status']['sync_warning'] = [
           '#markup' => '<div class="messages messages--warning">' .
-          $this->t('Warning: API sync issues detected') . '</div>',
+            $this->t('Warning: API sync issues detected') . '</div>',
         ];
       }
 
@@ -187,8 +187,8 @@ class SystemInstructionsIntegrationPlugin extends IntegrationPluginBase {
     catch (\Exception $e) {
       $form['error'] = [
         '#markup' => '<div class="messages messages--error">' .
-        $this->t('Error loading system instructions status: @error', ['@error' => $e->getMessage()]) .
-        '</div>',
+          $this->t('Error loading system instructions status: @error', ['@error' => $e->getMessage()]) .
+          '</div>',
       ];
 
       $form['#actions']['configure'] = [

@@ -151,9 +151,9 @@ class ProfileCsvImportForm extends FormBase {
       '#description' => $this->t('Upload a CSV file with profile data. Maximum file size: 10MB.'),
       '#upload_location' => 'private://csv_imports/',
       '#upload_validators' => [
-        'file_validate_extensions' => ['csv'],
-      // 10MB
-        'file_validate_size' => [10485760],
+        'FileExtension' => ['extensions' => 'csv'],
+        // 10MB.
+        'FileSizeLimit' => ['fileLimit' => 10485760],
       ],
       '#required' => TRUE,
     ];
@@ -181,6 +181,10 @@ class ProfileCsvImportForm extends FormBase {
       '#value' => $this->t('Process CSV'),
       '#button_type' => 'primary',
     ];
+
+    // The batch returns the editor to this form, where the import summary is
+    // shown; this announces it to screen readers.
+    $form['#attached']['library'][] = 'ys_migrate/import_summary';
 
     return $form;
   }
@@ -258,6 +262,7 @@ class ProfileCsvImportForm extends FormBase {
         'import_service_id' => 'ys_migrate.profile_import',
         'skip_duplicates' => $skip_duplicates,
         'entity_label' => 'profile',
+        'entity_label_plural' => 'profiles',
       ],
       $data,
       $fid,
@@ -289,7 +294,7 @@ class ProfileCsvImportForm extends FormBase {
       'affiliation' => $this->t('Comma-separated. Terms are created if missing.'),
       'audience' => $this->t('Comma-separated. Terms are created if missing.'),
       'tags' => $this->t('Comma-separated. Terms are created if missing.'),
-      'custom vocabulary' => $this->t('Comma-separated. Terms are created if missing.'),
+      'custom vocabulary' => $this->t('Comma-separated. Terms are created if missing. "Custom Vocab" also works as a header.'),
     ];
   }
 

@@ -28,6 +28,13 @@ class MicrosoftFormTest extends UnitTestCase {
   const R_EMBED = '<iframe width="640px" height="480px" src="https://forms.cloud.microsoft/r/abc123XYZ?embed=true" frameborder="0"></iframe>';
 
   /**
+   * A forms.cloud.microsoft "Pages/ResponsePage.aspx" embed.
+   *
+   * @var string
+   */
+  const CLOUD_PAGES_EMBED = '<iframe width="640px" height="480px" src="https://forms.cloud.microsoft/Pages/ResponsePage.aspx?id=u76M3Tkh-E20EU4-h6vrXJ-OMhrDFtBEifIUjjt2g_xUNlNCT1ozT05QT0NBWlpVRkJWNlZSRVdDTS4u&embed=true" frameborder="0"></iframe>';
+
+  /**
    * The MicrosoftForm plugin instance.
    *
    * @var \Drupal\ys_embed\Plugin\EmbedSource\MicrosoftForm
@@ -90,10 +97,54 @@ class MicrosoftFormTest extends UnitTestCase {
    */
   public function testGetUrlBuildsPagesResponsePageUrl(): void {
     $params = $this->plugin->getParams(self::PAGES_EMBED);
+    $url = $this->plugin->getUrl($params);
     $this->assertSame(
-      'https://forms.office.com/Pages/ResponsePage.aspx?id=u76M3Tkh-E20EU4-h6vrXJ-OMhrDFtBEifIUjjt2g_xURUVBU1IyUVlTVFFFNjJQQzJXM1pNMVozVi4u&amp;embed=true',
-      $this->plugin->getUrl($params)
+      'https://forms.office.com/Pages/ResponsePage.aspx?id=u76M3Tkh-E20EU4-h6vrXJ-OMhrDFtBEifIUjjt2g_xURUVBU1IyUVlTVFFFNjJQQzJXM1pNMVozVi4u&embed=true',
+      $url
     );
+    $this->assertStringContainsString('&embed=true', $url);
+    $this->assertStringNotContainsString('&amp;', $url);
+  }
+
+  /**
+   * A cloud.microsoft Pages/ResponsePage.aspx embed is valid and rebuilt.
+   *
+   * @covers ::isValid
+   * @covers ::getUrl
+   */
+  public function testCloudMicrosoftPagesResponsePageEmbed(): void {
+    $this->assertTrue(MicrosoftForm::isValid(self::CLOUD_PAGES_EMBED));
+    $url = $this->plugin->getUrl($this->plugin->getParams(self::CLOUD_PAGES_EMBED));
+    $this->assertSame(
+      'https://forms.cloud.microsoft/Pages/ResponsePage.aspx?id=u76M3Tkh-E20EU4-h6vrXJ-OMhrDFtBEifIUjjt2g_xUNlNCT1ozT05QT0NBWlpVRkJWNlZSRVdDTS4u&embed=true',
+      $url
+    );
+  }
+
+  /**
+   * The plugin's own example yields a plain URL; Twig escapes it at output.
+   *
+   * @covers ::getUrl
+   */
+  public function testGetUrlForExampleIsNotHtmlEncoded(): void {
+    $params = $this->plugin->getParams(MicrosoftForm::getExample());
+    $url = $this->plugin->getUrl($params);
+    $this->assertStringContainsString('&embed=true', $url);
+    $this->assertStringNotContainsString('&amp;', $url);
+  }
+
+  /**
+   * An /r/ form with two query params keeps a literal ampersand.
+   *
+   * @covers ::getUrl
+   */
+  public function testGetUrlKeepsLiteralAmpersandInRformatParams(): void {
+    $embed = '<iframe width="640px" height="480px" src="https://forms.cloud.microsoft/r/abc123XYZ?embed=true&lang=en" frameborder="0"></iframe>';
+    $params = $this->plugin->getParams($embed);
+    $this->assertSame('?embed=true&lang=en', $params['r_params']);
+    $url = $this->plugin->getUrl($params);
+    $this->assertSame('https://forms.cloud.microsoft/r/abc123XYZ?embed=true&lang=en', $url);
+    $this->assertStringNotContainsString('&amp;', $url);
   }
 
   /**
@@ -120,7 +171,9 @@ class MicrosoftFormTest extends UnitTestCase {
   }
 
   /**
-   * Sanitization strips quotes and encodes markup in page/r query params.
+   * Sanitization strips quotes from page query params.
+   *
+   * The URL is not HTML-encoded here; Twig autoescapes it at output.
    *
    * @covers ::getUrl
    */
@@ -130,9 +183,37 @@ class MicrosoftFormTest extends UnitTestCase {
       'page_params' => '?id=abc"><script>alert(1)</script>',
     ];
     $this->assertSame(
-      'https://forms.office.com/Pages/ResponsePage.aspx?id=abc&gt;&lt;script&gt;alert(1)&lt;/script&gt;',
+      'https://forms.office.com/Pages/ResponsePage.aspx?id=abc><script>alert(1)</script>',
       $this->plugin->getUrl($params)
     );
+  }
+
+  /**
+   * Sanitization strips quotes from /r/ query params.
+   *
+   * @covers ::getUrl
+   */
+  public function testGetUrlStripsQuotesFromRformatParams(): void {
+    $params = [
+      'domain' => 'cloud.microsoft',
+      'form_id' => 'abc123',
+      'r_params' => '?embed=true"&lang=en',
+    ];
+    $this->assertSame('https://forms.cloud.microsoft/r/abc123?embed=true&lang=en', $this->plugin->getUrl($params));
+  }
+
+  /**
+   * Query params are capped at 2000 characters.
+   *
+   * @covers ::getUrl
+   */
+  public function testGetUrlCapsPageParamsLength(): void {
+    $params = [
+      'domain' => 'office.com',
+      'page_params' => '?id=' . str_repeat('a', 3000),
+    ];
+    $prefix = 'https://forms.office.com/Pages/ResponsePage.aspx';
+    $this->assertSame(strlen($prefix) + 2000, strlen($this->plugin->getUrl($params)));
   }
 
   /**

@@ -6,7 +6,7 @@ use Drupal\block_content\Entity\BlockContent;
 use Drupal\block_content\Entity\BlockContentType;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
-use Drupal\KernelTests\KernelTestBase;
+use Drupal\Tests\ys_core\Kernel\YsKernelTestBase;
 use Drupal\layout_builder\Section;
 use Drupal\layout_builder\SectionComponent;
 use Drupal\layout_builder\SectionStorageInterface;
@@ -31,7 +31,7 @@ use Drupal\ys_layouts\Service\SectionCloner;
  *
  * @coversDefaultClass \Drupal\ys_layouts\Service\SectionCloner
  */
-class SectionClonerTest extends KernelTestBase {
+class SectionClonerTest extends YsKernelTestBase {
 
   /**
    * {@inheritdoc}
@@ -363,9 +363,9 @@ class SectionClonerTest extends KernelTestBase {
       $this->assertNotEmpty($configuration['block_serialized'], 'The copied inline block carries its own serialized block.');
       $this->assertNull($configuration['block_revision_id'], 'The copied inline block drops the original revision id.');
 
-      // @codingStandardsIgnoreStart
+      // phpcs:disable DrupalPractice.FunctionCalls.InsecureUnserialize
       $cloned_block = unserialize($configuration['block_serialized']);
-      // @codingStandardsIgnoreEnd
+      // phpcs:enable DrupalPractice.FunctionCalls.InsecureUnserialize
       $cloned_paragraph = $cloned_block->get('field_gallery_items')->first()->entity;
       $this->assertNotNull($cloned_paragraph, 'The copied block still references a paragraph.');
       $this->assertNull(
