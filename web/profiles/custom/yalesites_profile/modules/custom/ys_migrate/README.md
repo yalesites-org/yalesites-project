@@ -79,7 +79,8 @@ How the columns land on a post (`PostImportService`):
 
 `ys_content_export` writes **Publish Date**, **Category** and **CAS Protected**
 headers that this importer reads, so a Manage Posts export can be filled in and
-imported; its URL and Published columns are reported as ignored.
+imported; its URL, Published, Updated and Last Updated By columns are reported
+as ignored.
 
 The sample CSV has two rows: a post with a Body, and a publication with an
 External Source and no Body.
@@ -106,15 +107,15 @@ needed.
 4. Add the fields below. Give each one the importer's column name as its
    label; the importer doesn't care about upper or lower case.
 
-| Column | D7 field | Settings |
-|---|---|---|
-| Title | Content: Title | Turn off "Link this field to the original piece of content" |
-| Publish Date | Content: Post date, or the site's own date field | Any of D7's Long, Medium or Short formats, or a custom one; the importer reads them all. A date field arrives wrapped in a `<span>`; the importer removes it, so "Strip HTML tags" is optional |
-| Body | Content: Body | Formatter "Default" (the full text, not trimmed) |
-| Category, Tags | The term reference fields | Formatter "Plain text"; all values in one row, separated by `, ` |
-| External Source | A link field, for posts that point to another site | The URL only. Leave Body empty for these posts |
-| URL Alias | Content: Path | Turn off "Use absolute link" |
-| Author | A byline field, if the site has one | Not "User: Name", which is usually a NetID account rather than a byline |
+| Column          | D7 field                                           | Settings                                                                                                                                                                                       |
+| --------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Title           | Content: Title                                     | Turn off "Link this field to the original piece of content"                                                                                                                                    |
+| Publish Date    | Content: Post date, or the site's own date field   | Any of D7's Long, Medium or Short formats, or a custom one; the importer reads them all. A date field arrives wrapped in a `<span>`; the importer removes it, so "Strip HTML tags" is optional |
+| Body            | Content: Body                                      | Formatter "Default" (the full text, not trimmed)                                                                                                                                               |
+| Category, Tags  | The term reference fields                          | Formatter "Plain text"; all values in one row, separated by `, `                                                                                                                               |
+| External Source | A link field, for posts that point to another site | The URL only. Leave Body empty for these posts                                                                                                                                                 |
+| URL Alias       | Content: Path                                      | Turn off "Use absolute link"                                                                                                                                                                   |
+| Author          | A byline field, if the site has one                | Not "User: Name", which is usually a NetID account rather than a byline                                                                                                                        |
 
 All other columns are optional. A column the importer doesn't recognise is
 listed as ignored and doesn't cause an error.
@@ -235,8 +236,8 @@ the same field.
 `ys_content_export` writes **Start**, **End**, **Event Category** and the
 event content columns under the headers this importer reads, so a Manage Events
 export can be edited and imported into another site. Start and End describe the
-first occurrence only; the export's Dates, URL and Published columns are
-reported as ignored.
+first occurrence only; the export's Dates, URL, Published, Updated and Last
+Updated By columns are reported as ignored.
 
 ### Getting an events CSV out of Drupal 7
 
@@ -245,17 +246,17 @@ Use a Views Data Export view as for posts (see
 event content type. **Keep HTML tags** keeps the Description's markup. Add
 these fields, labelled with the importer's column names:
 
-| Column | D7 field | Settings |
-|---|---|---|
-| Title | Content: Title | Turn off "Link this field to the original piece of content" |
-| Start | The event's date field | Display "Start date only"; any format that shows the time, such as D7's Long, Medium or Short. The date arrives wrapped in a `<span>`; the importer removes it, so "Strip HTML tags" is optional |
-| End | The same date field, added a second time | Display "End date only"; same format as Start |
-| Description | Content: Body, or the event's description field | Formatter "Default" (the full text, not trimmed) |
-| Location Details | The location name and address fields | Combine them into one column with "Rewrite results" |
-| Event Website | The event's link field | Formatter "URL, as plain text" |
-| Event Category, Tags | The term reference fields | Formatter "Plain text"; all values in one row, separated by `, ` |
-| URL Alias | Content: Path | Turn off "Use absolute link" |
-| Event ID | Content: Nid | Lets a re-run of the same file skip events it has already imported |
+| Column               | D7 field                                        | Settings                                                                                                                                                                                         |
+| -------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Title                | Content: Title                                  | Turn off "Link this field to the original piece of content"                                                                                                                                      |
+| Start                | The event's date field                          | Display "Start date only"; any format that shows the time, such as D7's Long, Medium or Short. The date arrives wrapped in a `<span>`; the importer removes it, so "Strip HTML tags" is optional |
+| End                  | The same date field, added a second time        | Display "End date only"; same format as Start                                                                                                                                                    |
+| Description          | Content: Body, or the event's description field | Formatter "Default" (the full text, not trimmed)                                                                                                                                                 |
+| Location Details     | The location name and address fields            | Combine them into one column with "Rewrite results"                                                                                                                                              |
+| Event Website        | The event's link field                          | Formatter "URL, as plain text"                                                                                                                                                                   |
+| Event Category, Tags | The term reference fields                       | Formatter "Plain text"; all values in one row, separated by `, `                                                                                                                                 |
+| URL Alias            | Content: Path                                   | Turn off "Use absolute link"                                                                                                                                                                     |
+| Event ID             | Content: Nid                                    | Lets a re-run of the same file skip events it has already imported                                                                                                                               |
 
 All other columns are optional.
 
@@ -293,7 +294,7 @@ A file from **Export to CSV** on Manage Resources (`ys_content_export`) can be u
 
 - The export puts an apostrophe in front of any cell that starts with `-`, `+`, `@` or `=` (or a tab or line break, including after leading spaces), so spreadsheet apps don't read it as a formula. The importer removes that apostrophe from every cell, so a resource titled `-Draft` exports as `'-Draft`, imports as `-Draft` again, and **Skip duplicates** matches it. A file that has been through a spreadsheet app which already dropped the apostrophe imports the same way.
 - The apostrophe is only removed when one of those characters follows it, so a title such as `'Tis the season` imports unchanged. A value that genuinely starts with an apostrophe followed by one of those characters, such as `'-Draft`, can't be told apart from an exported cell and loses its apostrophe.
-- **URL** and **Published** are recognised but ignored: a new resource gets its URL from its title, and resources are always imported as drafts.
+- **URL**, **Published**, **Updated** and **Last Updated By** are recognised but ignored: a new resource gets its URL from its title, resources are always imported as drafts, and the import sets who updated it and when.
 - **CAS Protected** is read as **CAS Login Required**, and the export's trailing "Export complete" row is skipped.
 
 ## Importing a Manage Profiles export
@@ -302,7 +303,7 @@ A file from **Export to CSV** on Manage Profiles carries every column of the Pro
 
 - The export's apostrophe in front of formula-like cells is removed, as for resources, so a telephone number such as `+1 203 432 1234` imports without it.
 - **Custom Vocab**, the header the export writes, is read as **Custom Vocabulary**.
-- **Display Name** repeats **Title**. The importer reads Display Name; Title, URL, Published and CAS Protected are ignored.
+- **Display Name** repeats **Title**. The importer reads Display Name; Title, URL, Published, CAS Protected, Updated and Last Updated By are ignored.
 - **Teaser Text** is limited to 150 characters, counted as characters rather than bytes, so curly quotes and accented letters count once.
 - A row with every profile column empty is skipped like a blank line. The export writes one for a profile saved with no name and nothing else: auto_entitylabel builds a profile's title from Honorific Prefix, First Name and Last Name when Display Name is left empty, so with all four empty the title is empty too. A row with any profile value but no Display Name still fails.
 
@@ -319,6 +320,7 @@ Each migration within Yale is organized into specific migration groups. These gr
 All migrations use a shared database connection, typically named 'd7' for Drupal 7 sources. This connection is defined in the site’s `settings.php` file and is essential for accessing the source data.
 
 Below is a sample configuration for the `settings.php` file:
+
 ```php
 $databases['d7']['default'] = [
   'database'=>'pantheon',

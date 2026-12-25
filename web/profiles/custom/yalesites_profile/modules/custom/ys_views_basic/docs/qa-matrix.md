@@ -9,17 +9,17 @@ acceptance criteria.
 
 ## Automated coverage (PHPUnit)
 
-| Test | Covers |
-|---|---|
-| `Unit/ListingBundleDefinitionTest` | The 16-bundle definition, (type, view_mode, thumbnail, card-size) resolution, throw-on-unknown, the `(type, view_mode)` migration mapping (profile directory to `profile_card`), the predecessor presets, and `directoryToCardParams()`. |
-| `Unit/PostViewWidgetTest` | Post content type, bundle-driven view mode, the post-only year filter, the eyebrow option (no #states), stored `post_field_options`, and the detail-group form sectioning. |
-| `Unit/EventViewWidgetTest` | Event content type, excluded year filter, event field options + time period (no #states), stored `event_field_options` + `filters.event_time_period`. |
-| `Unit/PageViewWidgetTest` | Page content type, bundle-driven view modes, no entity-specific controls, excluded year filter. |
-| `Unit/ProfileViewWidgetTest` | Profile content type, "Show Affiliations" label, affiliation vocabulary, and the department/email/phone/pronouns options (#1648), which are offered on the card and list bundles only (not condensed), plus their stored `profile_field_options`. |
-| `Unit/CardSizeTest` | The shared "Card size" dial (#1648): offered on every content type's card grid with large/small options defaulting to large, absent from list/condensed, the declarative `supports_card_size` capability, and `normalizeCardSize()` falling back to large for any value outside the offered set. |
-| `Unit/ViewArgumentOrderTest` | The scaffold view argument order (#1648): the pinned list, one distinct index per name, throw-on-unknown, and that the params JSON is not the final argument (so it can never be recovered with `end($args)` again). |
-| `Unit/RenderIsolationTest` | Per-instance view cloning (#906), events scaffold selection, NULL on missing scaffold, deterministic pager element ids, the `show_current_entity` fall-through regression. |
-| `Kernel/ViewMigrationTest` | The `view` → bundle swap per (type, mode), field-table bundle patch, unmappable-skip, idempotency, the predecessor migration swap + param pre-fill, and the `profile_directory` → `profile_card` post-update (params, field-table bundles, idempotency, zero instances, placement rewrite). |
+| Test                               | Covers                                                                                                                                                                                                                                                                                           |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Unit/ListingBundleDefinitionTest` | The 16-bundle definition, (type, view_mode, thumbnail, card-size) resolution, throw-on-unknown, the `(type, view_mode)` migration mapping (profile directory to `profile_card`), the predecessor presets, and `directoryToCardParams()`.                                                         |
+| `Unit/PostViewWidgetTest`          | Post content type, bundle-driven view mode, the post-only year filter, the eyebrow option (no #states), stored `post_field_options`, and the detail-group form sectioning.                                                                                                                       |
+| `Unit/EventViewWidgetTest`         | Event content type, excluded year filter, event field options + time period (no #states), stored `event_field_options` + `filters.event_time_period`.                                                                                                                                            |
+| `Unit/PageViewWidgetTest`          | Page content type, bundle-driven view modes, no entity-specific controls, excluded year filter.                                                                                                                                                                                                  |
+| `Unit/ProfileViewWidgetTest`       | Profile content type, "Show Affiliations" label, affiliation vocabulary, and the department/email/phone/pronouns options (#1648), which are offered on the card and list bundles only (not condensed), plus their stored `profile_field_options`.                                                |
+| `Unit/CardSizeTest`                | The shared "Card size" dial (#1648): offered on every content type's card grid with large/small options defaulting to large, absent from list/condensed, the declarative `supports_card_size` capability, and `normalizeCardSize()` falling back to large for any value outside the offered set. |
+| `Unit/ViewArgumentOrderTest`       | The scaffold view argument order (#1648): the pinned list, one distinct index per name, throw-on-unknown, and that the params JSON is not the final argument (so it can never be recovered with `end($args)` again).                                                                             |
+| `Unit/RenderIsolationTest`         | Per-instance view cloning (#906), events scaffold selection, NULL on missing scaffold, deterministic pager element ids, the `show_current_entity` fall-through regression.                                                                                                                       |
+| `Kernel/ViewMigrationTest`         | The `view` → bundle swap per (type, mode), field-table bundle patch, unmappable-skip, idempotency, the predecessor migration swap + param pre-fill, and the `profile_directory` → `profile_card` post-update (params, field-table bundles, idempotency, zero instances, placement rewrite).      |
 
 Run: `lando phpunit web/profiles/custom/yalesites_profile/modules/custom/ys_views_basic/tests/`
 (Kernel tests need `SIMPLETEST_DB`). Current status: 32 tests, all passing.
@@ -29,13 +29,13 @@ Run: `lando phpunit web/profiles/custom/yalesites_profile/modules/custom/ys_view
 For each block type, place it on a page and verify the listed settings render
 and behave correctly:
 
-| Block types | Key settings to verify |
-|---|---|
-| `post_card` / `post_list_item` / `post_condensed` | show eyebrow; show thumbnail (card + list only); show year filter; terms include/exclude; sort by publish date; pinned to top |
-| `event_card` / `event_list_item` / `event_condensed` | event time period (future/past/all); hide add-to-calendar; sort by event date (new listings default to "soonest first", #1864); category/audience filters; events use the events scaffold, and a multi-date event shows one row per date (decided Oct 16, matches #530) |
-| `page_card` / `page_list_item` / `page_condensed` | category filter uses `page_category` (`field_category_target_id_1`); sort by title |
-| `profile_card` / `profile_list_item` / `profile_condensed` | "Affiliations" label; "Show Affiliation" filter toggle; affiliation filter; department/email/phone/pronouns (card and list); sort by last name |
-| `resource_card` / `resource_portrait_grid` / `resource_list_item` / `resource_condensed` | teaser text, discipline, journal name and issue, authors, publish date; search fields; year, academic year, discipline, areas of study and geographic areas filters; sort by published date; pinned to top |
+| Block types                                                                              | Key settings to verify                                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `post_card` / `post_list_item` / `post_condensed`                                        | show eyebrow; show thumbnail (card + list only); show year filter; terms include/exclude; sort by publish date; pinned to top                                                                                                                                           |
+| `event_card` / `event_list_item` / `event_condensed`                                     | event time period (future/past/all); hide add-to-calendar; sort by event date (new listings default to "soonest first", #1864); category/audience filters; events use the events scaffold, and a multi-date event shows one row per date (decided Oct 16, matches #530) |
+| `page_card` / `page_list_item` / `page_condensed`                                        | category filter uses `page_category` (`field_category_target_id_1`); sort by title                                                                                                                                                                                      |
+| `profile_card` / `profile_list_item` / `profile_condensed`                               | "Affiliations" label; "Show Affiliation" filter toggle; affiliation filter; department/email/phone/pronouns (card and list); sort by last name                                                                                                                          |
+| `resource_card` / `resource_portrait_grid` / `resource_list_item` / `resource_condensed` | teaser text, discipline, journal name and issue, authors, publish date; search fields; year, academic year, discipline, areas of study and geographic areas filters; sort by published date; pinned to top                                                              |
 
 Also verify the shared controls on each block: terms include/exclude, term
 operator, sort, display/limit/offset, include current page, pinned + pin label,
@@ -44,6 +44,7 @@ and the exposed filters (search, category, custom vocab, audience).
 ## Placement restrictions — [manual]
 
 Against the #1168 matrix:
+
 - Card Grid and Condensed available in every region (full width, 70%, 30%
   sidebar, 50/50, 33/33/33).
 - List blocked from 30% sidebar, 50/50, and 33/33/33.

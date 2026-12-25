@@ -7,23 +7,23 @@
 The Layout Builder Browser groups the 17 listing blocks into five categories
 (`layout_builder_browser_blockcat`):
 
-| Category | Blocks |
-|---|---|
-| Post Listings | Posts — Card Grid / List / Condensed |
-| Event Listings | Events — Card Grid / List / Condensed / Calendar |
-| People Listings | People — Card Grid / List / Condensed |
-| Page Listings | Pages — Card Grid / List / Condensed |
-| Resource Views | Resources — Card Grid / Portrait Grid / List / Condensed (#1723) |
+| Category        | Blocks                                                           |
+| --------------- | ---------------------------------------------------------------- |
+| Post Listings   | Posts — Card Grid / List / Condensed                             |
+| Event Listings  | Events — Card Grid / List / Condensed / Calendar                 |
+| People Listings | People — Card Grid / List / Condensed                            |
+| Page Listings   | Pages — Card Grid / List / Condensed                             |
+| Resource Views  | Resources — Card Grid / Portrait Grid / List / Condensed (#1723) |
 
 ## Placement matrix (product-approved)
 
-| Display mode | Full width | 70% column | 30% sidebar | 50/50 | 33/33/33 |
-|---|---|---|---|---|---|
-| Card Grid | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Portrait Grid (resources) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| List | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Condensed | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Calendar (events) | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Display mode              | Full width | 70% column | 30% sidebar | 50/50 | 33/33/33 |
+| ------------------------- | ---------- | ---------- | ----------- | ----- | -------- |
+| Card Grid                 | ✅         | ✅         | ✅          | ✅    | ✅       |
+| Portrait Grid (resources) | ✅         | ✅         | ✅          | ✅    | ✅       |
+| List                      | ✅         | ✅         | ❌          | ❌    | ❌       |
+| Condensed                 | ✅         | ✅         | ✅          | ✅    | ✅       |
+| Calendar (events)         | ✅         | ❌         | ❌          | ❌    | ❌       |
 
 Implemented via the `entity_view_mode_restriction_by_region` plugin in each
 Layout-Builder-enabled `core.entity_view_display.node.*` config. Region mapping:
@@ -52,5 +52,5 @@ Displays updated: `node.page.default`, `node.page.single`, `node.post.default`,
 - **Manual Layout Builder verification** of every mode × region combination
   (the AC's QA checklist) is required and is tracked in #1171; the automated
   guarantee here is only that the config exports/imports cleanly (`npm run
-  confex` round-trip is clean) and that the matrix was applied to the wide vs.
+confex` round-trip is clean) and that the matrix was applied to the wide vs.
   narrow regions as verified at build time.

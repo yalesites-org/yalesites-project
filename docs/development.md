@@ -82,13 +82,13 @@ A plugin type only supports attributes when core or the owning contrib module sh
 class **and** its plugin manager registers it (argument 5 of `DefaultPluginManager::__construct()`).
 A few types used here have no attribute class available and must stay on their annotation:
 
-| Annotation | Owner | Why |
-|---|---|---|
-| `@EmbedSource` | `ys_embed` (**ours**) | No attribute class, and `EmbedSourceManager` registers an annotation only. Unlike the rows below this is not an upstream blocker, just work we have not done: writing an `#[EmbedSource]` attribute and switching our own manager would settle it. |
-| `@MigrateSource` | core `migrate` | `MigrateSourcePluginManager::getDiscovery()` hardcodes annotation-only discovery whatever the constructor was passed, and core ships no `MigrateSource` attribute to carry the annotation's fields. |
-| `@MetatagTag`, `@MetatagGroup` | contrib `metatag` | No `src/Attribute/`. |
-| `@SingleContentSyncFieldProcessor` | contrib `single_content_sync` | No `src/Attribute/`. |
-| `@DataParser` | contrib `migrate_plus` | No `src/Attribute/`. |
+| Annotation                         | Owner                         | Why                                                                                                                                                                                                                                                |
+| ---------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@EmbedSource`                     | `ys_embed` (**ours**)         | No attribute class, and `EmbedSourceManager` registers an annotation only. Unlike the rows below this is not an upstream blocker, just work we have not done: writing an `#[EmbedSource]` attribute and switching our own manager would settle it. |
+| `@MigrateSource`                   | core `migrate`                | `MigrateSourcePluginManager::getDiscovery()` hardcodes annotation-only discovery whatever the constructor was passed, and core ships no `MigrateSource` attribute to carry the annotation's fields.                                                |
+| `@MetatagTag`, `@MetatagGroup`     | contrib `metatag`             | No `src/Attribute/`.                                                                                                                                                                                                                               |
+| `@SingleContentSyncFieldProcessor` | contrib `single_content_sync` | No `src/Attribute/`.                                                                                                                                                                                                                               |
+| `@DataParser`                      | contrib `migrate_plus`        | No `src/Attribute/`.                                                                                                                                                                                                                               |
 
 Re-check that list when a contrib dependency is bumped — an upstream attribute migration moves a
 row out of it.
@@ -191,13 +191,13 @@ $response = $this->httpClient->request('GET', $url, [
 ]);
 ```
 
-Document *why* the call site deviates in the constant's docblock — that is the part a reader cannot reconstruct. A service that already names its timeouts with a different prefix (`API_TIMEOUT`) should stay internally consistent rather than half-renaming.
+Document _why_ the call site deviates in the constant's docblock — that is the part a reader cannot reconstruct. A service that already names its timeouts with a different prefix (`API_TIMEOUT`) should stay internally consistent rather than half-renaming.
 
 Rules of thumb for choosing:
 
 - **Request path** (anything rendering a page or responding to a form): bound aggressively, and prefer degrading gracefully over blocking the response.
 - **Cron or batch path**: the platform default is usually right. Wrap the call in `try`/`catch` so one bad response does not abort the run.
-- **Migrate process plugin**: remember it runs once per row, so a stall multiplies. Do not tighten the *request* timeout so far that a legitimately slow response fails the row and loses data — the connect bound is the safe one to tighten.
+- **Migrate process plugin**: remember it runs once per row, so a stall multiplies. Do not tighten the _request_ timeout so far that a legitimately slow response fails the row and loses data — the connect bound is the safe one to tighten.
 - Always assert the options in a unit test, so the bound cannot be dropped silently. The clearest example is `ys_beacon/modules/ys_ai_tester_legacy/tests/src/Unit/LegacyConversationClientTest.php`, which captures the options and asserts both constants; `ys_beacon/tests/src/Unit/BeaconIndexManagerTest.php` and `ys_localist/tests/src/Unit/LocalistManagerTest.php` do the same via a by-reference capture.
 
 Note on rollout: these defaults live in `web/sites/default/settings.php`, which reaches existing sites through a **Pantheon upstream update** (a git merge into each site repo), not through the `yalesites_profile` semantic-release bump that carries module code. A released profile version does not by itself mean the default is live everywhere.
@@ -259,16 +259,19 @@ a fast unit test rather than quietly slowing the suite down.
 This project uses semantic release for automated versioning and publishing:
 
 ### Branch Strategy
+
 - **develop**: Default branch for active development and integration testing
 - **master**: Production-ready code; triggers semantic release process
 
 ### Semantic Release
+
 - Commits to `master` branch trigger automated versioning based on conventional commit messages
 - Version updates are automatically applied to `web/profiles/custom/yalesites_profile/yalesites_profile.info.yml`
 - Changes are automatically backmerged to the `develop` branch
 - GitHub releases are created automatically
 
 ### Conventional Commits Impact
+
 - `fix:` commits trigger patch releases (e.g., 1.0.1)
 - `feat:` commits trigger minor releases (e.g., 1.1.0)
 - `BREAKING CHANGE:` in commit body triggers major releases (e.g., 2.0.0)

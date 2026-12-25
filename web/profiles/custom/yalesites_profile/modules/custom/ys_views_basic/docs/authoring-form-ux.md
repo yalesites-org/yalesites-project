@@ -25,28 +25,28 @@ methods. All controls live under the `group_user_selection` container in flat
 sub-containers (`entity_and_view_mode`, `filter_and_sort`, `entity_specific`,
 `options`). Fields by builder:
 
-| Control | Machine name | Type | Built by | Applies to |
-|---|---|---|---|---|
-| Field Display Options | `field_options` | checkboxes (categories / tags / teaser image) | `buildFieldDisplayOptions` | all (teaser image: card + list only) |
-| Post field options | `post_field_options` | checkboxes (show eyebrow) | `PostViewWidget` | post |
-| Event field options | `event_field_options` | checkboxes (hide add-to-calendar) | `EventViewWidget` | event |
-| People options | `profile_field_options` | checkboxes (show department / email / phone / pronouns) | `ProfileViewWidget` | profile |
-| Event Time Period | `event_time_period` | radios (future/past/all) | `EventViewWidget` | event |
-| Exposed Filter Options | `exposed_filter_options` | checkboxes (search / category / custom vocab / audience / year) | `getExposedFilterOptions` | all (year: post only) |
-| Category Filter Label | `category_filter_label` | textfield | `buildExposedFilterControls` | all |
-| Filter by Category Parent Term | `category_included_terms` | select | `buildExposedFilterControls` | all |
-| Filter by Custom Vocab Parent Term | `custom_vocab_included_terms` | select | `buildExposedFilterControls` | all |
-| Include tags/categories | `terms_include` | multiselect | `buildTermIncludeExclude` | all |
-| Exclude tags/categories | `terms_exclude` | multiselect | `buildTermIncludeExclude` | all |
-| Match Content That Has | `term_operator` | radios (any / all) | `buildTermIncludeExclude` | all |
-| Sorting by | `sort_by` | select | `buildSortControl` | all |
-| Show pinned label | `pinned_to_top` | checkbox | `buildPinnedControls` | all |
-| Label for pinned items | `pin_label` | textfield (conditional) | `buildPinnedControls` | all |
-| Number of Items to Display | `display` | select (all/limit/pager) | `buildDisplayControls` | all |
-| Items / Items per Page | `limit` | number | `buildDisplayControls` | all |
-| Ignore Number of Results | `offset` | number | `buildDisplayControls` | all |
-| Card size | `card_size` | select (large/small) | `buildDisplayControls` | card grid bundles only (`supports_card_size`) |
-| Include this content in view | `show_current_entity` | checkbox | `buildDisplayControls` | all |
+| Control                            | Machine name                  | Type                                                            | Built by                     | Applies to                                    |
+| ---------------------------------- | ----------------------------- | --------------------------------------------------------------- | ---------------------------- | --------------------------------------------- |
+| Field Display Options              | `field_options`               | checkboxes (categories / tags / teaser image)                   | `buildFieldDisplayOptions`   | all (teaser image: card + list only)          |
+| Post field options                 | `post_field_options`          | checkboxes (show eyebrow)                                       | `PostViewWidget`             | post                                          |
+| Event field options                | `event_field_options`         | checkboxes (hide add-to-calendar)                               | `EventViewWidget`            | event                                         |
+| People options                     | `profile_field_options`       | checkboxes (show department / email / phone / pronouns)         | `ProfileViewWidget`          | profile                                       |
+| Event Time Period                  | `event_time_period`           | radios (future/past/all)                                        | `EventViewWidget`            | event                                         |
+| Exposed Filter Options             | `exposed_filter_options`      | checkboxes (search / category / custom vocab / audience / year) | `getExposedFilterOptions`    | all (year: post only)                         |
+| Category Filter Label              | `category_filter_label`       | textfield                                                       | `buildExposedFilterControls` | all                                           |
+| Filter by Category Parent Term     | `category_included_terms`     | select                                                          | `buildExposedFilterControls` | all                                           |
+| Filter by Custom Vocab Parent Term | `custom_vocab_included_terms` | select                                                          | `buildExposedFilterControls` | all                                           |
+| Include tags/categories            | `terms_include`               | multiselect                                                     | `buildTermIncludeExclude`    | all                                           |
+| Exclude tags/categories            | `terms_exclude`               | multiselect                                                     | `buildTermIncludeExclude`    | all                                           |
+| Match Content That Has             | `term_operator`               | radios (any / all)                                              | `buildTermIncludeExclude`    | all                                           |
+| Sorting by                         | `sort_by`                     | select                                                          | `buildSortControl`           | all                                           |
+| Show pinned label                  | `pinned_to_top`               | checkbox                                                        | `buildPinnedControls`        | all                                           |
+| Label for pinned items             | `pin_label`                   | textfield (conditional)                                         | `buildPinnedControls`        | all                                           |
+| Number of Items to Display         | `display`                     | select (all/limit/pager)                                        | `buildDisplayControls`       | all                                           |
+| Items / Items per Page             | `limit`                       | number                                                          | `buildDisplayControls`       | all                                           |
+| Ignore Number of Results           | `offset`                      | number                                                          | `buildDisplayControls`       | all                                           |
+| Card size                          | `card_size`                   | select (large/small)                                            | `buildDisplayControls`       | card grid bundles only (`supports_card_size`) |
+| Include this content in view       | `show_current_entity`         | checkbox                                                        | `buildDisplayControls`       | all                                           |
 
 ### Problems identified
 
@@ -69,15 +69,15 @@ Replace the flat sub-containers with four labelled, collapsible `details`
 groups (reuse the `field_group` module already enabled on these form displays;
 no new dependency). Proposed order and membership:
 
-| Group (label) | Controls | Open by default |
-|---|---|---|
-| **Content & filters** | exposed filter options, category filter label, category/custom-vocab parent term, include/exclude terms, match operator | yes |
-| **Sorting & pinned** | sort by, pinned toggle + label | yes |
-| **Display options** | number to display, items, ignore-first-N, include current page | no |
-| **Field display** | field display options (categories/tags/image), + per-type: eyebrow (post), hide add-to-calendar + time period (event) | yes |
+| Group (label)         | Controls                                                                                                                | Open by default |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------- |
+| **Content & filters** | exposed filter options, category filter label, category/custom-vocab parent term, include/exclude terms, match operator | yes             |
+| **Sorting & pinned**  | sort by, pinned toggle + label                                                                                          | yes             |
+| **Display options**   | number to display, items, ignore-first-N, include current page                                                          | no              |
+| **Field display**     | field display options (categories/tags/image), + per-type: eyebrow (post), hide add-to-calendar + time period (event)   | yes             |
 
-Rationale: this maps to the editor's mental model — *which content* → *in what
-order* → *how many* → *what each result shows*. "Field display" stays open
+Rationale: this maps to the editor's mental model — _which content_ → _in what
+order_ → _how many_ → _what each result shows_. "Field display" stays open
 because it most affects the visual result and is the target of the #1318 live
 preview.
 
@@ -86,19 +86,19 @@ preview.
 **(needs design sign-off on final wording.)** Machine names do not change —
 copy only.
 
-| Control | New label | New help text |
-|---|---|---|
-| `term_operator` | Match content tagged with | "Any" shows content with at least one selected term; "All" requires every selected term. |
-| `offset` | Skip the first N results | Hide the first results that match. For example, enter 1 to omit the single newest item. |
-| `pinned_to_top` | Highlight pinned items | Show a small label on items an editor has pinned to the top of this list. |
-| `pin_label` | Pinned-item label | Text shown on each pinned item (for example "Featured"). |
-| `show_current_entity` | Include the current page | When this block is placed on a content page, include that page in the results instead of excluding it. |
-| `display` | How many items to show | Choose all matching items, a fixed number, or a paginated list. |
-| `card_size` | Card size | Smaller cards let more fit side by side. The area of the page this block sits in decides how many that is. |
-| `profile_field_options` | People options | (per option: "Show Department", "Show Email", "Show Phone", "Show Pronouns") |
-| `field_options` | Show on each result | (per option: "Category label", "Tags", "Teaser image") |
-| `terms_include` | Only show content tagged | Limit results to content using any of these tags or categories. |
-| `terms_exclude` | Hide content tagged | Remove results using any of these tags or categories. |
+| Control                 | New label                 | New help text                                                                                              |
+| ----------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `term_operator`         | Match content tagged with | "Any" shows content with at least one selected term; "All" requires every selected term.                   |
+| `offset`                | Skip the first N results  | Hide the first results that match. For example, enter 1 to omit the single newest item.                    |
+| `pinned_to_top`         | Highlight pinned items    | Show a small label on items an editor has pinned to the top of this list.                                  |
+| `pin_label`             | Pinned-item label         | Text shown on each pinned item (for example "Featured").                                                   |
+| `show_current_entity`   | Include the current page  | When this block is placed on a content page, include that page in the results instead of excluding it.     |
+| `display`               | How many items to show    | Choose all matching items, a fixed number, or a paginated list.                                            |
+| `card_size`             | Card size                 | Smaller cards let more fit side by side. The area of the page this block sits in decides how many that is. |
+| `profile_field_options` | People options            | (per option: "Show Department", "Show Email", "Show Phone", "Show Pronouns")                               |
+| `field_options`         | Show on each result       | (per option: "Category label", "Tags", "Teaser image")                                                     |
+| `terms_include`         | Only show content tagged  | Limit results to content using any of these tags or categories.                                            |
+| `terms_exclude`         | Hide content tagged       | Remove results using any of these tags or categories.                                                      |
 
 All help text is rendered with each field's `#description` (already supported);
 no markup beyond the existing `<strong>` usage.

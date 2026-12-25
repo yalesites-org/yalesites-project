@@ -181,11 +181,15 @@ class CsvValidatorService {
    * Listed so a file from ys_content_export can be imported back without these
    * being reported as unrecognised. URL is not read because a new resource
    * gets its URL from its title; Published is not read because resources are
-   * always imported as drafts (ResourceImportService::MODERATION_STATE).
+   * always imported as drafts (ResourceImportService::MODERATION_STATE);
+   * Updated and Last Updated By are not read because the import itself sets
+   * them.
    */
   const IGNORED_RESOURCE_COLUMNS = [
     'url' => 'URL',
     'published' => 'Published',
+    'updated' => 'Updated',
+    'last updated by' => 'Last Updated By',
   ];
 
   /**

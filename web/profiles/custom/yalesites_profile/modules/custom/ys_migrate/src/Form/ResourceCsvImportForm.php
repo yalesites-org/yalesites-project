@@ -309,6 +309,8 @@ class ResourceCsvImportForm extends FormBase {
       'pin to beginning of list' => $this->t('Yes or No.'),
       'url' => $this->t('Ignored. Comes from Export to CSV; a new resource gets its URL from its title.'),
       'published' => $this->t('Ignored. Comes from Export to CSV; resources are always imported as drafts.'),
+      'updated' => $this->t('Ignored. Comes from Export to CSV; the import sets this.'),
+      'last updated by' => $this->t('Ignored. Comes from Export to CSV; the import sets this.'),
     ];
   }
 

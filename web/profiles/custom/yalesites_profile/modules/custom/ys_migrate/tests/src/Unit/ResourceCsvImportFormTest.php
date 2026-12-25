@@ -204,6 +204,8 @@ class ResourceCsvImportFormTest extends UnitTestCase {
     }
     $this->assertStringStartsWith('Ignored.', $notes['URL']);
     $this->assertStringStartsWith('Ignored.', $notes['Published']);
+    $this->assertStringStartsWith('Ignored.', $notes['Updated']);
+    $this->assertStringStartsWith('Ignored.', $notes['Last Updated By']);
   }
 
   /**
