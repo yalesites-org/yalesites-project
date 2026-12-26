@@ -28,6 +28,7 @@ use Drupal\ys_core\ItemCountErrorPlacement;
 use Drupal\ys_core\Plugin\PlatformAdminSetting\EnvironmentIndicatorPlatformAdminSetting;
 use Drupal\ys_core\SiteMail;
 use Drupal\ys_core\SiteimproveRouteChecker;
+use Drupal\ys_core\TimelineLayoutWidget;
 use Drupal\ys_core\WebformContextualLinksSuppressor;
 
 // Include coffee commands.
@@ -2074,10 +2075,12 @@ function ys_core_form_menu_edit_form_alter(array &$form, FormStateInterface $for
  * the affordance.
  *
  * Also adds the marker the item count error is shown on for Tabs, Quick Links,
- * Link Grid, Gallery and Media Grid (see ItemCountErrorPlacement).
+ * Link Grid, Gallery and Media Grid (see ItemCountErrorPlacement), and the
+ * help text for the Timeline block's Layout choices (see TimelineLayoutWidget).
  */
 function ys_core_field_widget_complete_form_alter(array &$field_widget_complete_form, FormStateInterface $form_state, array $context) {
   ItemCountErrorPlacement::addMarker($field_widget_complete_form, $context);
+  TimelineLayoutWidget::alter($field_widget_complete_form, $context);
 
   $field_type = $context['items']->getFieldDefinition()->getType();
 

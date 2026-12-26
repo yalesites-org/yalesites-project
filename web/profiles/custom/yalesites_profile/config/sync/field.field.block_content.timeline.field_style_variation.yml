@@ -1,0 +1,21 @@
+uuid: 4ad45c22-6af8-4bf5-a6fa-07799a4811d7
+langcode: en
+status: true
+dependencies:
+  config:
+    - block_content.type.timeline
+    - field.storage.block_content.field_style_variation
+  module:
+    - options
+id: block_content.timeline.field_style_variation
+field_name: field_style_variation
+entity_type: block_content
+bundle: timeline
+label: Layout
+description: ''
+required: true
+translatable: false
+default_value: {  }
+default_value_callback: ys_themes_default_value_function
+settings: {  }
+field_type: list_string

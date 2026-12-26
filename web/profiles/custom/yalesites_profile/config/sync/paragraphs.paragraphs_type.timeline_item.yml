@@ -1,0 +1,35 @@
+uuid: ef20d095-2f1b-44f7-9d63-0609041b74cb
+langcode: en
+status: true
+dependencies:
+  module:
+    - entity_redirect
+third_party_settings:
+  entity_redirect:
+    redirect:
+      anonymous:
+        active: false
+        destination: default
+        url: ''
+        external: ''
+      add:
+        active: false
+        destination: default
+        url: ''
+        external: ''
+      edit:
+        active: false
+        destination: default
+        url: ''
+        external: ''
+      delete:
+        active: false
+        destination: default
+        url: ''
+        external: ''
+id: timeline_item
+label: 'Timeline Event'
+icon_uuid: null
+icon_default: null
+description: ''
+behavior_plugins: {  }
