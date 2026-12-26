@@ -1,0 +1,31 @@
+uuid: 6ee1f078-6bf2-483a-9151-127352e30d95
+langcode: en
+status: true
+dependencies:
+  config:
+    - block_content.type.timeline
+    - field.storage.block_content.field_timeline_items
+    - paragraphs.paragraphs_type.timeline_item
+  module:
+    - entity_reference_revisions
+id: block_content.timeline.field_timeline_items
+field_name: field_timeline_items
+entity_type: block_content
+bundle: timeline
+label: Events
+description: ''
+required: false
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:paragraph'
+  handler_settings:
+    target_bundles:
+      timeline_item: timeline_item
+    negate: 0
+    target_bundles_drag_drop:
+      timeline_item:
+        weight: 0
+        enabled: true
+field_type: entity_reference_revisions

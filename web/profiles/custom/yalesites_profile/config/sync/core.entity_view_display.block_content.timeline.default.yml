@@ -1,0 +1,53 @@
+uuid: 052405b7-457d-42e3-af9a-0b30844503a8
+langcode: en
+status: true
+dependencies:
+  config:
+    - block_content.type.timeline
+    - field.field.block_content.timeline.field_heading
+    - field.field.block_content.timeline.field_padding_options
+    - field.field.block_content.timeline.field_style_variation
+    - field.field.block_content.timeline.field_text
+    - field.field.block_content.timeline.field_timeline_items
+  module:
+    - entity_reference_revisions
+    - options
+    - text
+id: block_content.timeline.default
+targetEntityType: block_content
+bundle: timeline
+mode: default
+content:
+  field_heading:
+    type: text_default
+    label: hidden
+    settings: {  }
+    third_party_settings: {  }
+    weight: 0
+    region: content
+  field_style_variation:
+    type: list_key
+    label: hidden
+    settings: {  }
+    third_party_settings: {  }
+    weight: 1
+    region: content
+  field_text:
+    type: text_default
+    label: hidden
+    settings: {  }
+    third_party_settings: {  }
+    weight: 2
+    region: content
+  field_timeline_items:
+    type: entity_reference_revisions_entity_view
+    label: hidden
+    settings:
+      view_mode: default
+      link: ''
+    third_party_settings: {  }
+    weight: 3
+    region: content
+hidden:
+  field_padding_options: true
+  search_api_excerpt: true

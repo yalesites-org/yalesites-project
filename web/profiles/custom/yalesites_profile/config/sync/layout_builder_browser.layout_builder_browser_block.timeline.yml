@@ -1,0 +1,11 @@
+uuid: 108b19fb-bf6e-44f7-b9eb-899f7a3757e3
+langcode: en
+status: true
+dependencies: {  }
+id: timeline
+block_id: 'inline_block:timeline'
+category: featured_content
+label: Timeline
+image_path: /profiles/custom/yalesites_profile/modules/custom/ys_core/images/preview-icons/timeline.svg
+image_alt: ''
+weight: -18

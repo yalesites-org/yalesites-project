@@ -1,0 +1,24 @@
+uuid: 5453baf4-90d8-4bce-a41f-c44295531f8e
+langcode: en
+status: true
+dependencies:
+  config:
+    - block_content.type.timeline
+    - field.storage.block_content.field_heading
+    - filter.format.heading_html
+  module:
+    - text
+id: block_content.timeline.field_heading
+field_name: field_heading
+entity_type: block_content
+bundle: timeline
+label: Heading
+description: 'Shown above the timeline.'
+required: true
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings:
+  allowed_formats:
+    - heading_html
+field_type: text
