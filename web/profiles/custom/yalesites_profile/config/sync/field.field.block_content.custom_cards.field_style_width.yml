@@ -12,7 +12,7 @@ field_name: field_style_width
 entity_type: block_content
 bundle: custom_cards
 label: 'Card size'
-description: 'Small is the size Custom Card Collection has always used. Large gives bigger cards.'
+description: 'Small is the size Custom Card Collection has always used. Large gives bigger cards. In a sidebar or a narrow column, both sizes show one card per row.'
 required: true
 translatable: true
 default_value: {  }

@@ -5,6 +5,7 @@
  * Contains ys_themes.module functions.
  */
 
+use Drupal\block_content\BlockContentInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\Display\EntityViewDisplayInterface;
 use Drupal\Core\Field\FieldDefinitionInterface;
@@ -118,6 +119,12 @@ function ys_themes_preprocess_block(&$variables) {
 
   if (!empty($variables['base_plugin_id']) && in_array($variables['base_plugin_id'], $block_content_ids)) {
 
+    // The Gallery layout choice for the block template. Set whether or not a
+    // node is on the route, so Layout Builder previews get it too.
+    if ($variables['derivative_plugin_id'] == 'gallery' && isset($variables['content']['#block_content'])) {
+      $variables['gallery_layout'] = _ys_themes_gallery_layout($variables['content']['#block_content']);
+    }
+
     $node = \Drupal::routeMatch()->getParameter('node');
     if ($node) {
       $variables['parentNode'] = $node->getType();
@@ -130,6 +137,19 @@ function ys_themes_preprocess_block(&$variables) {
 
     }
   }
+}
+
+/**
+ * Returns a Gallery block's layout, Grid when none was ever stored.
+ *
+ * @param \Drupal\block_content\BlockContentInterface $block
+ *   The Gallery block.
+ *
+ * @return string
+ *   The layout machine name: 'grid' or 'slideshow'.
+ */
+function _ys_themes_gallery_layout(BlockContentInterface $block): string {
+  return $block->get('field_style_variation')->value ?: 'grid';
 }
 
 /**

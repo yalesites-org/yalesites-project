@@ -6,6 +6,8 @@ use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\Core\DependencyInjection\ServiceProviderBase;
 use Drupal\inline_form_errors\FormErrorHandler as InlineFormErrorHandler;
 use Drupal\ys_core\Menu\YaleSitesMenuActiveTrail;
+use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\DependencyInjection\Reference;
 use Drupal\ys_core\Search\UpdateKernelDeferredIndexing;
 
 /**
@@ -30,6 +32,22 @@ class YsCoreServiceProvider extends ServiceProviderBase {
     if ($container->hasDefinition('menu.active_trail')) {
       $container->getDefinition('menu.active_trail')
         ->setClass(YaleSitesMenuActiveTrail::class);
+    }
+
+    // Refuse password sign-in for local accounts that are not platform-owned.
+    // Registered here, not in ys_core.services.yml, because the authmap comes
+    // from externalauth (a dependency of cas): a kernel test that enables only
+    // ys_core has no such service, and a missing reference would stop the
+    // container compiling.
+    // @see \Drupal\ys_core\LocalAccountAuthentication
+    if ($container->hasDefinition('user.auth') && $container->hasDefinition('externalauth.authmap')) {
+      $container->register('ys_core.local_account_authentication', LocalAccountAuthentication::class)
+        ->setDecoratedService('user.auth', NULL, 0, ContainerInterface::IGNORE_ON_INVALID_REFERENCE)
+        ->setArguments([
+          new Reference('ys_core.local_account_authentication.inner'),
+          new Reference('externalauth.authmap'),
+          new Reference('ys_core.platform_admin_checker'),
+        ]);
     }
 
     // Search API is a dependency of the search feature rather than of ys_core,

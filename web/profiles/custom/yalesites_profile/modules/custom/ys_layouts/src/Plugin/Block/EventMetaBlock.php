@@ -103,8 +103,14 @@ class EventMetaBlock extends BlockBase implements ContainerFactoryPluginInterfac
     // Gets all event field data.
     $eventFieldData = $this->metaFieldsManager->getEventData($node);
 
+    // Like posts, events show share icons only when an editor turned them
+    // on, so an event that never set the field does not gain icons.
+    $sharingField = $node->hasField('field_show_social_media_sharing') ? $node->get('field_show_social_media_sharing')->first() : NULL;
+    $showSocialMediaSharingLinks = $sharingField !== NULL && (bool) $sharingField->getValue()['value'];
+
     return [
       '#theme' => 'ys_event_meta_block',
+      '#show_social_media_sharing_links' => $showSocialMediaSharingLinks,
       '#event_title__heading' => $eventFieldData['title'],
       '#event_dates' => $eventFieldData['dates'],
       '#ics_url' => $eventFieldData['ics'],
@@ -116,6 +122,7 @@ class EventMetaBlock extends BlockBase implements ContainerFactoryPluginInterfac
       '#event_audience' => $eventFieldData['event_audience'],
       '#event_topics' => $eventFieldData['event_topics'],
       '#description' => $eventFieldData['description'],
+      '#speaker' => $eventFieldData['speaker'],
       '#room' => $eventFieldData['room'],
       '#location_details' => $eventFieldData['location_details'],
       '#event_meta__cta_primary__href' => $eventFieldData['external_website_url'],

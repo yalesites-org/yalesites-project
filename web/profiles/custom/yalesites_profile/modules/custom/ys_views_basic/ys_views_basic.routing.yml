@@ -5,3 +5,14 @@ ys_views_basic.events_calendar:
     _controller: '\Drupal\ys_views_basic\Controller\EventsCalendarController'
   requirements:
     _permission: 'access content'
+
+# Path the calendar script posts to. It sits under a prefix an editor would
+# not pick as a page URL, because a node alias on the same path wins over a
+# route. The route above stays for pages still running an older script.
+ys_views_basic.events_calendar_ajax:
+  path: '/ys-views-basic/ajax/events-calendar'
+  defaults:
+    _title: 'Events Calendar'
+    _controller: '\Drupal\ys_views_basic\Controller\EventsCalendarController'
+  requirements:
+    _permission: 'access content'
