@@ -1605,6 +1605,57 @@ function ys_core_menu_links_discovered_alter(&$links) {
 }
 
 /**
+ * Implements hook_metatag_tags_alter().
+ *
+ * Moves the Robots tag out of metatag's Advanced group into ys_search_engines,
+ * so a bundle can offer editors per-page noindex without the twenty-odd other
+ * Advanced tags. Stored values are keyed by tag ID, not group, so existing
+ * Robots values (the 403 defaults set noindex) are unaffected.
+ *
+ * @see \Drupal\ys_core\Plugin\metatag\Group\SearchEngines
+ */
+function ys_core_metatag_tags_alter(array &$definitions) {
+  if (isset($definitions['robots'])) {
+    $definitions['robots']['group'] = 'ys_search_engines';
+  }
+}
+
+/**
+ * Implements hook_field_widget_single_element_WIDGET_TYPE_form_alter().
+ *
+ * Shows editors only the noindex and nofollow Robots options. index and follow
+ * are what search engines assume anyway, and the other directives and the
+ * keyed fields (Max Snippet and the rest) are terms editors do not need. Only
+ * the per-page widget changes: the metatag defaults forms, where the 403 page
+ * sets noindex, keep every option.
+ *
+ * The rest are hidden rather than removed, for two reasons. A hidden element
+ * still submits its saved value, so a page that already has, say, noarchive
+ * keeps it when an editor saves: Resources showed every metatag group until
+ * July 2026. And Robots::validateTag() only folds the checkboxes into one
+ * value when the keyed fields are in the submitted values; without them the
+ * tag would save as the literal string "robots".
+ */
+function ys_core_field_widget_single_element_metatag_firehose_form_alter(array &$element, FormStateInterface $form_state, array $context) {
+  if (!isset($element['ys_search_engines']['robots']['robots']['#options'])) {
+    return;
+  }
+
+  $robots = &$element['ys_search_engines']['robots'];
+  $saved = (array) ($robots['robots']['#default_value'] ?? []);
+  foreach (array_keys($robots['robots']['#options']) as $option) {
+    if (!in_array($option, ['noindex', 'nofollow'], TRUE)) {
+      $robots['robots'][$option]['#access'] = FALSE;
+      // On submit, core sets each option's default from the submitted values,
+      // which never include a hidden option, so carry its saved state across.
+      // @see \Drupal\Core\Render\Element\Checkboxes::processCheckboxes()
+      $robots['robots'][$option]['#default_value'] = in_array($option, $saved, TRUE) ? $option : NULL;
+    }
+  }
+  $robots['robots-keyed']['#access'] = FALSE;
+}
+
+/**
  * Implements hook_toolbar_alter().
  *
  * Remove Coffee module's "Go to" item from secondary toolbar and attach

@@ -6,18 +6,23 @@ entity_type_groups:
     event:
       basic: basic
       ys_beacon: ys_beacon
+      ys_search_engines: ys_search_engines
     page:
       basic: basic
       ys_beacon: ys_beacon
+      ys_search_engines: ys_search_engines
     post:
       basic: basic
       ys_beacon: ys_beacon
+      ys_search_engines: ys_search_engines
     profile:
       basic: basic
       ys_beacon: ys_beacon
+      ys_search_engines: ys_search_engines
     resource:
       basic: basic
       ys_beacon: ys_beacon
+      ys_search_engines: ys_search_engines
 separator: ','
 tag_trim_method: beforeValue
 use_maxlength: true
