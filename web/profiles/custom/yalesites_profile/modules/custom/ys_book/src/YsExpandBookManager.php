@@ -34,6 +34,13 @@ class YsExpandBookManager extends ExpandBookManager {
   protected $routeMatch;
 
   /**
+   * Trees already built by bookTreeAllData() in this request, by cache ID.
+   *
+   * @var array
+   */
+  protected array $allDataTrees = [];
+
+  /**
    * Constructs an ExpandBookManager object.
    *
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entity_type_manager
@@ -69,7 +76,6 @@ class YsExpandBookManager extends ExpandBookManager {
    */
   public function bookTreeAllData($bid, $link = NULL, $max_depth = NULL, $start_level = NULL, int $always_expand = 0): array {
 
-    $tree = &drupal_static(__METHOD__, []);
     $language_interface = $this->languageManager->getCurrentLanguage();
 
     // Use $nid as a flag for whether the data being loaded is for the whole
@@ -80,7 +86,7 @@ class YsExpandBookManager extends ExpandBookManager {
     // depth.
     $cid = 'book-links:' . $bid . ':all:' . $nid . ':' . $language_interface->getId() . ':' . (int) $max_depth;
 
-    if (!isset($tree[$cid])) {
+    if (!isset($this->allDataTrees[$cid])) {
       // If the tree data was not in the static cache, build $tree_parameters.
       $tree_parameters = [
         'min_depth' => $start_level ?? 1,
@@ -109,10 +115,10 @@ class YsExpandBookManager extends ExpandBookManager {
       }
 
       // Build the tree using the parameters; the resulting tree will be cached.
-      $tree[$cid] = $this->bookTreeBuild($bid, $tree_parameters);
+      $this->allDataTrees[$cid] = $this->bookTreeBuild($bid, $tree_parameters);
     }
 
-    return $tree[$cid];
+    return $this->allDataTrees[$cid];
   }
 
   /**

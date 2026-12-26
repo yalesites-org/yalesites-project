@@ -103,7 +103,11 @@ class BookTableHeaderScopeTest extends YsKernelTestBase {
       ],
     ];
     $form_state = new FormState();
-    ys_book_form_book_admin_edit_alter($form, $form_state, 'book_admin_edit');
+    $this->container->get('module_handler')->invoke(
+      'ys_book',
+      'form_book_admin_edit_alter',
+      [&$form, $form_state, 'book_admin_edit'],
+    );
 
     $header = $form['table']['#header'];
     $this->assertCount(4, $header, 'The alter leaves the column count alone.');
