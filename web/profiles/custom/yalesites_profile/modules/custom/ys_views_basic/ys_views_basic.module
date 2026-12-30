@@ -431,7 +431,7 @@ function _ys_views_basic_warn_future_publish_date(NodeInterface $node): void {
  * root-level reusable/admin-title/label fields are attached to the General
  * group here in the alter — before form processing begins — so their #group
  * is set before their own #process runs, regardless of the order in which the
- * form tree is processed. ys_layouts_form_alter() relabels the reusable/info
+ * form tree is processed. FormHooks::formAlter() relabels the reusable/info
  * pair and wraps it in a toggle row container; this hook only groups that
  * container, so the two do not conflict.
  */
@@ -460,7 +460,7 @@ function ys_views_basic_form_alter(array &$form, FormStateInterface $form_state,
 
   // Attach the root-level reusable/admin-title fields (inline-block only) to
   // the General tab. Weights place them below the content fields within it.
-  // ys_layouts_form_alter() wraps the pair in a toggle/disclosure row
+  // FormHooks::formAlter() wraps the pair in a toggle/disclosure row
   // container (#1481), so the container is what gets grouped; the fields are
   // grouped one by one only if that wrapper is absent.
   $reusable_keys = isset($form['reusable_toggle']) ? ['reusable_toggle' => 20] : ['reusable' => 20, 'info' => 21];
@@ -583,7 +583,7 @@ function _ys_views_basic_listing_form_tabs(array $element, FormStateInterface $f
     // used platform-wide across every block type this field appears on, not
     // just listing blocks, so it's overridden here rather than renamed in
     // config (#1481, same scope reasoning as leaving "Administrative label"
-    // alone in ys_layouts_form_alter()).
+    // alone in FormHooks::formAlter()).
     $title = t('Header links');
     // The field's own multi-value table already prints this as a heading;
     // avoid showing it twice once the details summary carries it instead.

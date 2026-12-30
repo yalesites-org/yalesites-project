@@ -6,7 +6,7 @@ use Drupal\Tests\ys_core\Kernel\YsKernelTestBase;
 use Drupal\ys_layouts\Plugin\Layout\YSLayoutOneColumn;
 
 /**
- * Tests ys_layouts_layout_alter()'s effect on core's "One column" layout.
+ * Tests AlterHooks::layoutAlter()'s effect on core's "One column" layout.
  *
  * `layout_onecol` is a core (layout_discovery) plugin, so its class can't be
  * pinned via ys_layouts.layouts.yml the way the layouts ys_layouts owns are

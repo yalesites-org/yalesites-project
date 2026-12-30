@@ -7,7 +7,7 @@ use Drupal\Tests\ys_core\Kernel\YsKernelTestBase;
 /**
  * Tests that gin_lb's stylesheet pulls in the visible resize handle.
  *
- * Pins the ys_layouts_library_info_alter() wiring for
+ * Pins the AlterHooks::libraryInfoAlter() wiring for
  * YaleSites-Internal#1812 through the real library discovery.
  *
  * @group yalesites

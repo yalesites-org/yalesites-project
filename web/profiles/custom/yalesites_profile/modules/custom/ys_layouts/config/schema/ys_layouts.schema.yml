@@ -14,7 +14,7 @@
 #
 # - 'ys_layouts_sections_config' (currently just 'padding_options') is added
 #   to EVERY layout's settings by
-#   ys_layouts_form_layout_builder_configure_section_alter(), which has no
+#   FormHooks::formLayoutBuilderConfigureSectionAlter(), which has no
 #   per-layout filter -- this repo's own exported config already has it on
 #   layout_onecol sections (core.entity_view_display.node.resource.default.yml).
 #   ys_layouts.layout_settings.padding_options captures that. ys_layout_banner

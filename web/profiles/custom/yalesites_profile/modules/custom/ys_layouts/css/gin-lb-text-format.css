@@ -5,7 +5,7 @@
  * Gin_lb renders the help text after the editor's own form item, which keeps
  * its 24px bottom margin, so the help text floated well below the field it
  * describes. Every other field's help text sits directly under its input.
- * Attached by ys_layouts_preprocess_text_format_wrapper__gin_lb().
+ * Attached by PreprocessHooks::preprocessTextFormatWrapperGinLb().
  *
  * Only when the field allows a single text format: the format is then a hidden
  * input between the editor and the help text. With a visible format selector

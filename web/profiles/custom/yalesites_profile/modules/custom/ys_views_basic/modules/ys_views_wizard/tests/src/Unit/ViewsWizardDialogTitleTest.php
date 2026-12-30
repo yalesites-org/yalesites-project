@@ -17,7 +17,7 @@ use Drupal\ys_views_wizard\ViewsWizardOptions;
  * Tests the dialog title the wizard opens the configure form under.
  *
  * Every other add-block dialog reads "Create [block name]"
- * (ys_layouts_form_alter() sets it as the form's #title). The wizard opens
+ * (FormHooks::formAlter() sets it as the form's #title). The wizard opens
  * the configure form itself, so it has to carry that title into the dialog
  * rather than a fixed "Configure block" (YaleSites-Internal#1925).
  *

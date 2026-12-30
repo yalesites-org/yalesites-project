@@ -26,7 +26,7 @@ use Drupal\layout_builder\SectionStorageInterface;
  * cloning is allowed. Whether it is allowed is decided in one place — the
  * route's access check — and surfaced here through `#access`.
  *
- * @see ys_layouts_element_info_alter()
+ * @see AlterHooks::elementInfoAlter()
  * @see \Drupal\ys_layouts\Controller\CloneSectionController
  * @see \Drupal\ys_layouts\Access\CloneSectionAccessCheck
  * @see \Drupal\section_library\SectionLibraryRender::preRender()

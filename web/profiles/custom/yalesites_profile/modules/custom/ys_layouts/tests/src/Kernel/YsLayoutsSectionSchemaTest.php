@@ -18,7 +18,7 @@ use Drupal\Tests\ys_core\Kernel\YsKernelTestBase;
  * That gap is not hypothetical here: this repo's own exported config already
  * carries the section-padding key on a `layout_onecol` section
  * (core.entity_view_display.node.resource.default.yml), and
- * ys_layouts_form_layout_builder_configure_section_alter() adds it to every
+ * FormHooks::formLayoutBuilderConfigureSectionAlter() adds it to every
  * layout with no per-layout filter.
  *
  * @group yalesites

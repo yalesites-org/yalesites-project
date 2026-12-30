@@ -18,7 +18,7 @@ use Symfony\Component\Routing\Route;
  * sidebar the help text under every rich-text field rendered as 16px body
  * text instead of the small gray help text every other field gets
  * (yalesites-org/yalesites-project#1665, the Audio block's Transcription
- * field). ys_layouts_preprocess_text_format_wrapper__gin_lb() adds the classes
+ * field). PreprocessHooks::preprocessTextFormatWrapperGinLb() adds the classes
  * gin_lb's form-element template gives every other description.
  *
  * @group yalesites

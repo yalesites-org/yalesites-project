@@ -11,7 +11,7 @@ use Drupal\Tests\ys_core\Kernel\YsKernelTestBase;
  * draws the native parts of every Layout Builder form control, such as
  * number-input stepper arrows, for a light background
  * (YaleSites-Internal#1672). The fix
- * rides on gin_lb/gin_lb through ys_layouts_library_info_alter() rather than
+ * rides on gin_lb/gin_lb through AlterHooks::libraryInfoAlter() rather than
  * being attached per form, so this pins that wiring through the real library
  * discovery. If a gin_lb release renames the library, this fails instead of
  * the fix silently dropping off every block form.

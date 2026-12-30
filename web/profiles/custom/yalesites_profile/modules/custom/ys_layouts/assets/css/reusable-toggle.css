@@ -6,7 +6,7 @@
  * (ViewsBasicWidgetBase::buildExposedFilterAccordion(), views-basic.css —
  * "Show Category" etc.) so the same pattern can be used on any Layout
  * Builder block configure form, not just listing blocks. This file lives in
- * ys_layouts (loaded platform-wide by ys_layouts_form_alter(), whenever
+ * ys_layouts (loaded platform-wide by FormHooks::formAlter(), whenever
  * $form['reusable'] exists) rather than ys_views_basic (loaded only on
  * listing-block forms), so it uses its own ys-toggle-row-prefixed classes
  * instead of the vb-prefixed ones that library keeps — using the vb- prefix

@@ -21,7 +21,7 @@
  * in dark mode. Atomic declares none today, so this changes nothing visible in
  * light mode.
  *
- * ys_layouts_library_info_alter() makes this a dependency of gin_lb's own
+ * AlterHooks::libraryInfoAlter() makes this a dependency of gin_lb's own
  * stylesheet, so it loads exactly where the glb- classes it targets are
  * rendered. It lives here rather than in the ys_admin_theme admin theme
  * because none of ys_admin_theme's stylesheets load on the Layout Builder
