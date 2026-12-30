@@ -26,6 +26,7 @@ use Drupal\layout_builder\Form\AddBlockForm;
 use Drupal\layout_builder\SectionComponent;
 use Drupal\layout_builder\SectionStorageInterface;
 use Drupal\Tests\UnitTestCase;
+use Drupal\ys_layouts\Hook\FormHooks;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
@@ -41,14 +42,12 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
  * - The block's guidance renders before the Administrative label.
  *
  * The guidance is exercised through the form's #after_build rather than the
- * alter itself; see ys_layouts_lift_block_instructions() for why it cannot be
+ * alter itself; see FormHooks::liftBlockInstructions() for why it cannot be
  * done in the alter, and for the surface-to-form-ID mapping the headings rely
  * on.
  *
- * Follows the procedural-alter pattern of ys_ai's
- * IntegrationSettingsFormAlterTest: the hook is a plain function, so the module
- * file is loaded and the function called against a form array shaped like the
- * real one.
+ * The hook method is called against a form array shaped like the real one,
+ * with its services taken from the test container.
  *
  * @group ys_layouts
  * @group yalesites
@@ -78,11 +77,21 @@ class BlockConfigureFormTest extends UnitTestCase {
    */
   protected function setUp(): void {
     parent::setUp();
-    require_once dirname(__DIR__, 3) . '/ys_layouts.module';
 
     $container = new ContainerBuilder();
     $container->set('string_translation', $this->getStringTranslationStub());
     \Drupal::setContainer($container);
+  }
+
+  /**
+   * Builds the form hooks from whatever the test put in the container.
+   */
+  protected function formHooks(): FormHooks {
+    $container = \Drupal::getContainer();
+    return new FormHooks(
+      $container->has('request_stack') ? $container->get('request_stack') : new RequestStack(),
+      $container->has('current_route_match') ? $container->get('current_route_match') : $this->createMock(RouteMatchInterface::class),
+    );
   }
 
   /**
@@ -176,7 +185,7 @@ class BlockConfigureFormTest extends UnitTestCase {
    */
   protected function alter(array $form, string $form_id): array {
     $form_state = $this->createMock(FormStateInterface::class);
-    ys_layouts_form_alter($form, $form_state, $form_id);
+    $this->formHooks()->formAlter($form, $form_state, $form_id);
     return $form;
   }
 
@@ -237,7 +246,7 @@ class BlockConfigureFormTest extends UnitTestCase {
     $form_state->method('get')->with('layout_builder__component')->willReturn($component);
 
     $form = $this->blockForm('Taxonomy Display Block');
-    ys_layouts_form_alter($form, $form_state, 'layout_builder_add_block');
+    $this->formHooks()->formAlter($form, $form_state, 'layout_builder_add_block');
 
     $this->assertSame('Place Taxonomy Display Block', (string) $form['#title']);
   }
@@ -269,7 +278,7 @@ class BlockConfigureFormTest extends UnitTestCase {
     $form = $this->blockForm('Tiles');
     $form['actions']['submit'] = ['#type' => 'submit', '#value' => 'Add block'];
     $form_state = (new FormState())->addBuildInfo('args', $build_args);
-    ys_layouts_form_alter($form, $form_state, $form_id);
+    $this->formHooks()->formAlter($form, $form_state, $form_id);
     return $form['actions']['submit'];
   }
 
@@ -294,7 +303,7 @@ class BlockConfigureFormTest extends UnitTestCase {
    */
   public function testOwnRouteLeavesTheAjaxUrlToCore(): void {
     $submit = $this->alteredSubmitFor('drupal_modal', 'layout_builder.add_block', $this->buildArgs('inline_block:post_card'));
-    $this->assertSame('ys_layouts_block_form_ajax_submit', $submit['#ajax']['callback']);
+    $this->assertSame([FormHooks::class, 'blockFormAjaxSubmit'], $submit['#ajax']['callback']);
     $this->assertArrayNotHasKey('url', $submit['#ajax']);
   }
 
@@ -349,7 +358,7 @@ class BlockConfigureFormTest extends UnitTestCase {
    */
   public function testAjaxSubmitIsRestoredForDialogRequests(string $format): void {
     $submit = $this->alteredSubmitFor($format);
-    $this->assertSame('ys_layouts_block_form_ajax_submit', $submit['#ajax']['callback']);
+    $this->assertSame([FormHooks::class, 'blockFormAjaxSubmit'], $submit['#ajax']['callback']);
   }
 
   /**
@@ -384,7 +393,7 @@ class BlockConfigureFormTest extends UnitTestCase {
     $form_state = $this->ajaxFormState();
     $form_state->clearErrors();
     $form = [];
-    $response = ys_layouts_block_form_ajax_submit($form, $form_state);
+    $response = FormHooks::blockFormAjaxSubmit($form, $form_state);
     $this->assertSame(['#layout-builder-modal'], $this->closedDialogs($response));
   }
 
@@ -396,7 +405,7 @@ class BlockConfigureFormTest extends UnitTestCase {
     $form_state->setErrorByName('label', 'Required.');
     $form = [];
     try {
-      $response = ys_layouts_block_form_ajax_submit($form, $form_state);
+      $response = FormHooks::blockFormAjaxSubmit($form, $form_state);
     }
     finally {
       $form_state->clearErrors();
@@ -432,7 +441,7 @@ class BlockConfigureFormTest extends UnitTestCase {
     \Drupal::getContainer()->set('request_stack', $stack);
     $form = $this->blockForm('Tiles');
     $form['actions']['submit'] = ['#type' => 'submit', '#ajax' => ['callback' => '::other']];
-    ys_layouts_form_alter($form, $this->createMock(FormStateInterface::class), 'layout_builder_add_block');
+    $this->formHooks()->formAlter($form, $this->createMock(FormStateInterface::class), 'layout_builder_add_block');
     $this->assertSame('::other', $form['actions']['submit']['#ajax']['callback']);
   }
 
@@ -824,7 +833,7 @@ class BlockConfigureFormTest extends UnitTestCase {
   /**
    * The existing reusable-block relabeling still applies.
    *
-   * Regression guard for the behaviour ys_layouts_form_alter() already had.
+   * Regression guard for the behaviour FormHooks::formAlter() already had.
    */
   public function testReusableBlockRelabelingIsUnaffected(): void {
     $form = $this->blockForm();

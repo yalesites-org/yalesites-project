@@ -26,7 +26,7 @@ use Drupal\layout_builder\SectionStorageInterface;
  * needed a token, and again when a new session gets a new seed. The element
  * varies by session so no one else's digest is ever served.
  *
- * @see ys_layouts_element_info_alter()
+ * @see AlterHooks::elementInfoAlter()
  * @see \Drupal\ys_layouts\Controller\CloneBlockController
  * @see \Drupal\ys_layouts\Render\DetachContextualOperations
  */

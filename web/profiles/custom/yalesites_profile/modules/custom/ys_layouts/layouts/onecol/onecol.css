@@ -1,7 +1,7 @@
 /*
  * @file
  * Styles for core's "One column" layout (layout_onecol), attached via
- * ys_layouts_layout_alter(). See docs/color-theme.md for how the four section
+ * AlterHooks::layoutAlter(). See docs/color-theme.md for how the four section
  * layouts share one signature.
  *
  * LayoutDefinition::setLibrary() replaces rather than merges, so altering

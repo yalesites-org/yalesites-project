@@ -49,7 +49,7 @@ class DetachContextualOperations implements TrustedCallbackInterface {
    * Registers the detach operation on every placed block in the layout.
    *
    * Runs as a #pre_render on the layout_builder element (added in
-   * ys_layouts_element_info_alter()), so it sees the built sections before the
+   * AlterHooks::elementInfoAlter()), so it sees the built sections before the
    * theme layer turns #contextual_links into a contextual id.
    *
    * @param array $element

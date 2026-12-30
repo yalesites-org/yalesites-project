@@ -22,7 +22,7 @@
  */
 
 /* Both selectors are gated on `:has(.ys-block-dialog)`, the class
- * ys_layouts_form_alter() puts on these two forms. Without it the rules apply
+ * FormHooks::formAlter() puts on these two forms. Without it the rules apply
  * to every jQuery UI dialog on the page, which is not hypothetical: an Ajax
  * dialog's `#attached` CSS is injected into the *parent* document and stays
  * for the rest of the page session, so opening the add-block modal once would

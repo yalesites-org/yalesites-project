@@ -5,6 +5,7 @@ namespace Drupal\Tests\ys_layouts\Unit;
 use Drupal\Component\Utility\SortArray;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\Tests\UnitTestCase;
+use Drupal\ys_layouts\Hook\AlterHooks;
 use Symfony\Component\Yaml\Yaml;
 
 /**
@@ -46,8 +47,6 @@ class BlockContextualLinksTest extends UnitTestCase {
     $container = new ContainerBuilder();
     $container->set('string_translation', $this->getStringTranslationStub());
     \Drupal::setContainer($container);
-
-    require_once dirname(__DIR__, 3) . '/ys_layouts.module';
   }
 
   /**
@@ -96,7 +95,7 @@ class BlockContextualLinksTest extends UnitTestCase {
     foreach (Yaml::parseFile($file) as $plugin_id => $definition) {
       $definitions[$plugin_id] = $definition + ['weight' => NULL];
     }
-    ys_layouts_contextual_links_plugins_alter($definitions);
+    (new AlterHooks())->contextualLinksPluginsAlter($definitions);
 
     return $definitions;
   }

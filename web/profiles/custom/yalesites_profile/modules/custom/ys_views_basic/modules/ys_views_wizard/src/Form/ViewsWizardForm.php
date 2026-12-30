@@ -305,7 +305,7 @@ class ViewsWizardForm extends FormBase {
     // display-mode radios that carried them. See the README for the
     // measurement. The one binding left, the Ajax submit ys_layouts restores
     // on Add block, is pointed at the add-block route by
-    // _ys_layouts_block_form_ajax_settings() (YaleSites-Internal#2390).
+    // FormHooks::blockFormAjaxSettings() (YaleSites-Internal#2390).
     $configure_form['#action'] = Url::fromRoute('layout_builder.add_block', [
       'section_storage_type' => $section_storage->getStorageType(),
       'section_storage' => $section_storage->getStorageId(),
@@ -314,7 +314,7 @@ class ViewsWizardForm extends FormBase {
       'plugin_id' => $plugin_id,
     ])->toString();
 
-    // ys_layouts_form_alter() names the block in the add form's #title
+    // FormHooks::formAlter() names the block in the add form's #title
     // ("Create Posts - Card Grid View"), as every other add-block dialog
     // shows. The dialog title here is set by hand, so carry that title over
     // rather than the route's generic one (YaleSites-Internal#1925).

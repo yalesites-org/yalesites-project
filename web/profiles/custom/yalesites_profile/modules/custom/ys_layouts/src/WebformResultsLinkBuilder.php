@@ -39,7 +39,7 @@ use Drupal\Core\Security\TrustedCallbackInterface;
  * webform.submission_view_any operation (the "view any webform submission"
  * permission), so the link appears exactly for the users allowed to follow it.
  *
- * @see ys_layouts_element_info_alter()
+ * @see AlterHooks::elementInfoAlter()
  * @see \Drupal\ys_layouts\CloneBlockLinkBuilder
  * @see \Drupal\ys_core\WebformContextualLinksSuppressor
  */
@@ -88,8 +88,8 @@ class WebformResultsLinkBuilder implements TrustedCallbackInterface {
    * Reads the webform a component's block content references, if any.
    *
    * The entity view builder puts the entity being rendered in the build under a
-   * key named for its entity type, which is also how _ys_layouts_add_layout_
-   * section() reaches a placed block's content.
+   * key named for its entity type, which is also how
+   * PreprocessHooks::addLayoutSection() reaches a placed block's content.
    *
    * Matched on the field's type rather than a hardcoded field or bundle name,
    * so the link keeps working for any block type that references a webform.

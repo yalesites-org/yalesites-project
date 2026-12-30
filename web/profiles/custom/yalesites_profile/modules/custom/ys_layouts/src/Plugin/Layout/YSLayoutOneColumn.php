@@ -17,7 +17,7 @@ use Drupal\Core\Form\FormStateInterface;
  * what every layout it backs needs, not just this one.
  *
  * @see \Drupal\ys_layouts\Plugin\Layout\YSLayoutOptions
- * @see ys_layouts_layout_alter()
+ * @see AlterHooks::layoutAlter()
  */
 class YSLayoutOneColumn extends YSLayoutOptions {
 
